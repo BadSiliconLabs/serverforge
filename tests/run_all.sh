@@ -51,6 +51,7 @@ run_test "ssh lockout guards"   tests/test_ssh.sh
 run_test "wireguard clients"    tests/test_vpn.sh
 run_test "backup (restic)"      tests/test_backup.sh
 run_test "dockerui (portainer)" tests/test_dockerui.sh
+run_test "gpu (intel/amd)"      tests/test_gpu.sh
 run_test "media (compose, routes)" tests/test_media.sh
 run_test "medialink + steps"    tests/test_medialink.sh
 run_test "wizard"               tests/test_wizard.sh

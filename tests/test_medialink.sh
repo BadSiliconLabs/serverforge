@@ -37,6 +37,14 @@ public|1337x|-|flare|
 definition|privatesite|-||username=me;password=s3cret
 EOS
 
+# what the gpu module records for an Intel Iris Xe (Tiger Lake), HuC running
+mkdir -p "$T/gpu"
+cat >"$T/gpu/gpu.json" <<'EOS'
+{"vendor":"intel","model":"Intel Corporation TigerLake-LP GT2 [Iris Xe Graphics]","kernel_driver":"i915",
+ "device":"/dev/dri/renderD128","method":"qsv","huc":"running","reboot_pending":false,
+ "decode":["mpeg2","h264","vp8","hevc","hevc10","vp9","vp9_10","av1"],
+ "encode":["h264","hevc","hevc10","vp9","vp9_10"],"lowpower":["h264","hevc","hevc10","vp9","vp9_10"]}
+EOS
 python3 "$HERE/tests/mock_media.py" "$T/state.json" >"$T/mock.log" 2>&1 &
 MOCK_PID=$!
 for _ in $(seq 1 50); do grep -q "mock ready" "$T/mock.log" 2>/dev/null && break; sleep 0.1; done
@@ -45,7 +53,7 @@ run_module() {
   (
     set -Eeuo pipefail
     export DRY_RUN=0 ASSUME_YES=1 ML_NONINTERACTIVE=1 ML_SLEEP=0 ML_WAIT=5
-    export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker"
+    export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker" GPU_ETC="$T/gpu"
     export MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_ROOT="$T/media"
     export MEDIA_SERVICES="jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr"
     export JELLYFIN_PLUGIN_REPOS="Extra Repo|https://repo.example/manifest.json"
@@ -87,6 +95,11 @@ check "sab categories sonarr+radarr"         '[.sab.set[]|select(.section=="cate
 check "jellyfin wizard done + admin made"    ".jf.wizard == true and .jf.user == \"$JF_USER\" and .jf.pass == \"$JF_PASS\""
 check "jellyfin plugins (latest version)"    '([.jf.installs[]|.name+"@"+.version]|sort)==["Open Subtitles@2.0.0","Playback Reporting@3.0.0"]'
 check "jellyfin restarted once"              '.jf.restarts == 1'
+check "Jellyfin: Intel QuickSync on the GPU"   '.jf.encoding.HardwareAccelerationType == "qsv" and .jf.encoding.QsvDevice == "/dev/dri/renderD128"'
+check "Jellyfin: decodes what the GPU decodes" '.jf.encoding.HardwareDecodingCodecs == ["av1","h264","hevc","mpeg2video","vp8","vp9"] and .jf.encoding.EnableDecodingColorDepth10Hevc'
+check "Jellyfin: HEVC encoding, no AV1 (Iris Xe cannot)" '.jf.encoding.AllowHevcEncoding and (.jf.encoding.AllowAv1Encoding | not)'
+check "Jellyfin: low-power encoders (HuC running)" '.jf.encoding.EnableIntelLowPowerH264HwEncoder and .jf.encoding.EnableIntelLowPowerHevcHwEncoder'
+check "Jellyfin: other encoding settings untouched" '.jf.encoding.EncodingThreadCount == -1'
 check "jellyfin extra repo registered"       '.jf.config.PluginRepositories[0].Url == "https://repo.example/manifest.json"'
 check "jellyfin 3 libraries"                 '[.jf.libraries[].name]|sort==["Movies","Music","Shows"]'
 
@@ -100,6 +113,7 @@ cp "$T/state.json" "$T/state1.json"
 echo "== run 2 (idempotency)"; run_module; echo "exit=$?"
 check "no duplicate clients/apps/indexers"   '(.sonarr.downloadclient|length)==2 and (.radarr.downloadclient|length)==2 and (.prowlarr.applications|length)==2 and (.prowlarr.indexer|length)==4 and (.prowlarr.indexerProxy|length)==1 and (.prowlarr.tag|length)==1'
 check "no reinstall / extra restart"         '(.jf.installs|length)==2 and .jf.restarts==1 and (.jf.libraries|length)==3'
+check "hardware transcoding not written again" '.jf.encoding_posts == 1'
 check "second run used PUT (update in place)" '[.prowlarr.calls[]|select(startswith("PUT "))]|length > 0'
 
 echo "== live next-steps"

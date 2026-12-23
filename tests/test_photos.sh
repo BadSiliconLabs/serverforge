@@ -29,6 +29,7 @@ run_photos() { # [VAR=value...] -> RC
     export PHOTOS_DIR="$T/app" PHOTOS_LIBRARY="$T/library" PHOTOS_ETC="${ETC:-$T/etc}" PHOTOS_DOCKER="$T/bin/docker"
     export PHOTOS_API="http://127.0.0.1:12283/api" PHOTOS_SLEEP=0 PHOTOS_WAIT=20 SF_BACKUP_D="$T/reg" CADDY_DIR="$T/caddy"
     export PHOTOS_USERS="mom@example.com dad@example.com" TIMEZONE="Europe/Rome" BACKUP_DIR="$T/backups"
+    export GPU_ETC="$T/no-gpu"   # never this machine's own GPU record
     for kv in "$@"; do export "${kv?}"; done
     # shellcheck disable=SC1091
     . "$HERE/lib/common.sh"; detect_os; PKG="none"
@@ -95,6 +96,17 @@ grep -q "immich-machine-learning" "$C" && bad "machine-learning container still 
 real_compose "$C" "without machine learning"
 grep -q "^photos.example.com {" "$T/caddy/conf.d/photos.caddy" && grep -q "reverse_proxy 127.0.0.1:2283" "$T/caddy/conf.d/photos.caddy" && ok "Caddy site added" || bad "Caddy site"
 real_caddy "$T/caddy/conf.d/photos.caddy" "photos site"
+
+echo "== with a GPU: video transcoding on Intel QuickSync"
+mkdir -p "$T/gpu"
+printf '%s' '{"vendor":"intel","model":"Intel Iris Xe","device":"/dev/dri/renderD128","method":"qsv","huc":"running"}' >"$T/gpu/gpu.json"
+run_photos GPU_ETC="$T/gpu"
+[[ $RC -eq 0 ]] && ok "module succeeded" || { bad "GPU run failed"; tail -10 "$T/out"; }
+grep -q 'devices: \["/dev/dri/renderD128:/dev/dri/renderD128"\]' "$C" && ok "the render node is passed to immich-server" || bad "no device in compose"
+[[ "$(st '.immich.config.ffmpeg.accel')" == qsv && "$(st '.immich.config.ffmpeg.accelDecode')" == true ]] && ok "Immich transcodes with QSV, hardware decoding on" || bad "ffmpeg settings: $(st '.immich.config.ffmpeg')"
+real_compose "$C" "with a GPU"
+run_photos GPU_ETC="$T/gpu" PHOTOS_HW_ACCEL=no
+! grep -q 'devices:' "$C" && ok "PHOTOS_HW_ACCEL=no: no device" || bad "device kept with PHOTOS_HW_ACCEL=no"
 
 echo "== an Immich admin serverforge did not create"
 ETC="$T/etc-other" run_photos

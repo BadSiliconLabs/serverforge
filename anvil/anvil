@@ -78,6 +78,17 @@ f_cpu() {
   printf '%s' "$m"
 }
 
+# f_gpu : "Intel Arrow Lake-S [Intel Graphics], QSV: H.264 HEVC AV1" (what the gpu module recorded)
+f_gpu() {
+  local gj="$R/etc/serverforge/gpu/gpu.json"
+  [[ -r "$gj" ]] && have jq || return 0
+  jq -r '
+    ({h264: "H.264", hevc: "HEVC", av1: "AV1", vp9: "VP9"}) as $n
+    | (.model | sub("Corporation "; "") | sub("Advanced Micro Devices, Inc. "; "")) + ", "
+      + (.method | ascii_upcase) + ": " + ([.encode[]? | $n[.] // empty] | join(" "))
+      + (if .reboot_pending then " (reboot to finish)" else "" end)' "$gj" 2>/dev/null
+}
+
 # gib KIB : "1.4G"
 gib() { awk -v k="$1" 'BEGIN { g = k / 1048576; if (g >= 10) printf "%.0fG", g; else printf "%.1fG", g }'; }
 
@@ -159,6 +170,7 @@ if [[ "$MODE" == plain ]]; then
   line "Machine"    "$(f_model)"
   line "Uptime"     "$(f_uptime)"
   line "CPU"        "$(f_cpu) ($(f_cores) cores)"
+  line "GPU"        "$(f_gpu)"
   line "Load"       "$(f_load)"
   line "Memory"     "$(f_mem)"
   line "Disk /"     "$(f_disk /)"
@@ -226,6 +238,7 @@ add "Uptime"    "$(f_uptime)"
 load="$(f_load)"; [[ -n "$load" ]] && load+="  ($(f_cores) cores)"
 add "Load"      "$load"
 add "CPU"       "$(f_cpu)"
+add "GPU"       "$(f_gpu)"
 add "Memory"    "$(f_mem)"
 add "Disk /"    "$(f_disk /)"
 add "Address"   "$(f_ip)"

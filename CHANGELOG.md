@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### New: hardware transcoding on Intel (Iris Xe, UHD, Arc) and AMD GPUs
+- `gpu` module: finds the GPU, installs its VA-API driver (Intel iHD, non-free build when available;
+  Mesa for AMD), firmware and tools, turns on GuC/HuC on Intel Gen9-11 when needed (one reboot),
+  checks it with `vainfo` and records its codecs in `/etc/serverforge/gpu/gpu.json`.
+- `medialink`: Jellyfin uses Intel QuickSync / VA-API with exactly the codecs the GPU handles,
+  including HEVC/AV1 encoding and low-power encoders where possible.
+- `photos`: Immich transcodes on the GPU. The anvil screen shows the GPU. The wizard adds `gpu` when
+  the machine has one and video apps are chosen.
+
 ### Project
 - Licensed under the GNU AGPL-3.0-or-later with an attribution term (LICENSE, NOTICE); CONTRIBUTING.md,
   SECURITY.md (private vulnerability reports), issue and PR templates. TODO.md lists what comes next.

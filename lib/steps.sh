@@ -120,6 +120,24 @@ steps_anvil() {
   _s_emit "Anvil" "$body"
 }
 
+steps_gpu() {
+  local gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" body=""
+  [[ -r "$gj" ]] && have jq || { _s_emit "GPU" ""; return 0; }
+  if jq -e '.reboot_pending' "$gj" >/dev/null; then
+    body+="  - Reboot once to load the GPU's GuC/HuC firmware (low-power encoding):  sudo reboot
+"
+  fi
+  if jq -e '.other_gpus' "$gj" >/dev/null; then
+    body+="  - $(jq -r '.other_gpus | join(", ")' "$gj"): not set up by serverforge (NVIDIA support is planned).
+"
+  fi
+  if [[ -n "$body" ]]; then
+    body+="  - In use for video: $(jq -r '.model + " (" + (.method | ascii_upcase) + ")"' "$gj"). Watch it work:  sudo intel_gpu_top
+"
+  fi
+  _s_emit "GPU" "$body"
+}
+
 steps_docker() {
   _s_emit "Docker" "  - Log out and back in once so '$ADMIN_USER' picks up the docker group (or run: newgrp docker).
   - Smoke test:  docker run --rm hello-world

@@ -34,14 +34,15 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## Hardware: GPUs
 
-- [ ] **Intel integrated graphics (Iris Xe, UHD, Arc iGPU)**: detect the GPU and its generation,
+- [x] **Intel integrated graphics (Iris Xe, UHD, Arc iGPU)**: detect the GPU and its generation,
       install the right VA-API driver (iHD / intel-media-va-driver-non-free, firmware), enable GuC/HuC
       where it helps (low-power encoding), give the containers the `render` group, switch on Intel
       QuickSync in Jellyfin through its API (with the codecs the GPU can decode and encode), use it
       in Tunarr/ErsatzTV and Immich, check it with `vainfo`, and show the GPU and its load
       (`intel_gpu_top`) in the anvil screen and the dashboard.
+- [ ] GPU load (intel_gpu_top) in the dashboard.
 - [ ] NVIDIA GPUs (driver + container toolkit) for Jellyfin transcoding and Immich machine learning.
-- [ ] AMD GPUs (Mesa VA-API) checked the same way.
+- [x] AMD GPUs (Mesa VA-API) checked the same way.
 
 ## Notifications and monitoring
 

@@ -66,6 +66,7 @@ Details:
 | `updates`  | upgrades now + unattended security updates, optional auto-reboot |
 | `sysctl`   | network/kernel hardening, BBR, inotify limits, 1G swapfile on small hosts with no swap |
 | `anvil`    | the Anvil identity: the OS becomes "Anvil Debian" / "Anvil Ubuntu", an anvil logo + system screen at login, zsh with the anvil theme, see below |
+| `gpu`      | hardware video transcoding: Intel (Iris Xe, UHD, Arc) or AMD GPU, drivers and firmware, checked with `vainfo`; Jellyfin, live TV and Immich then use it, see below |
 | `raid`     | mdadm array + filesystem + fstab + initramfs. **Destructive**, see below |
 | `docker`   | Docker Engine + compose from the official repo, log rotation (your own `daemon.json` settings are kept), admin in `docker` group |
 | `dockerui` | Portainer CE web UI for Docker (localhost-only); the admin account is created for you |
@@ -173,6 +174,36 @@ __-/``                            __|   Forged by  serverforge 1.4.1, last run 2
                                         Containers 9 running
                                         Support    help@example.com
 ```
+
+## Hardware transcoding (`gpu`)
+
+A server with an Intel integrated GPU (Iris Xe, UHD, Arc) or an AMD GPU can convert video for phones,
+browsers and slow connections in hardware: several streams at once, at a few watts, instead of
+loading every CPU core.
+
+- **Finds the GPU** in sysfs (vendor, model, kernel driver, render node). With several, the first
+  Intel one wins, then AMD (`GPU_DEVICE="renderD129"` to choose). An NVIDIA card is reported but not
+  set up yet.
+- **Installs what it needs**: Intel's iHD VA-API driver (the non-free build when the distribution
+  offers it: it adds encoders), the GPU firmware, `vainfo` and `intel_gpu_top`; Mesa for AMD.
+- **GuC/HuC on Intel Gen9-Gen11** (Skylake to Ice Lake): when the HuC is not running, it sets
+  `i915 enable_guc=2` for low-power encoding and asks for one reboot. Iris Xe and Arc load it by
+  themselves. `GPU_INTEL_GUC="no"` leaves the kernel alone.
+- **Checks it** with `vainfo` and records exactly what it decodes and encodes (H.264, HEVC 8/10-bit,
+  VP9, AV1, low-power) in `/etc/serverforge/gpu/gpu.json`. A GPU that `vainfo` cannot use fails the
+  module, with `vainfo`'s own words.
+- **Puts it to work**:
+  - **Jellyfin** (`medialink`): Intel QuickSync (or VA-API on AMD) on that device, hardware decoding
+    for exactly those codecs, HEVC/AV1 encoding when the GPU can, low-power encoders where the HuC
+    runs. Only the encoding settings this Jellyfin has are touched (`JELLYFIN_HW_ACCEL="no"` to keep
+    yours).
+  - **Immich** (`photos`): the render node in its container and `ffmpeg.accel` = `qsv`/`vaapi`
+    (`PHOTOS_HW_ACCEL="no"` to skip).
+  - **Live TV** (`iptv`) gets `/dev/dri` as before; pick the device in Tunarr/ErsatzTV's settings.
+  - The **anvil screen** shows the GPU and what it encodes.
+
+The wizard adds `gpu` by itself when you pick the media server, live TV or photos on a machine that
+has a GPU.
 
 ## Watching at home, and VPN tunnels for apps (`media`)
 
@@ -451,6 +482,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_vpn.sh` | WireGuard clients: addresses, NAT endpoint, AllowedIPs, idempotency, no private key in the output |
 | `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |
 | `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
+| `test_gpu.sh` | GPU detection on a fake sysfs, GuC/HuC on and off, the reboot until it takes effect, AMD, failures, dry run; the Arc `vainfo` output comes from a real Intel Arrow Lake iGPU |
 | `test_media.sh` | the media compose file: Jellyfin on the LAN or through Caddy, apps routed through VPN tunnels, refusing to start an app whose tunnel is missing, a stable file whatever the order of the routes |
 | `test_medialink.sh` | the whole media wiring, twice, against mocks of every API, plus the live steps |
 | `test_wizard.sh` | the interactive setup with scripted answers: validation, added dependencies, the saved file, the chained dry run, editing an existing file |

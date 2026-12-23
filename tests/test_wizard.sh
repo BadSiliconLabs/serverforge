@@ -25,7 +25,7 @@ F="$T/conf/config.env"
 
 wizard() { # answers on stdin -> RC, output in $T/out
   set +e
-  PATH="$T/bin:$PATH" SF_WIZARD_LAN="" "$HERE/setup.sh" --wizard -c "$F" >"$T/out" 2>&1
+  PATH="$T/bin:$PATH" SF_WIZARD_LAN="" SF_WIZARD_DRI="$T/no-gpu" "$HERE/setup.sh" --wizard -c "$F" >"$T/out" 2>&1
   RC=$?
   set -e
 }

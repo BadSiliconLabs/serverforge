@@ -116,6 +116,12 @@ EOF
 volumes:
   model-cache:"
   fi
+  # hardware video transcoding with the GPU the gpu module recorded (Intel QuickSync / VA-API)
+  local gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" hw_accel="" hw_dev="" hwdev=""
+  if [[ "${PHOTOS_HW_ACCEL:-auto}" != no && -r "$gj" ]] && have jq; then
+    hw_accel="$(jq -r '.method // empty' "$gj")"; hw_dev="$(jq -r '.device // empty' "$gj")"
+    [[ -n "$hw_accel" && -n "$hw_dev" ]] && hwdev="    devices: [\"$hw_dev:$hw_dev\"]"
+  fi
   # follows Immich's own release compose file (images pinned the way upstream pins them)
   write_file "$PHOTOS_DIR/compose.yaml" 0644 <<YAML
 # managed by serverforge (module: photos), based on Immich's release docker-compose.yml
@@ -129,6 +135,7 @@ services:
       - /etc/localtime:/etc/localtime:ro
     env_file: [.env]
     ports: ["$bind:$PHOTOS_PORT:2283"]
+$hwdev
     depends_on: [redis, database]
     restart: always
     healthcheck:
@@ -188,10 +195,11 @@ YAML
     # settings: the public address (share links, QR codes) and whether machine learning runs
     local cur want
     if cur="$(_ph_api GET /system-config)"; then
-      want="$(D="${PHOTOS_DOMAIN:+https://$PHOTOS_DOMAIN}" jq -c --argjson ml "$(is_true "$PHOTOS_ML" && echo true || echo false)" \
-        '(if $ENV.D != "" then .server.externalDomain = $ENV.D else . end) | .machineLearning.enabled = $ml' <<<"$cur")"
+      want="$(D="${PHOTOS_DOMAIN:+https://$PHOTOS_DOMAIN}" A="$hw_accel" jq -c --argjson ml "$(is_true "$PHOTOS_ML" && echo true || echo false)" \
+        '(if $ENV.D != "" then .server.externalDomain = $ENV.D else . end) | .machineLearning.enabled = $ml
+         | (if $ENV.A != "" then .ffmpeg.accel = $ENV.A | .ffmpeg.accelDecode = true else . end)' <<<"$cur")"
       if [[ "$(jq -cS . <<<"$cur")" != "$(jq -cS . <<<"$want")" ]]; then
-        _ph_api PUT /system-config "$want" >/dev/null && log "Immich: settings updated (address ${PHOTOS_DOMAIN:-none}, machine learning ${PHOTOS_ML})" || fails=$((fails + 1))
+        _ph_api PUT /system-config "$want" >/dev/null && log "Immich: settings updated (address ${PHOTOS_DOMAIN:-none}, machine learning ${PHOTOS_ML}, video transcoding ${hw_accel:-on the CPU})" || fails=$((fails + 1))
       fi
     else
       fails=$((fails + 1))

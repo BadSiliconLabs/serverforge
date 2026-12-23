@@ -694,8 +694,45 @@ _ml_jellyfin() {
       failed=$((failed + 1))
     fi
   done < <(tr ';' '\n' <<<"${JELLYFIN_LIBRARIES:-}")
+  _ml_jellyfin_hw "$base" "$HT" || failed=$((failed + 1))
   _ml_http POST "$base/Library/Refresh" "$HT" >/dev/null || true
   [[ $failed -eq 0 ]]
+}
+
+# Jellyfin hardware transcoding, from what the gpu module found (gpu.json): Intel QuickSync or VA-API,
+# exactly the codecs the GPU decodes and encodes, low-power encoders where the HuC can run.
+# Only fields this Jellyfin version has are changed (JELLYFIN_HW_ACCEL=no leaves it alone).
+_ml_jellyfin_hw() {
+  local base="$1" HT="$2" gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" cur new
+  [[ "${JELLYFIN_HW_ACCEL:-auto}" == no ]] && return 0
+  if [[ ! -r "$gj" ]]; then
+    log "Jellyfin: no GPU recorded, transcoding stays on the CPU (the gpu module sets it up when there is one)"
+    return 0
+  fi
+  cur="$(_ml_http GET "$base/System/Configuration/encoding" "$HT")" || return 1
+  new="$(jq -c --slurpfile g "$gj" '
+    ($g[0]) as $g
+    | def on(l; c): ((l // []) | index(c)) != null;
+    ({h264: "h264", hevc: "hevc", mpeg2: "mpeg2video", vc1: "vc1", vp8: "vp8", vp9: "vp9", av1: "av1"}) as $names
+    | (($g.vendor == "intel") and ($g.huc != "off")) as $lp
+    | {HardwareAccelerationType: $g.method, VaapiDevice: $g.device, QsvDevice: $g.device,
+       EnableHardwareEncoding: true,
+       HardwareDecodingCodecs: ([$g.decode[]? | $names[.] // empty] | unique),
+       EnableDecodingColorDepth10Hevc: on($g.decode; "hevc10"),
+       EnableDecodingColorDepth10Vp9: on($g.decode; "vp9_10"),
+       AllowHevcEncoding: on($g.encode; "hevc"),
+       AllowAv1Encoding: on($g.encode; "av1"),
+       EnableIntelLowPowerH264HwEncoder: ($lp and on($g.lowpower; "h264")),
+       EnableIntelLowPowerHevcHwEncoder: ($lp and on($g.lowpower; "hevc")),
+       EnableTonemapping: on($g.decode; "hevc10")} as $want
+    | reduce ($want | to_entries[]) as $e (.; if has($e.key) then .[$e.key] = $e.value else . end)' <<<"$cur")" \
+    || { warn "Jellyfin: could not read $gj"; return 1; }
+  if [[ "$(jq -S . <<<"$cur")" == "$(jq -S . <<<"$new")" ]]; then
+    log "Jellyfin: hardware transcoding already set ($(jq -r .method "$gj"))"
+    return 0
+  fi
+  _ml_http POST "$base/System/Configuration/encoding" "$HT" "$new" >/dev/null || return 1
+  log "Jellyfin: hardware transcoding on: $(jq -r '(.method | ascii_upcase) + " on " + .model + ", decodes " + (.decode | join(" ")) + ", encodes " + (.encode | join(" "))' "$gj")"
 }
 
 # ---------------------------------------------------------------- orchestration

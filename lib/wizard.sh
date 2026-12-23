@@ -252,6 +252,10 @@ _w_roles() {
   # what the roles need
   for m in dockerui media iptv cloud photos; do _w_on "$m" && ! _w_on docker && { W_ROLES+="docker "; _w_note "added Docker (needed by $m)"; }; done
   if _w_on iptv && ! _w_on media; then W_ROLES+="media "; _w_note "added the media server (live TV is built from its Jellyfin)"; fi
+  # a GPU on this machine: set it up for hardware transcoding (Jellyfin, live TV, Immich)
+  if { _w_on media || _w_on iptv || _w_on photos; } && compgen -G "${SF_WIZARD_DRI:-/dev/dri}/renderD*" >/dev/null; then
+    W_ROLES+="gpu "; _w_note "added GPU setup (this machine has one: hardware transcoding for video)"
+  fi
   return 0
 }
 
@@ -376,7 +380,7 @@ _w_q() { local s="${1//\'/\'\\\'\'}"; printf "'%s'" "$s"; }
 
 _w_modules() {
   local m out="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil"
-  for m in raid docker dockerui vpn nas caddy media medialink iptv cloud photos dashboard backup; do _w_on "$m" && out+=",$m"; done
+  for m in raid gpu docker dockerui vpn nas caddy media medialink iptv cloud photos dashboard backup; do _w_on "$m" && out+=",$m"; done
   printf '%s' "$out"
 }
 

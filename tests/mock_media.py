@@ -51,7 +51,15 @@ S = {
         "machineLearning": {"enabled": True, "urls": ["http://immich-machine-learning:3003"]},
         "backup": {"database": {"enabled": True, "cronExpression": "0 02 * * *", "keepLastAmount": 14}}}, "config_puts": 0},
     "jf": {"wizard": False, "user": None, "pass": None, "plugins": [], "installs": [], "libraries": [],
-           "repos": [], "restarts": 0, "config": {"PluginRepositories": []}},
+           "repos": [], "restarts": 0, "config": {"PluginRepositories": []},
+           # Jellyfin's defaults (no hardware acceleration), plus a field serverforge must leave alone
+           "encoding": {"HardwareAccelerationType": "none", "VaapiDevice": "/dev/dri/renderD128", "QsvDevice": "",
+                        "EnableHardwareEncoding": True, "HardwareDecodingCodecs": ["h264", "vc1"],
+                        "EnableDecodingColorDepth10Hevc": True, "EnableDecodingColorDepth10Vp9": True,
+                        "AllowHevcEncoding": False, "AllowAv1Encoding": False,
+                        "EnableIntelLowPowerH264HwEncoder": False, "EnableIntelLowPowerHevcHwEncoder": False,
+                        "EnableTonemapping": False, "EncodingThreadCount": -1},
+           "encoding_posts": 0},
 }
 NEXT_ID = [100]
 
@@ -300,6 +308,12 @@ class H(BaseHTTPRequestHandler):
             name = urllib.parse.unquote(path.split("/Packages/Installed/")[1])
             j["installs"].append({"name": name, "guid": qs.get("assemblyGuid"), "version": qs.get("version")})
             j["plugins"].append([name, qs.get("version")])
+            return self.send(204)
+        if path == "/System/Configuration/encoding":
+            if m == "GET":
+                return self.send(200, j["encoding"])
+            j["encoding"] = data
+            j["encoding_posts"] += 1
             return self.send(204)
         if path == "/System/Configuration":
             if m == "GET":
