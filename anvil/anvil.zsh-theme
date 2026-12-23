@@ -23,9 +23,11 @@ ZSH_THEME_GIT_PROMPT_SUFFIX='%f'
 ZSH_THEME_GIT_PROMPT_DIRTY=' %F{203}●%f'
 ZSH_THEME_GIT_PROMPT_CLEAN=' %F{114}✓%f'
 
-_anvil_git() { (( $+functions[git_prompt_info] )) && git_prompt_info; }
+# without oh-my-zsh there is no git part. (With it, git_prompt_info has to appear literally in
+# PROMPT: that is how oh-my-zsh decides to compute it in the background.)
+(( $+functions[git_prompt_info] )) || git_prompt_info() { :; }
 
-PROMPT='%F{240}╭─%f ${_anvil_user}%F{244}@%f${_anvil_host} %F{252}%B%~%b%f$(_anvil_git)%(1j. %F{244}[%j job%(2j.s.)]%f.)
+PROMPT='%F{240}╭─%f ${_anvil_user}%F{244}@%f${_anvil_host} %F{252}%B%~%b%f$(git_prompt_info)%(1j. %F{244}[%j job%(2j.s.)]%f.)
 %F{240}╰─%f%(?.%F{208}.%F{203})❯%f '
 RPROMPT='%(?..%F{203}✘ %?%f  )%F{240}%T%f'
 PROMPT2='%F{240}   %f%F{208}…%f '

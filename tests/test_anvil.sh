@@ -88,6 +88,9 @@ grep -q '^OS: *Anvil Debian GNU/Linux 12 (bookworm)$' "$T/plain.txt" && ok "repo
 grep -q '^Based on: *Debian GNU/Linux 12 (bookworm)$' "$T/plain.txt" && ok "report: base" || bad "report base"
 grep -q '^Support: *help@example.com, +39 000$' "$T/plain.txt" && ok "report: support contact" || bad "report support"
 grep -q '^Forged by: *serverforge 1.4.0' "$T/plain.txt" && ok "report: serverforge version" || bad "report version"
+grep -q '^Security: *firewall off' "$T/plain.txt" && ok "report: firewall off without ufw" || bad "firewall state (off)"
+mkdir -p "$S/etc/ufw"; printf 'ENABLED=yes\n' >"$S/etc/ufw/ufw.conf"   # ufw.service is inactive until a reboot
+grep -q '^Security: *firewall on' <<<"$(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain)" && ok "report: an enabled ufw counts as on" || bad "firewall state (ufw enabled)"
 ! grep -q $'\033' "$T/plain.txt" && ok "report has no colour codes" || bad "colour codes in the report"
 LANG=C.UTF-8 ANVIL_ROOT="$S" "$HERE/anvil/anvil" --no-color >"$T/blocks.txt"
 grep -q '█' "$T/blocks.txt" && grep -q 'Anvil Debian' "$T/blocks.txt" && ok "screen: block logo + name" || bad "block screen"
