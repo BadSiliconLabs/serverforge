@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.1: a real anvil
 
 ### Changed
 - `anvil`: a new logo, drawn as a vector (`anvil/art/anvil.svg`) and traced into plain ASCII by

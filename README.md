@@ -162,7 +162,7 @@ numpy and Pillow), then paste the result into `anvil/anvil`; `tests/test_anvil.s
                                         -----------
               _______________________   OS         Anvil Debian GNU/Linux 12 (bookworm)
      __.-/'``` _____________________|   Based on   Debian GNU/Linux 12 (bookworm)
-__-/``                            __|   Forged by  serverforge 1.4.0, last run 2026-12-23 22:10
+__-/``                            __|   Forged by  serverforge 1.4.1, last run 2026-12-23 22:10
   ````''\--.,_                ,/'``     Kernel     6.1.0-28-amd64
               `\_           _'          Uptime     3d 4h 12m
                 |           |           Load       0.12 0.30 0.25  (4 cores)
