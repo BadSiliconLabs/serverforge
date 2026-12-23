@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# sf-health - serverforge's health checks; tells you (sf-notify) when something breaks and when it is
+# fixed again, once each, never the same alert over and over. Run by sf-health.timer every 15 minutes.
+#
+#   sf-health            check, and notify about changes
+#   sf-health --status   print the current problems, notify nobody
+#   sf-health --digest   also send the daily digest (fail2ban bans); sf-health.timer does it once a day
+#
+# Checks: failed services, full disks, degraded RAID, SMART health, failed or overdue backups, VPN
+# tunnels (media) down, a reboot waiting. Settings: /etc/serverforge/notify/notify.env.
+# SF_HEALTH_ROOT prefixes the files it reads, SF_HEALTH_STATE moves its memory (tests).
+set -uo pipefail
+
+R="${SF_HEALTH_ROOT:-}"
+STATE="${SF_HEALTH_STATE:-/var/lib/serverforge/health}"
+ENV_FILE="${SF_NOTIFY_ENV:-/etc/serverforge/notify/notify.env}"
+NOTIFY="${SF_NOTIFY_BIN:-/usr/local/sbin/sf-notify}"
+MODE=check
+case "${1:-}" in --status) MODE=status ;; --digest) MODE=digest ;; "") ;; *) echo "usage: sf-health [--status|--digest]" >&2; exit 2 ;; esac
+
+DISK_PCT=90 BACKUP_MAX_AGE_H=48 HEALTH_IGNORE_UNITS=""
+# shellcheck disable=SC1090
+[[ -r "$ENV_FILE" ]] && . "$ENV_FILE"
+have() { command -v "$1" >/dev/null 2>&1; }
+
+declare -A PROB=()   # key -> one-line description of what is wrong now
+prob() { PROB[$1]="$2"; }
+
+# ---- failed services
+if have systemctl; then
+  while read -r unit _; do
+    [[ -n "$unit" ]] || continue
+    [[ " $HEALTH_IGNORE_UNITS " == *" $unit "* ]] && continue
+    prob "unit:$unit" "service $unit failed (see: journalctl -u $unit)"
+  done < <(systemctl list-units --state=failed --no-legend --plain 2>/dev/null)
+fi
+
+# ---- disks over DISK_PCT
+while read -r src _ _ _ pct mnt; do
+  pct="${pct%\%}"
+  [[ "$pct" =~ ^[0-9]+$ ]] || continue
+  if (( pct >= DISK_PCT )); then prob "disk:$mnt" "disk $mnt is ${pct}% full ($src)"; fi
+done < <(df -P -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null | tail -n +2)
+
+# ---- RAID: an array with a missing member shows [U_] in /proc/mdstat
+if [[ -r "$R/proc/mdstat" ]]; then
+  while read -r arr st; do
+    [[ -n "$arr" ]] && prob "raid:$arr" "RAID array /dev/$arr is degraded $st (see: cat /proc/mdstat)"
+  done < <(awk '/^md[0-9]+ :/ { a = $1 } a && /\[[U_]+\]$/ { if ($NF ~ /_/) print a, $NF; a = "" }' "$R/proc/mdstat")
+fi
+
+# ---- SMART (needs root and smartmontools)
+if have smartctl && [[ $EUID -eq 0 || -n "$R" ]]; then
+  while read -r dev _; do
+    [[ -n "$dev" ]] || continue
+    out="$(smartctl -H "$dev" 2>/dev/null)"
+    # ATA/NVMe: "...test result: PASSED"; SCSI: "SMART Health Status: OK"; no verdict = no SMART
+    grep -qiE 'result: *PASSED|Health Status: *OK' <<<"$out" && continue
+    if grep -qiE 'result:|Health Status:' <<<"$out"; then
+      prob "smart:$dev" "disk $dev reports a SMART failure: replace it soon (see: smartctl -a $dev)"
+    fi
+  done < <(smartctl --scan 2>/dev/null | grep -v '^#')
+fi
+
+# ---- backups (serverforge's backup module)
+if have systemctl && systemctl is-enabled --quiet serverforge-backup.timer 2>/dev/null; then
+  res="$(systemctl show -p Result --value serverforge-backup.service 2>/dev/null)"
+  last="$(systemctl show -p ExecMainExitTimestamp --value serverforge-backup.service 2>/dev/null)"
+  if [[ -n "$last" && "$last" != "n/a" ]]; then
+    age_h=$(( ( $(date +%s) - $(date -d "$last" +%s 2>/dev/null || date +%s) ) / 3600 ))
+    if [[ "$res" != success ]]; then
+      prob "backup:result" "the last backup failed ($res) at $last (see: journalctl -u serverforge-backup)"
+    elif (( age_h > BACKUP_MAX_AGE_H )); then
+      prob "backup:age" "no backup for ${age_h} hours (last: $last)"
+    fi
+  fi
+fi
+
+# ---- VPN tunnels of the media apps
+if have docker; then
+  while read -r name status; do
+    [[ -n "$name" ]] || continue
+    [[ "$status" == *"(healthy)"* || "$status" == *"health: starting"* ]] && continue
+    prob "tunnel:$name" "VPN tunnel ${name#media-tunnel-} is not healthy ($status): the apps routed through it have no connection"
+  done < <(timeout 10 docker ps -a --filter 'name=^media-tunnel-' --format '{{.Names}} {{.Status}}' 2>/dev/null | sed 's/-1 / /')
+fi
+
+# ---- a reboot waiting (kernel or GPU firmware updates)
+if [[ -e "$R/var/run/reboot-required" ]]; then
+  prob "reboot" "a reboot is waiting$( [[ -r "$R/var/run/reboot-required.pkgs" ]] && printf ' (for: %s)' "$(tr '\n' ' ' <"$R/var/run/reboot-required.pkgs" | sed 's/ $//')")"
+fi
+
+# ---------------------------------------------------------------- report
+
+if [[ "$MODE" == status ]]; then
+  if [[ ${#PROB[@]} -eq 0 ]]; then echo "all good"; else printf '%s\n' "${PROB[@]}" | sort; fi
+  [[ ${#PROB[@]} -eq 0 ]]; exit
+fi
+
+mkdir -p "$STATE"
+declare -a NEW=() FIXED=()
+for key in "${!PROB[@]}"; do
+  f="$STATE/$(printf '%s' "$key" | tr -c 'A-Za-z0-9._-' '_')"
+  # new, or the same check with a different message (e.g. a disk filling further)
+  if [[ ! -f "$f" ]] || [[ "$(sed -n 2p "$f")" != "${PROB[$key]}" ]]; then NEW+=("${PROB[$key]}"); fi
+  printf '%s\n%s\n' "$key" "${PROB[$key]}" >"$f"
+done
+for f in "$STATE"/*; do
+  [[ -f "$f" ]] || continue
+  [[ "$(basename "$f")" == digest-* ]] && continue
+  key="$(sed -n 1p "$f")"
+  if [[ -z "${PROB[$key]+x}" ]]; then FIXED+=("$(sed -n 2p "$f")"); rm -f "$f"; fi
+done
+
+if [[ ${#NEW[@]} -gt 0 ]]; then
+  prio=high
+  grep -qE 'degraded|SMART failure|backup failed|tunnel' <<<"$(printf '%s\n' "${NEW[@]}")" && prio=urgent
+  printf '%s\n' "${NEW[@]}" | sort | "$NOTIFY" -t "${#NEW[@]} problem(s)" -p "$prio" -T warning
+fi
+if [[ ${#FIXED[@]} -gt 0 ]]; then
+  printf 'resolved: %s\n' "${FIXED[@]}" | sort | "$NOTIFY" -t "${#FIXED[@]} problem(s) resolved" -p low -T white_check_mark
+fi
+
+# ---- daily digest: things worth knowing but not worth an alert
+if [[ "$MODE" == digest ]]; then
+  today="$(date +%F)"
+  if [[ "$(cat "$STATE/digest-day" 2>/dev/null)" != "$today" ]]; then
+    lines=()
+    if have fail2ban-client; then
+      banned="$(fail2ban-client status sshd 2>/dev/null | sed -n 's/.*Total banned:[[:space:]]*//p')"
+      [[ -n "$banned" && "$banned" != 0 ]] && lines+=("fail2ban: $banned address(es) banned so far for SSH brute force")
+    fi
+    [[ ${#PROB[@]} -gt 0 ]] && lines+=("still open: ${#PROB[@]} problem(s) (sudo sf-health --status)")
+    if [[ ${#lines[@]} -gt 0 ]]; then printf '%s\n' "${lines[@]}" | "$NOTIFY" -t "daily digest" -p low -T newspaper; fi
+    printf '%s\n' "$today" >"$STATE/digest-day"
+  fi
+fi
+exit 0

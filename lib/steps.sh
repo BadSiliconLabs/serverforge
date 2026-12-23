@@ -120,6 +120,24 @@ steps_anvil() {
   _s_emit "Anvil" "$body"
 }
 
+steps_notify() {
+  local body="" ch=""
+  [[ -n "${NOTIFY_NTFY_URL:-}" ]] && ch+=" ntfy"
+  [[ -n "${NOTIFY_TELEGRAM_TOKEN:-}" ]] && ch+=" Telegram"
+  [[ -n "${NOTIFY_EMAIL:-}" ]] && ch+=" e-mail"
+  if [[ -z "$ch" ]]; then
+    body+="  - No alert channel yet: problems only go to the system log. Quickest: install the ntfy app on your phone,
+    subscribe to a long random topic, set NOTIFY_NTFY_URL=\"https://ntfy.sh/<that topic>\" and run:  sudo ./setup.sh -m notify
+"
+  elif [[ -n "${NOTIFY_NTFY_URL:-}" ]]; then
+    body+="  - Subscribe to ${NOTIFY_NTFY_URL} in the ntfy app (phone or desktop) to receive the alerts.
+"
+  fi
+  [[ -n "$body" ]] && body+="  - What is wrong right now:  sudo sf-health --status      Send yourself something:  sudo sf-notify -t test hello
+"
+  _s_emit "Notifications" "$body"
+}
+
 steps_gpu() {
   local gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" body=""
   [[ -r "$gj" ]] && have jq || { _s_emit "GPU" ""; return 0; }

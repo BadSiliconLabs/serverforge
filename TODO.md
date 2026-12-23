@@ -46,8 +46,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## Notifications and monitoring
 
-- [ ] A mail relay (msmtp) so cron, unattended-upgrades and smartd mail reaches you.
-- [ ] Alerts through ntfy / e-mail / Telegram: failed backups, degraded RAID, SMART warnings, failed
+- [x] A mail relay (msmtp) so cron, unattended-upgrades and smartd mail reaches you.
+- [x] Alerts through ntfy / e-mail / Telegram: failed backups, degraded RAID, SMART warnings, failed
       units, a VPN tunnel down, disk nearly full, fail2ban bans (digest).
 - [ ] An uptime/health page for the services (or Uptime Kuma).
 - [ ] Log shipping option (Loki / journal-remote) for several servers.

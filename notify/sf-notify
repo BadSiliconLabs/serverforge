@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# sf-notify - send a message to every channel set up by serverforge's notify module.
+#
+#   sf-notify [-t TITLE] [-p low|default|high|urgent] [-T tag,tag] MESSAGE...
+#   echo "long text" | sf-notify -t "Backup report"
+#
+# Channels come from /etc/serverforge/notify/notify.env (root-only): ntfy, Telegram, e-mail (through
+# the system's sendmail, msmtp). Secrets reach curl through stdin, never the command line.
+# Exit status: 0 if at least one channel took the message (or none is configured), 1 if all failed.
+# SF_NOTIFY_ENV moves the settings file (tests).
+set -uo pipefail
+
+ENV_FILE="${SF_NOTIFY_ENV:-/etc/serverforge/notify/notify.env}"
+TITLE="" PRIO="default" TAGS=""
+while getopts "t:p:T:h" o; do
+  case "$o" in
+    t) TITLE="$OPTARG" ;;
+    p) PRIO="$OPTARG" ;;
+    T) TAGS="$OPTARG" ;;
+    h) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+MSG="$*"
+if [[ -z "$MSG" && ! -t 0 ]]; then MSG="$(cat)"; fi
+[[ -n "$MSG" ]] || { echo "sf-notify: no message (see -h)" >&2; exit 2; }
+case "$PRIO" in low|default|high|urgent) ;; *) echo "sf-notify: priority must be low, default, high or urgent" >&2; exit 2 ;; esac
+
+NTFY_URL="" NTFY_TOKEN="" TELEGRAM_TOKEN="" TELEGRAM_CHAT="" EMAIL_TO="" EMAIL_FROM="" HOST_LABEL=""
+# shellcheck disable=SC1090
+[[ -r "$ENV_FILE" ]] && . "$ENV_FILE"
+HOST_LABEL="${HOST_LABEL:-$(hostname 2>/dev/null || echo server)}"
+TITLE="${TITLE:-$HOST_LABEL}"
+
+sent=0 tried=0
+
+# curl reads its whole configuration (URL, headers) from stdin: nothing secret in `ps`
+send_ntfy() {
+  local prio_hdr
+  case "$PRIO" in low) prio_hdr=2 ;; default) prio_hdr=3 ;; high) prio_hdr=4 ;; urgent) prio_hdr=5 ;; esac
+  {
+    printf 'url = "%s"\n' "$NTFY_URL"
+    printf 'header = "Title: %s"\n' "${TITLE//\"/\'}"
+    printf 'header = "Priority: %s"\n' "$prio_hdr"
+    [[ -n "$TAGS" ]] && printf 'header = "Tags: %s"\n' "$TAGS"
+    [[ -n "$NTFY_TOKEN" ]] && printf 'header = "Authorization: Bearer %s"\n' "$NTFY_TOKEN"
+    printf 'data-binary = "@%s"\n' "$1"
+  } | curl -fsS --max-time 20 -o /dev/null -K -
+}
+
+send_telegram() {
+  local body
+  body="$(jq -nc --arg c "$TELEGRAM_CHAT" --arg t "$TITLE" --rawfile m "$1" '{chat_id: $c, text: ($t + "\n" + $m), disable_web_page_preview: true}')" || return 1
+  {
+    printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TELEGRAM_TOKEN"
+    printf 'header = "Content-Type: application/json"\n'
+    printf 'data-binary = "@-"\n'
+  } >"$1.cfg"
+  printf '%s' "$body" | curl -fsS --max-time 20 -o /dev/null -K "$1.cfg"
+  local rc=$?; rm -f "$1.cfg"; return $rc
+}
+
+send_mail() {
+  local sm
+  sm="$(command -v sendmail || echo /usr/sbin/sendmail)"
+  [[ -x "$sm" ]] || return 1
+  {
+    printf 'To: %s\n' "$EMAIL_TO"
+    [[ -n "$EMAIL_FROM" ]] && printf 'From: %s\n' "$EMAIL_FROM"
+    printf 'Subject: [%s] %s\n' "$HOST_LABEL" "$TITLE"
+    [[ "$PRIO" == urgent || "$PRIO" == high ]] && printf 'X-Priority: 1\n'
+    printf 'Content-Type: text/plain; charset=UTF-8\n\n'
+    cat "$1"
+  } | "$sm" -t
+}
+
+tmp="$(mktemp)"; trap 'rm -f "$tmp" "$tmp.cfg"' EXIT
+chmod 600 "$tmp"
+printf '%s\n' "$MSG" >"$tmp"
+
+if [[ -n "$NTFY_URL" ]]; then tried=$((tried + 1)); if send_ntfy "$tmp"; then sent=$((sent + 1)); else echo "sf-notify: ntfy failed" >&2; fi; fi
+if [[ -n "$TELEGRAM_TOKEN" && -n "$TELEGRAM_CHAT" ]]; then tried=$((tried + 1)); if send_telegram "$tmp"; then sent=$((sent + 1)); else echo "sf-notify: Telegram failed" >&2; fi; fi
+if [[ -n "$EMAIL_TO" ]]; then tried=$((tried + 1)); if send_mail "$tmp"; then sent=$((sent + 1)); else echo "sf-notify: e-mail failed" >&2; fi; fi
+
+if [[ $tried -eq 0 ]]; then
+  logger -t sf-notify -- "$TITLE: $MSG" 2>/dev/null || true
+  exit 0
+fi
+[[ $sent -gt 0 ]]

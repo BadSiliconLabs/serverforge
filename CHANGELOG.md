@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### New: alerts
+- `notify` module: alerts through ntfy, Telegram or e-mail (`sf-notify`); msmtp as the system's
+  sendmail so cron/unattended-upgrades/smartd mail arrives; `sf-health` every 15 minutes (failed
+  services, full disks, degraded RAID, SMART, backups, VPN tunnels, pending reboot), each problem
+  reported once and once more when resolved; a daily digest; a test message when channels change.
+
 ### New: hardware transcoding on Intel (Iris Xe, UHD, Arc) and AMD GPUs
 - `gpu` module: finds the GPU, installs its VA-API driver (Intel iHD, non-free build when available;
   Mesa for AMD), firmware and tools, turns on GuC/HuC on Intel Gen9-11 when needed (one reboot),

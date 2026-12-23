@@ -67,6 +67,7 @@ Details:
 | `sysctl`   | network/kernel hardening, BBR, inotify limits, 1G swapfile on small hosts with no swap |
 | `anvil`    | the Anvil identity: the OS becomes "Anvil Debian" / "Anvil Ubuntu", an anvil logo + system screen at login, zsh with the anvil theme, see below |
 | `gpu`      | hardware video transcoding: Intel (Iris Xe, UHD, Arc) or AMD GPU, drivers and firmware, checked with `vainfo`; Jellyfin, live TV and Immich then use it, see below |
+| `notify`   | alerts on your phone or by e-mail (ntfy, Telegram, SMTP), system mail delivered, health checks every 15 minutes, see below |
 | `raid`     | mdadm array + filesystem + fstab + initramfs. **Destructive**, see below |
 | `docker`   | Docker Engine + compose from the official repo, log rotation (your own `daemon.json` settings are kept), admin in `docker` group |
 | `dockerui` | Portainer CE web UI for Docker (localhost-only); the admin account is created for you |
@@ -174,6 +175,23 @@ __-/``                            __|   Forged by  serverforge 1.4.1, last run 2
                                         Containers 9 running
                                         Support    help@example.com
 ```
+
+## Alerts (`notify`)
+
+The server tells you when it needs you, once when something breaks and once when it is fixed:
+
+- **Channels**: [ntfy](https://ntfy.sh) (phone/desktop push, quickest to set up), Telegram, and e-mail
+  through your provider's SMTP server. `sudo sf-notify -t Title message` sends to all of them; tokens
+  and passwords are passed through stdin and root-only files, never on a command line.
+- **System mail is delivered**: with `NOTIFY_SMTP_HOST`, msmtp becomes the system's `sendmail`, so
+  mail from cron, unattended-upgrades (on errors) and smartd reaches `NOTIFY_EMAIL`.
+- **Health checks** (`sf-health`, every 15 minutes): failed services, disks over `NOTIFY_DISK_PCT`,
+  degraded RAID, SMART failures, a failed backup or none for `NOTIFY_BACKUP_MAX_AGE_H`, VPN tunnels
+  down, a reboot waiting. Each problem is reported once, again only if it gets worse (a disk
+  filling further), and once when it is resolved. A daily digest at 08:30 lists fail2ban bans and
+  what is still open. `sudo sf-health --status` shows it any time.
+- A **test message** goes out whenever the channels change; if it does not get through, the module
+  fails, so a typo in a token does not leave you without alerts.
 
 ## Hardware transcoding (`gpu`)
 
@@ -482,6 +500,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_vpn.sh` | WireGuard clients: addresses, NAT endpoint, AllowedIPs, idempotency, no private key in the output |
 | `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |
 | `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
+| `test_notify.sh` | sf-notify (every channel, no secret on a command line, exit codes), sf-health (each check, one alert per problem, resolved messages, the digest), the module (msmtp, timers, the test message, a broken channel) |
 | `test_gpu.sh` | GPU detection on a fake sysfs, GuC/HuC on and off, the reboot until it takes effect, AMD, failures, dry run; the Arc `vainfo` output comes from a real Intel Arrow Lake iGPU |
 | `test_media.sh` | the media compose file: Jellyfin on the LAN or through Caddy, apps routed through VPN tunnels, refusing to start an app whose tunnel is missing, a stable file whatever the order of the routes |
 | `test_medialink.sh` | the whole media wiring, twice, against mocks of every API, plus the live steps |
