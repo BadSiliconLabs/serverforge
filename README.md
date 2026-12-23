@@ -382,6 +382,31 @@ Media server with live TV channels:
 MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,vpn,media,medialink,iptv,backup"
 ```
 
+## Running it with an AI agent
+
+serverforge can be run by an AI agent (Claude Code, Codex, Cursor, Gemini CLI...) on your
+instructions: you say what the server should do, the agent writes `config.env`, shows you exactly
+what would change, and makes the changes when you say go.
+
+- **`AGENTS.md`** tells agents how: dry run first, your explicit go before every real run, the
+  changes that need your own words (RAID erasing disks, SSH changes on the machine they are connected
+  through, publishing services, reboots), and secrets that stay on the server. `CLAUDE.md` loads it
+  for Claude Code, and `.claude/skills/serverforge` makes Claude Code use it whenever you ask for a
+  server to be set up.
+- **`--json`** gives agents and scripts one JSON document on stdout instead of the log (which goes to
+  stderr): the plan, each module's status, the changes a dry run would make, the end of a failed
+  module's output, the manual steps, whether a reboot is needed, and an exit code. With `--json` a run
+  must say `-n` or `-y`, so it never stops at a prompt. `--list --json` describes every module and the
+  settings it reads.
+
+```bash
+sudo ./setup.sh -c config.env -n --json | jq '.modules[] | {name, changes}'   # what would change
+sudo ./setup.sh -c config.env -y --json > report.json                         # after your go
+```
+
+For example, in Claude Code from a clone of this repository: *"Set up my VPS at 203.0.113.7 as a
+Docker host with Caddy for example.com and nightly backups to my B2 bucket; show me the plan first."*
+
 ## Extending
 
 Add `modules/<name>.sh` defining `module_<name>()` (line 2 of the file is its `--list`
@@ -402,7 +427,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | Test | What it covers |
 |------|----------------|
 | `test_units.sh` | shared helpers (network math, validation, checked writes), SSH key checks, `daemon.json` merge, no re-owning of media folders |
-| `test_setup.sh` | runner: a failing command stops its module (file:line reported), ordering, de-duplication, a dry run of all 20 other modules |
+| `test_setup.sh` | runner: a failing command stops its module (file:line reported), ordering, de-duplication, a dry run of all 20 other modules, the `--json` reports (valid, stdout only, failures, refusals) |
 | `test_ssh.sh` | lockout guards with fake sshd/systemctl/ufw/sudo: key-only, no-sudo user, NOPASSWD, socket activation, port opened first, rollback, not-listening |
 | `test_vpn.sh` | WireGuard clients: addresses, NAT endpoint, AllowedIPs, idempotency, no private key in the output |
 | `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |

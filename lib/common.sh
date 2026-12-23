@@ -13,7 +13,7 @@ fi
 log()  { printf '%s[%s]%s %s\n' "$C_BLU" "${CURRENT_MODULE:-forge}" "$C_RST" "$*"; }
 ok()   { printf '%s[%s]%s %s\n' "$C_GRN" "${CURRENT_MODULE:-forge}" "$C_RST" "$*"; }
 warn() { printf '%s[%s] WARN:%s %s\n' "$C_YEL" "${CURRENT_MODULE:-forge}" "$C_RST" "$*" >&2; }
-die()  { printf '%s[%s] ERROR:%s %s\n' "$C_RED" "${CURRENT_MODULE:-forge}" "$C_RST" "$*" >&2; exit 1; }
+die()  { SF_ERROR="$*"; printf '%s[%s] ERROR:%s %s\n' "$C_RED" "${CURRENT_MODULE:-forge}" "$C_RST" "$*" >&2; exit 1; }
 
 # ---------- execution ----------
 DRY_RUN="${DRY_RUN:-0}"

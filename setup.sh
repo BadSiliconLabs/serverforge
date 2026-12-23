@@ -46,6 +46,7 @@ run_module() {
   (
     set -Eeuo pipefail
     exec 9>&-   # programs started by modules must not inherit (and keep holding) the run lock
+    exec 3>&-   # ... nor the --json report channel (a daemon holding it would keep an agent waiting)
     # shellcheck disable=SC2154  # rc is assigned inside the trap string itself
     trap 'rc=$?; warn "failed (exit $rc) at ${BASH_SOURCE[0]##*/}:$LINENO: $BASH_COMMAND"' ERR
     # shellcheck disable=SC1090
@@ -66,6 +67,74 @@ MODULES_ARG=""
 LIST_ONLY=0
 SHOW_STEPS=0
 WIZARD=0
+JSON=0
+SHOW_VERSION=0
+
+# ---------- --json: one machine-readable document on stdout, for scripts and AI agents ----------
+# json_str STRING : a JSON string literal
+json_str() {
+  local s="$1"
+  s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"; s="${s//$'\r'/\\r}"; s="${s//$'\t'/\\t}"
+  s="$(printf '%s' "$s" | tr -d '\000-\010\013\014\016-\037')"   # other control characters (colours)
+  printf '"%s"' "$s"
+}
+# json_list ITEM... : a JSON array of strings
+json_list() {
+  local out="" i
+  for i in "$@"; do out+="${out:+,}$(json_str "$i")"; done
+  printf '[%s]' "$out"
+}
+json_bool() { if [[ "$1" == 1 ]]; then printf true; else printf false; fi; }
+
+# json_steps MODULE... : the recorded manual steps of those modules, as [{"module":..,"text":..}]
+json_steps() {
+  local m f out=""
+  for m in "$@"; do
+    f="$STEPS_DIR/$m.txt"
+    [[ -s "$f" ]] && out+="${out:+,}{\"module\":$(json_str "$m"),\"text\":$(json_str "$(cat "$f")")}"
+  done
+  printf '[%s]' "$out"
+}
+
+# json_modules : every module with its description and the settings it reads (with their defaults)
+json_modules() {
+  local m f desc out="" settings key def seen
+  for m in "${ALL_MODULES[@]}"; do
+    f="$FORGE_DIR/modules/$m.sh"
+    desc="$(sed -n '2s/^# *[a-z0-9]*: *//p' "$f")"
+    settings="" seen=" "
+    while read -r key def; do
+      [[ "$seen" == *" $key "* ]] && continue
+      seen+="$key "
+      def="${def#\"}"; def="${def%\"}"
+      settings+="${settings:+,}{\"name\":$(json_str "$key"),\"default\":$(json_str "$def")}"
+    done < <(sed -n 's/^[[:space:]]*cfg \([A-Z_][A-Z0-9_]*\) \(.*\)$/\1 \2/p' "$f")
+    out+="${out:+,}{\"name\":$(json_str "$m"),\"description\":$(json_str "$desc")"
+    out+=",\"baseline\":$(json_bool "$([[ ",$BASELINE," == *",$m,"* ]] && echo 1)")"
+    out+=",\"destructive\":$(json_bool "$([[ "$m" == raid ]] && echo 1)")"
+    out+=",\"settings\":[$settings]}"
+  done
+  printf '[%s]' "$out"
+}
+BASELINE="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil"
+
+# json_mod_extra STATUS : extra fields for the module that just ran, from its captured output in
+# $modlog: in a dry run the changes it would make, after a failure the last lines it printed
+json_mod_extra() {
+  [[ -n "${modlog:-}" && -f "$modlog" ]] || return 0
+  local lines=() l
+  if [[ "$DRY_RUN" == 1 ]]; then
+    while IFS= read -r l; do lines+=("$l"); done < <(sed -n 's/^\[dry-run\] //p' "$modlog" | head -n 300)
+    printf ',"changes":%s' "$(json_list "${lines[@]}")"
+  fi
+  if [[ "$1" == failed ]]; then
+    while IFS= read -r l; do lines+=("$l"); done < <(tail -n 25 "$modlog")
+    printf ',"output_tail":%s' "$(json_list "${lines[@]}")"
+  fi
+  rm -f "$modlog" "$modlog.rc"
+  return 0
+}
 
 usage() {
   cat <<EOF
@@ -84,6 +153,8 @@ Options:
   -l, --list            list available modules
   -s, --steps           show the manual steps still pending from earlier runs
   -V, --version         print the version
+  -j, --json            machine-readable: one JSON document on stdout, the log on stderr
+                        (for scripts and AI agents; a run needs -n or -y, see AGENTS.md)
   -h, --help            this help
 
 Modules always run in dependency order (see --list), whatever order you give them in.
@@ -93,6 +164,7 @@ Examples:
   sudo ./setup.sh -c config.env -n
   sudo ./setup.sh -c config.env
   sudo ./setup.sh -m base,docker,caddy -y
+  sudo ./setup.sh -c config.env -n --json     (what an AI agent runs first)
 EOF
 }
 
@@ -100,28 +172,53 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     -c|--config)  CONFIG_FILE="${2:?missing file}"; shift 2 ;;
     -m|--modules) MODULES_ARG="${2:?missing list}"; shift 2 ;;
-    -a|--all-safe) MODULES_ARG="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil"; shift ;;
+    -a|--all-safe) MODULES_ARG="$BASELINE"; shift ;;
     -n|--dry-run) DRY_RUN=1; shift ;;
     -y|--yes)     ASSUME_YES=1; shift ;;
     -l|--list)    LIST_ONLY=1; shift ;;
     -s|--steps)   SHOW_STEPS=1; shift ;;
     -w|--wizard|-i|--interactive) WIZARD=1; shift ;;
-    -V|--version) echo "serverforge $SERVERFORGE_VERSION"; exit 0 ;;
+    -V|--version) SHOW_VERSION=1; shift ;;
+    -j|--json)    JSON=1; shift ;;
     -h|--help)    usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
 done
 export DRY_RUN ASSUME_YES
 
+if [[ $JSON -eq 1 ]]; then
+  # fd 3 = the real stdout, for the JSON document only; everything people read goes to stderr
+  exec 3>&1 1>&2
+  C_RED="" C_GRN="" C_YEL="" C_BLU="" C_DIM="" C_BOLD="" C_RST=""
+  JSON_DONE=0
+  # a run that stops early (bad config, unknown module, a refusal) still answers in JSON
+  trap 'rc=$?; if [[ $JSON_DONE -eq 0 ]]; then printf "{\"serverforge\":%s,\"ok\":false,\"exit_code\":%d,\"error\":%s}\n" "$(json_str "$SERVERFORGE_VERSION")" "$rc" "$(json_str "${SF_ERROR:-exited before the run started (see stderr)}")" >&3; fi' EXIT
+  json_out() { JSON_DONE=1; printf '%s\n' "$1" >&3; }
+fi
+
+if [[ $SHOW_VERSION -eq 1 ]]; then
+  if [[ $JSON -eq 1 ]]; then json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION")}"; else echo "serverforge $SERVERFORGE_VERSION"; fi
+  exit 0
+fi
+
 if [[ $SHOW_STEPS -eq 1 ]]; then
+  if [[ $JSON -eq 1 ]]; then json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"manual_steps\":$(json_steps "${ALL_MODULES[@]}")}"; exit 0; fi
   out="$(collect_steps "${ALL_MODULES[@]}")"
   if [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo "No manual steps pending."; fi
   exit 0
 fi
 
 if [[ $LIST_ONLY -eq 1 ]]; then
+  if [[ $JSON -eq 1 ]]; then json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"modules\":$(json_modules)}"; exit 0; fi
   list_modules
   exit 0
+fi
+
+if [[ $JSON -eq 1 ]]; then
+  [[ $WIZARD -eq 0 ]] || die "--json cannot drive the wizard (it asks a person questions): write config.env yourself (see config.example.env)"
+  # an agent must say what it wants: look (-n) or act (-y). Never a prompt it cannot answer.
+  [[ "$DRY_RUN" == 1 || "${ASSUME_YES:-0}" == 1 ]] || die "--json needs -n (dry run: change nothing) or -y (make the changes, no prompts)"
+  NONINTERACTIVE=1; export NONINTERACTIVE
 fi
 
 # ---------- interactive mode ----------
@@ -151,7 +248,7 @@ if [[ -n "$CONFIG_FILE" ]]; then
 fi
 
 # defaults shared across modules
-cfg MODULES "base,user,ssh,firewall,fail2ban,updates,sysctl,anvil"
+cfg MODULES "$BASELINE"
 cfg TIMEZONE "UTC"
 cfg LOCALE "en_US.UTF-8"
 cfg ADMIN_USER "admin"
@@ -210,24 +307,34 @@ if [[ "$DRY_RUN" != "1" ]]; then
   mkdir -p "$STATE_DIR"
   # the log is root-only: it records what was configured, and nothing in it is meant for other users
   ( umask 077; touch "$LOG_FILE" ); chmod 600 "$LOG_FILE"
-  exec > >(tee -a "$LOG_FILE") 2>&1
+  exec > >(tee -a "$LOG_FILE" 3>&-) 2>&1
 fi
 
 FAILED=()
 SUMMARY=()
+MOD_JSON=""
 for m in "${REQUESTED[@]}"; do
   CURRENT_MODULE="$m"; export CURRENT_MODULE
   log "---- start ----"
   started=$SECONDS
-  run_module "$m"
+  if [[ $JSON -eq 1 ]]; then
+    # keep a copy of what the module printed: the dry-run changes, or the end of a failure
+    modlog="$(mktemp)"
+    { run_module "$m"; echo "$MODULE_RC" >"$modlog.rc"; } 2>&1 | tee "$modlog"
+    MODULE_RC="$(cat "$modlog.rc" 2>/dev/null || echo 1)"
+  else
+    run_module "$m"
+  fi
   took=$((SECONDS - started))
   if [[ $MODULE_RC -eq 0 ]]; then
     ok "done (${took}s)"
     SUMMARY+=("$(printf '  %-10s ok      %4ss' "$m" "$took")")
+    MOD_JSON+="${MOD_JSON:+,}{\"name\":$(json_str "$m"),\"status\":\"ok\",\"seconds\":$took$(json_mod_extra ok)}"
   else
     warn "module failed (exit $MODULE_RC); the rest of the run continues"
     FAILED+=("$m")
     SUMMARY+=("$(printf '  %-10s FAILED  %4ss' "$m" "$took")")
+    MOD_JSON+="${MOD_JSON:+,}{\"name\":$(json_str "$m"),\"status\":\"failed\",\"exit\":$MODULE_RC,\"seconds\":$took$(json_mod_extra failed)}"
   fi
 done
 CURRENT_MODULE="forge"
@@ -246,6 +353,17 @@ fi
 
 echo
 printf '%s\n' "${SUMMARY[@]}"
+if [[ $JSON -eq 1 ]]; then
+  reboot=0; [[ -f /var/run/reboot-required ]] && reboot=1
+  rc=0; [[ ${#FAILED[@]} -gt 0 ]] && rc=1
+  steps="[]"; [[ "$DRY_RUN" == 1 ]] || steps="$(json_steps "${REQUESTED[@]}")"
+  json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"ok\":$(json_bool "$((1 - rc))"),\"exit_code\":$rc,\
+\"dry_run\":$(json_bool "$DRY_RUN"),\"config\":$(json_str "$CONFIG_FILE"),\
+\"os\":{\"id\":$(json_str "$OS_ID"),\"version\":$(json_str "$OS_VERSION"),\"package_manager\":$(json_str "$PKG")},\
+\"plan\":$(json_list "${REQUESTED[@]}"),\"modules\":[$MOD_JSON],\"failed\":$(json_list "${FAILED[@]}"),\
+\"manual_steps\":$steps,\"reboot_required\":$(json_bool "$reboot"),\
+\"log\":$( [[ "$DRY_RUN" == 1 ]] && echo null || json_str "$LOG_FILE")}"
+fi
 if [[ ${#FAILED[@]} -gt 0 ]]; then
   warn "finished with failures: ${FAILED[*]} (details above and in $LOG_FILE)"
   exit 1

@@ -74,4 +74,33 @@ chmod 644 "$T/config.env"
 "$HERE/setup.sh" -n -c "$T/config.env" -m base >"$T/out" 2>&1 || true
 grep -q "readable by every user" "$T/out" && ok "warns about a world-readable config" || bad "no warning for a world-readable config"
 
+echo "== --json (for scripts and AI agents)"
+if command -v jq >/dev/null; then
+  "$HERE/setup.sh" --list --json 2>/dev/null >"$T/list.json"
+  [[ "$(jq '.modules | length' "$T/list.json")" -eq 21 ]] && ok "--list --json: 21 modules" || bad "--list --json"
+  jq -e '.modules[] | select(.name == "raid") | .destructive == true' "$T/list.json" >/dev/null \
+    && jq -e '.modules[] | select(.name == "ssh") | .baseline == true and (.settings | map(.name) | index("SSH_PORT") != null)' "$T/list.json" >/dev/null \
+    && ok "modules say what they are and which settings they read" || bad "module metadata"
+  "$HERE/setup.sh" -n -m base,anvil --json 2>"$T/err" >"$T/dry.json"; rc=$?
+  jq -e . "$T/dry.json" >/dev/null && [[ "$(wc -l <"$T/dry.json")" -eq 1 ]] && ok "stdout is exactly one JSON document" || { bad "stdout is not one JSON document"; head -5 "$T/dry.json"; }
+  grep -q "dry run finished" "$T/err" && ok "the human log goes to stderr" || bad "log not on stderr"
+  jq -e '.ok and .dry_run and .plan == ["base","anvil"] and (.modules | map(.status) | unique) == ["ok"]' "$T/dry.json" >/dev/null && [[ $rc -eq 0 ]] \
+    && ok "dry run: plan, statuses, ok" || bad "dry run report: $(cat "$T/dry.json")"
+  jq -e '.modules[] | select(.name == "anvil") | .changes | index("would write /usr/local/bin/anvil") != null' "$T/dry.json" >/dev/null \
+    && ok "dry run lists each module's changes" || bad "changes missing"
+  set +e; "$T/sf/setup.sh" -n -m user,base --json 2>/dev/null >"$T/fail.json"; rc=$?; set -e
+  jq -e '(.ok | not) and .exit_code == 1 and .failed == ["base"] and (.modules[] | select(.name == "base") | .output_tail | map(select(test("failed \\(exit 1\\) at base.sh"))) | length > 0)' "$T/fail.json" >/dev/null && [[ $rc -eq 1 ]] \
+    && ok "a failing module: ok=false, failed=[base], with the end of its output" || bad "failure report: $(cat "$T/fail.json")"
+  set +e; "$HERE/setup.sh" -m base --json 2>/dev/null >"$T/refuse.json"; rc=$?; set -e
+  jq -e '(.ok | not) and (.error | test("needs -n"))' "$T/refuse.json" >/dev/null && [[ $rc -ne 0 ]] \
+    && ok "refuses to run without -n or -y (an agent never meets a prompt)" || bad "no refusal: $(cat "$T/refuse.json")"
+  set +e; "$HERE/setup.sh" -n -m nosuch --json 2>/dev/null >"$T/err.json"; set -e
+  jq -e '.error == "unknown module: nosuch (see --list)"' "$T/err.json" >/dev/null && ok "early errors answer in JSON too" || bad "error report: $(cat "$T/err.json")"
+  set +e; "$HERE/setup.sh" --wizard --json 2>/dev/null >"$T/wiz.json"; set -e
+  jq -e '.error | test("wizard")' "$T/wiz.json" >/dev/null && ok "the wizard is refused in JSON mode" || bad "wizard in JSON mode"
+  "$HERE/setup.sh" -V --json | jq -e '.serverforge | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' >/dev/null && ok "--version --json" || bad "--version --json"
+else
+  echo "  skip --json checks (jq not installed)"
+fi
+
 [[ $fail -eq 0 ]] && echo "SETUP TESTS PASSED" || { echo "SETUP TESTS FAILED"; exit 1; }

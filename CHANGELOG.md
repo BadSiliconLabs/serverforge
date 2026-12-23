@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### New: run it with an AI agent
+- `--json`: one machine-readable JSON document on stdout, the log on stderr. Runs report the plan,
+  each module's status, the changes a dry run would make, the end of a failed module's output, the
+  manual steps, `reboot_required` and the exit code; early errors answer in JSON too. `--list`,
+  `--steps` and `--version` take it as well; `--list --json` gives each module's settings and
+  defaults. With `--json` a run needs `-n` or `-y`, so it never waits on a prompt.
+- `AGENTS.md`: how an agent operates serverforge for a user (dry run first, the user's go, hard stops
+  for RAID, SSH, published services and reboots, secrets) and how it changes the code. `CLAUDE.md`
+  loads it for Claude Code, and the `serverforge` Claude Code skill (`.claude/skills/`) applies it.
+
 ## 1.4.1: a real anvil
 
 ### Changed
