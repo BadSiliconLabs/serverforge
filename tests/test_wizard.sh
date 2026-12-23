@@ -55,7 +55,7 @@ grep -q "letters, digits and '-' only" "$T/out" && grep -q "not a known time zon
 [[ "$(val HOSTNAME_NEW)" == nas01 && "$(val TIMEZONE)" == Europe/Rome && "$(val SSH_PORT)" == 2222 && "$(val ADMIN_GITHUB_USER)" == alexdev ]] \
   && ok "answers recorded" || bad "basic answers: $(grep -E '^(HOSTNAME_NEW|TIMEZONE|SSH_PORT|ADMIN_GITHUB_USER)=' "$F")"
 M="$(val MODULES)"
-[[ "$M" == "base,user,ssh,firewall,fail2ban,updates,sysctl,docker,caddy,media,medialink,iptv,cloud,photos,backup" ]] \
+[[ "$M" == "base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,caddy,media,medialink,iptv,cloud,photos,backup" ]] \
   && ok "baseline + roles, with Docker (needed by the apps) and Caddy (needed by the domain) added" || bad "MODULES=$M"
 [[ "$(val MEDIA_SERVICES)" == "jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd,jellyseerr" ]] && ok "media apps as chosen" || bad "MEDIA_SERVICES=$(val MEDIA_SERVICES)"
 [[ "$(val JELLYFIN_COUNTRY)" == IT && "$(val JELLYFIN_METADATA_LANG)" == it ]] && ok "Jellyfin language follows the locale" || bad "Jellyfin locale"
@@ -88,7 +88,7 @@ answers=(
 )
 wizard < <(printf '%s\n' "${answers[@]}")
 [[ $RC -eq 0 ]] && ok "wizard finished" || { bad "wizard failed (rc=$RC)"; tail -20 "$T/out"; }
-[[ "$(val MODULES)" == "base,user,ssh,firewall,fail2ban,updates,sysctl,docker,dockerui,vpn,nas,caddy,dashboard" ]] && ok "Docker added for the Docker UI" || bad "MODULES=$(val MODULES)"
+[[ "$(val MODULES)" == "base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,dockerui,vpn,nas,caddy,dashboard" ]] && ok "Docker added for the Docker UI" || bad "MODULES=$(val MODULES)"
 [[ "$(val NAS_SAMBA_SHARES)" == "public,family" && "$(val NAS_ENABLE_NFS)" == yes && "$(val VPN_TYPE)" == wireguard && "$(val WG_CLIENTS)" == "phone laptop" ]] \
   && ok "NAS shares and WireGuard clients" || bad "nas/vpn answers"
 [[ "$(val DASH_BIND)" == 192.168.1.20 ]] && grep -q "plain HTTP" "$T/out" && ok "dashboard on the LAN address, with the clear-text warning" || bad "DASH_BIND=$(val DASH_BIND)"

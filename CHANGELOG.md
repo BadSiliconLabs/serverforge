@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.0: Anvil
+
+### New
+- `anvil` module, part of the baseline: a server serverforge sets up and hardens becomes an
+  **Anvil** system.
+  - The OS is named "Anvil <distribution>" in `/etc/os-release` (Debian becomes Anvil Debian, Ubuntu
+    becomes Anvil Ubuntu). Only `NAME`/`PRETTY_NAME` change; `ID`, versions and codenames stay, so
+    package managers and Docker's repositories keep working. An apt hook and a systemd path unit
+    rename it again after upgrades; `anvil-os restore` or `ANVIL_OS_NAME=no` undoes it.
+  - `anvil`: an anvil logo with a system summary and your support contact (`ANVIL_SUPPORT`), shown
+    at every login; `anvil --plain` prints a report to paste into a support request.
+  - zsh + oh-my-zsh with the new `anvil` theme for the admin (`ANVIL_ZSH_USERS`), made their login
+    shell. One shared root-owned oh-my-zsh copy; an existing `~/.zshrc` is never rewritten.
+- The dashboard shows the Anvil name (it reads `PRETTY_NAME`).
+
 ## 1.3.0: interactive setup
 
 ### New

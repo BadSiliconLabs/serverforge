@@ -106,6 +106,20 @@ steps_updates() {
 
 # ------------------------------------------------------------------ docker / caddy
 
+steps_anvil() {
+  local body="" u rc share="/usr/local/share/anvil"
+  if is_true "${ANVIL_ZSH:-yes}"; then
+    for u in ${ANVIL_ZSH_USERS:-${ADMIN_USER:-admin}}; do
+      rc="${ANVIL_ROOT:-}$(getent passwd "$u" 2>/dev/null | cut -d: -f6)/.zshrc"
+      [[ -f "$rc" ]] && ! grep -qF "$share/zshrc" "$rc" || continue
+      body+="  - $u already had a ~/.zshrc, so it was left alone. For the Anvil prompt, add this line to it:
+        source $share/zshrc
+"
+    done
+  fi
+  _s_emit "Anvil" "$body"
+}
+
 steps_docker() {
   _s_emit "Docker" "  - Log out and back in once so '$ADMIN_USER' picks up the docker group (or run: newgrp docker).
   - Smoke test:  docker run --rm hello-world

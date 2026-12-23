@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# anvil-os - name this system "Anvil <original OS>" in /etc/os-release, or put the original back.
+#
+#   anvil-os apply [--quiet]     Debian GNU/Linux 12 (bookworm) -> Anvil Debian GNU/Linux 12 (bookworm)
+#   anvil-os restore             back to the distribution's own file
+#   anvil-os status
+#
+# Only NAME and PRETTY_NAME change. ID, ID_LIKE, VERSION_ID and the codenames stay exactly as the
+# distribution ships them, because apt, dnf, Docker's repositories and most tools pick packages by
+# them. The original names are kept in ANVIL_BASE_NAME / ANVIL_BASE_PRETTY_NAME (os-release allows
+# vendor fields with a prefix).
+#
+# The distribution's file is never edited: /usr/lib/os-release (which /etc/os-release normally
+# links to) is the source, or, where there is none, a copy saved before the first change. A package
+# upgrade that puts the link back is undone by `apply` again (an apt hook and a systemd path unit
+# call it); the result always follows the current distribution version.
+#
+# ANVIL_ROOT (default empty) is a prefix for every path, for tests.
+set -Eeuo pipefail
+
+R="${ANVIL_ROOT:-}"
+ETC="$R/etc/os-release"
+USR="$R/usr/lib/os-release"
+STATE="$R/var/lib/anvil"
+ORIG="$STATE/os-release.orig"
+QUIET=0
+
+say() { [[ $QUIET -eq 1 ]] || printf 'anvil-os: %s\n' "$*"; }
+die() { printf 'anvil-os: %s\n' "$*" >&2; exit 1; }
+
+# ours FILE : it is a file this tool wrote
+ours() { [[ -f "$1" && ! -L "$1" ]] && grep -q '^ANVIL_BASE_NAME=' "$1"; }
+
+# source_file : the distribution's own os-release
+source_file() {
+  if [[ -f "$USR" ]] && ! ours "$USR"; then printf '%s' "$USR"; return 0; fi
+  if [[ -f "$ETC" ]] && ! ours "$ETC"; then
+    # no /usr/lib copy: keep the original before it is replaced (refreshed when the distro rewrites it)
+    mkdir -p "$STATE"
+    if [[ -L "$ETC" ]] || ! cmp -s "$ETC" "$ORIG" 2>/dev/null; then cat "$ETC" >"$ORIG.tmp" && mv -f "$ORIG.tmp" "$ORIG"; fi
+    printf '%s' "$ORIG"; return 0
+  fi
+  [[ -f "$ORIG" ]] && { printf '%s' "$ORIG"; return 0; }
+  die "no original os-release found (looked at $USR, $ETC and $ORIG)"
+}
+
+# value FILE KEY : the value of KEY, unquoted the way a shell would (os-release is shell-compatible)
+value() {
+  ( set +u
+    # shellcheck disable=SC1090
+    . "$1" >/dev/null 2>&1 || true
+    printf '%s' "${!2:-}" )
+}
+
+# q STRING : double-quoted os-release value (escapes \ " $ `)
+q() {
+  local s="$1"
+  s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//\$/\\\$}"; s="${s//\`/\\\`}"
+  printf '"%s"' "$s"
+}
+
+# render SOURCE : the Anvil version on stdout
+render() {
+  local src="$1" name pretty
+  name="$(value "$src" NAME)"; name="${name:-Linux}"
+  pretty="$(value "$src" PRETTY_NAME)"; pretty="${pretty:-$name}"
+  local new_name="Anvil $name" new_pretty="Anvil $pretty"
+  [[ "$name" == Anvil\ * ]] && new_name="$name"
+  [[ "$pretty" == Anvil\ * ]] && new_pretty="$pretty"
+  printf '# Anvil: this is %s, set up and hardened by serverforge.\n' "$pretty"
+  printf '# Written by anvil-os from %s; the original names are in ANVIL_BASE_*. Undo: anvil-os restore\n' "${src#"$R"}"
+  local saw_name=0 saw_pretty=0 line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      NAME=*)        printf 'NAME=%s\n' "$(q "$new_name")"; saw_name=1 ;;
+      PRETTY_NAME=*) printf 'PRETTY_NAME=%s\n' "$(q "$new_pretty")"; saw_pretty=1 ;;
+      ANVIL_BASE_*)  ;;
+      *)             printf '%s\n' "$line" ;;
+    esac
+  done <"$src"
+  [[ $saw_name -eq 1 ]] || printf 'NAME=%s\n' "$(q "$new_name")"
+  [[ $saw_pretty -eq 1 ]] || printf 'PRETTY_NAME=%s\n' "$(q "$new_pretty")"
+  printf 'ANVIL_BASE_NAME=%s\n' "$(q "$name")"
+  printf 'ANVIL_BASE_PRETTY_NAME=%s\n' "$(q "$pretty")"
+}
+
+apply() {
+  local src tmp
+  src="$(source_file)"
+  tmp="$(mktemp "$ETC.anvil.XXXXXX")"
+  render "$src" >"$tmp"
+  chmod 0644 "$tmp"
+  if [[ -f "$ETC" && ! -L "$ETC" ]] && cmp -s "$tmp" "$ETC"; then
+    rm -f "$tmp"
+    say "already named: $(value "$ETC" PRETTY_NAME)"
+    return 0
+  fi
+  mv -f "$tmp" "$ETC"   # atomic, and replaces the symlink instead of writing through it
+  say "named: $(value "$ETC" PRETTY_NAME)"
+}
+
+restore() {
+  if ! ours "$ETC"; then say "not renamed: nothing to restore"; return 0; fi
+  if [[ -f "$USR" ]] && ! ours "$USR"; then
+    ln -sfn ../usr/lib/os-release "$ETC"
+  elif [[ -f "$ORIG" ]]; then
+    cat "$ORIG" >"$ETC.anvil.tmp" && chmod 0644 "$ETC.anvil.tmp" && mv -f "$ETC.anvil.tmp" "$ETC"
+  else
+    die "cannot restore: neither $USR nor the saved copy $ORIG exists"
+  fi
+  say "restored: $(value "$ETC" PRETTY_NAME)"
+}
+
+status() {
+  if ours "$ETC"; then
+    echo "renamed: $(value "$ETC" PRETTY_NAME)  (base: $(value "$ETC" ANVIL_BASE_PRETTY_NAME))"
+  else
+    echo "not renamed: $(value "$ETC" PRETTY_NAME)"
+  fi
+}
+
+cmd="${1:-status}"; shift || true
+[[ "${1:-}" == "--quiet" ]] && QUIET=1
+case "$cmd" in
+  apply)   apply ;;
+  restore) restore ;;
+  status)  status ;;
+  -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command: $cmd (apply | restore | status)" ;;
+esac

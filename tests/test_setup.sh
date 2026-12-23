@@ -49,13 +49,13 @@ set +e; SSH_PORT=99999 "$HERE/setup.sh" -n -m base >"$T/out" 2>&1; rc=$?; set -e
 
 echo "== --list / --version"
 "$HERE/setup.sh" --list >"$T/list"
-[[ "$(wc -l <"$T/list")" -eq 20 ]] && ok "20 modules listed" || bad "module count $(wc -l <"$T/list")"
+[[ "$(wc -l <"$T/list")" -eq 21 ]] && ok "21 modules listed" || bad "module count $(wc -l <"$T/list")"
 ! grep -qE '^  [a-z0-9]+ +$' "$T/list" && ok "every module has a description" || bad "missing descriptions"
 "$HERE/setup.sh" --version | grep -qE '^serverforge [0-9]+\.[0-9]+\.[0-9]+$' && ok "--version" || bad "--version"
 
 echo "== dry run of every module (except raid, which needs real disks)"
 cat >"$T/config.env" <<EOF
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,docker,dockerui,vpn,nas,caddy,media,medialink,iptv,cloud,photos,dashboard,backup"
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,dockerui,vpn,nas,caddy,media,medialink,iptv,cloud,photos,dashboard,backup"
 CLOUD_DOMAIN="cloud.example.com"
 CLOUD_USERS="alice bob"
 PHOTOS_USERS="mom@example.com"
@@ -64,10 +64,11 @@ ADMIN_SSH_PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabg
 TIMEZONE="Europe/Rome"
 WG_CLIENTS="phone"
 DASH_LINKS="Router|http://192.168.1.1|gateway"
+ANVIL_SUPPORT="help@example.com"
 EOF
 chmod 600 "$T/config.env"
 set +e; "$HERE/setup.sh" -n -c "$T/config.env" >"$T/out" 2>&1; rc=$?; set -e
-if [[ $rc -eq 0 ]] && ! grep -q "FAILED" "$T/out"; then ok "all 19 modules dry-run cleanly"; else bad "dry run failed (rc=$rc)"; grep -E "FAILED|failed|ERROR" "$T/out" | head -20; fi
+if [[ $rc -eq 0 ]] && ! grep -q "FAILED" "$T/out"; then ok "all 20 modules dry-run cleanly"; else bad "dry run failed (rc=$rc)"; grep -E "FAILED|failed|ERROR" "$T/out" | head -20; fi
 grep -q "DRY RUN: no changes will be made" "$T/out" && ok "dry run announced" || bad "dry run banner missing"
 chmod 644 "$T/config.env"
 "$HERE/setup.sh" -n -c "$T/config.env" -m base >"$T/out" 2>&1 || true

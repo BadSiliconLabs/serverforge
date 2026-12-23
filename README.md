@@ -65,6 +65,7 @@ Details:
 | `fail2ban` | SSH brute-force protection using the systemd journal and your firewall backend |
 | `updates`  | upgrades now + unattended security updates, optional auto-reboot |
 | `sysctl`   | network/kernel hardening, BBR, inotify limits, 1G swapfile on small hosts with no swap |
+| `anvil`    | the Anvil identity: the OS becomes "Anvil Debian" / "Anvil Ubuntu", an anvil logo + system screen at login, zsh with the anvil theme, see below |
 | `raid`     | mdadm array + filesystem + fstab + initramfs. **Destructive**, see below |
 | `docker`   | Docker Engine + compose from the official repo, log rotation (your own `daemon.json` settings are kept), admin in `docker` group |
 | `dockerui` | Portainer CE web UI for Docker (localhost-only); the admin account is created for you |
@@ -114,6 +115,57 @@ FAILED in the summary. The other modules still run; the run exits non-zero.
   media folders (never re-owned).
 - **Dry run first.** `-n` prints every command and file write without touching the system.
 - **One run at a time.** A lock stops two runs from editing the same files at once.
+
+## Anvil: the name, the login screen and the shell (`anvil`)
+
+A server serverforge has set up and hardened is an **Anvil** system: Debian becomes **Anvil Debian**,
+Ubuntu becomes **Anvil Ubuntu**, Rocky becomes **Anvil Rocky Linux**, and its logo is an anvil.
+`anvil` is part of the baseline (`-a`, the wizard and the default `MODULES`).
+
+- **The OS name.** `NAME` and `PRETTY_NAME` in `/etc/os-release` get "Anvil " in front, so
+  `hostnamectl`, the dashboard, fastfetch and friends show `Anvil Debian GNU/Linux 12 (bookworm)`.
+  `ID`, `ID_LIKE`, the version and the codenames are left exactly as the distribution ships them:
+  apt, dnf, Docker's repositories and release upgrades pick packages by those, and keep working.
+  The original names are kept as `ANVIL_BASE_NAME` / `ANVIL_BASE_PRETTY_NAME`.
+  The distribution's own file (`/usr/lib/os-release`) is never edited. When a package upgrade puts it
+  back, an apt hook (Debian family) and a systemd path unit (everywhere) name it Anvil again, with the
+  new version. `sudo anvil-os status`, `sudo anvil-os restore`, or `ANVIL_OS_NAME="no"` to undo it.
+  On Debian/Ubuntu the console banner (`/etc/issue`) keeps the distribution's name: it is a package
+  config file, and changing it would hold back `base-files` security updates. On RHEL-family systems
+  it shows the Anvil name by itself.
+- **The screen.** `anvil` prints an anvil logo next to the essentials: OS and the distribution it
+  is based on, serverforge version and last run, kernel, machine, uptime, load, CPU, memory, disk,
+  address, firewall/fail2ban/SSH state, running containers, anything that needs attention (a reboot,
+  failed services) and your support contact (`ANVIL_SUPPORT`). It is shown at every login (through
+  the login message on Debian/Ubuntu, so it works whatever the shell). `anvil --plain` prints the
+  same as plain text, ready to paste into a support request. It never goes on the network and needs
+  no root.
+- **The shell.** zsh with oh-my-zsh and the `anvil` theme: a two-line prompt in forge orange and
+  steel grey, the git branch with a dirty marker, the exit code of a failed command, the time, and
+  a red user name in a root shell. No special font needed. One shared, root-owned oh-my-zsh copy in
+  `/opt/oh-my-zsh` is updated from GitHub on every run (its own auto-update is off, so users cannot
+  change what every shell runs). The settings live in `/usr/local/share/anvil/zshrc`, which
+  serverforge keeps up to date; each user's `~/.zshrc` just loads it, and **an existing `~/.zshrc` is
+  never rewritten** (the manual steps give the line to add). `ANVIL_ZSH_USERS` (default: the admin)
+  get zsh as their login shell unless `ANVIL_ZSH_DEFAULT_SHELL="no"`. If GitHub cannot be reached,
+  zsh still gets the anvil prompt, without the oh-my-zsh plugins.
+
+```
+                 .  *   .            admin@nas01
+          ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  -----------
+ ▄▄▄▄▄▄████████████████████████████  OS         Anvil Debian GNU/Linux 12 (bookworm)
+  ▀▀▀▀▀▀▀▀▀█████████████████████▀▀▀  Based on   Debian GNU/Linux 12 (bookworm)
+              ▀███████████████▀      Forged by  serverforge 1.4.0, last run 2026-12-23 22:10
+                ▀███████████▀        Kernel     6.1.0-28-amd64
+                 ███████████         Uptime     3d 4h 12m
+                 ███████████         Load       0.12 0.30 0.25  (4 cores)
+             ▄▄███████████████▄▄     Memory     1.9G / 7.7G (24%)
+           ▄█████████████████████▄   Disk /     12G / 98G (13%)
+           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀   Address    192.168.1.20
+                                     Security   firewall on · fail2ban on · ssh hardened
+                                     Containers 9 running
+                                     Support    help@example.com
+```
 
 ## Media stack wiring (`medialink`)
 
@@ -292,7 +344,7 @@ indexers, Usenet); with `-y` it generates credentials, stores them root-only, an
 - Media stack: see above. Router port forwarding, DNS records, and provider firewalls cannot be automated; the live steps say exactly what to do.
 
 Outbound calls: package repositories, the container registries, GitHub (only if you give a GitHub
-user for SSH keys), and Cloudflare's `https://1.1.1.1/cdn-cgi/trace` to learn this network's public
+user for SSH keys, and for oh-my-zsh when `ANVIL_ZSH` is on), and Cloudflare's `https://1.1.1.1/cdn-cgi/trace` to learn this network's public
 address when a note or the WireGuard endpoint needs it (set `WG_ENDPOINT` to avoid that).
 
 ## Typical profiles
@@ -300,19 +352,19 @@ address when a note or the WireGuard endpoint needs it (set `WG_ENDPOINT` to avo
 Docker / web host:
 
 ```
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,docker,caddy"
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,caddy"
 ```
 
 Home NAS + media + VPN:
 
 ```
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,raid,docker,dockerui,vpn,nas,caddy,media,medialink,dashboard,backup"
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,raid,docker,dockerui,vpn,nas,caddy,media,medialink,dashboard,backup"
 ```
 
 Family cloud (drive, office, calendar, photos) with HTTPS:
 
 ```
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,docker,caddy,cloud,photos,dashboard,backup"
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,caddy,cloud,photos,dashboard,backup"
 CLOUD_DOMAIN="cloud.example.com"   PHOTOS_DOMAIN="photos.example.com"
 CLOUD_USERS="alice bob"            PHOTOS_USERS="alice@example.com bob@example.com"
 ```
@@ -320,7 +372,7 @@ CLOUD_USERS="alice bob"            PHOTOS_USERS="alice@example.com bob@example.c
 Media server with live TV channels:
 
 ```
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,docker,vpn,media,medialink,iptv,backup"
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,vpn,media,medialink,iptv,backup"
 ```
 
 ## Extending
@@ -343,13 +395,14 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | Test | What it covers |
 |------|----------------|
 | `test_units.sh` | shared helpers (network math, validation, checked writes), SSH key checks, `daemon.json` merge, no re-owning of media folders |
-| `test_setup.sh` | runner: a failing command stops its module (file:line reported), ordering, de-duplication, a dry run of all 19 other modules |
+| `test_setup.sh` | runner: a failing command stops its module (file:line reported), ordering, de-duplication, a dry run of all 20 other modules |
 | `test_ssh.sh` | lockout guards with fake sshd/systemctl/ufw/sudo: key-only, no-sudo user, NOPASSWD, socket activation, port opened first, rollback, not-listening |
 | `test_vpn.sh` | WireGuard clients: addresses, NAT endpoint, AllowedIPs, idempotency, no private key in the output |
 | `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |
 | `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
 | `test_medialink.sh` | the whole media wiring, twice, against mocks of every API, plus the live steps |
 | `test_wizard.sh` | the interactive setup with scripted answers: validation, added dependencies, the saved file, the chained dry run, editing an existing file |
+| `test_anvil.sh` | the OS name on Debian/Ubuntu/plain-file layouts (upgrades, odd characters, restore), the screen (report, alignment, ASCII, login mode), the zsh theme and generated zshrc in a real zsh, the module in a scratch root: idempotency, an existing `~/.zshrc` left alone, turning it off, dry run |
 | `test_iptv.sh` | Tunarr/ErsatzTV with a fake Docker: dry run changes nothing, compose file, re-run makes no changes, engine switch, refusals, steps |
 | `test_cloud.sh` | Nextcloud + Collabora against a fake Docker/`occ`: secrets, settings, apps, office wiring, users, Caddy, backups, idempotency |
 | `test_photos.sh` | Immich against a mock of its API: admin sign-up, settings, family accounts, Caddy, backups, an admin it did not create |
@@ -360,7 +413,7 @@ Where a real `docker compose` and `caddy` are installed, `test_cloud.sh` and `te
 check the compose files they generate against the compose schema, and their Caddy sites with
 `caddy validate`. They skip those checks otherwise.
 
-CI (`.github/workflows/ci.yml`) installs both and runs `sudo tests/run_all.sh --system` on Ubuntu 24.04.
+CI (`.github/workflows/ci.yml`) installs both (and zsh, for the theme) and runs `sudo tests/run_all.sh --system` on Ubuntu 24.04.
 
 The mocks follow the Sonarr/Radarr/Prowlarr v3/v1, qBittorrent v2, SABnzbd, Jellyfin 10.x,
 Jellyseerr, Portainer, Nextcloud `occ` and Immich v3 APIs (the last two checked against their

@@ -33,9 +33,10 @@ run_test() { # name script [system]
 
 echo "=== lint"
 start=$SECONDS lint_ok=1
-for f in setup.sh lib/*.sh modules/*.sh tests/*.sh; do bash -n "$f" || lint_ok=0; done
+for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os; do bash -n "$f" || lint_ok=0; done
+if command -v zsh >/dev/null; then zsh -n anvil/anvil.zsh-theme || lint_ok=0; fi
 if command -v shellcheck >/dev/null; then
-  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh || lint_ok=0
+  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os || lint_ok=0
 else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
@@ -52,6 +53,7 @@ run_test "backup (restic)"      tests/test_backup.sh
 run_test "dockerui (portainer)" tests/test_dockerui.sh
 run_test "medialink + steps"    tests/test_medialink.sh
 run_test "wizard"               tests/test_wizard.sh
+run_test "anvil identity"       tests/test_anvil.sh
 run_test "iptv (tunarr)"        tests/test_iptv.sh
 run_test "cloud (nextcloud)"    tests/test_cloud.sh
 run_test "photos (immich)"      tests/test_photos.sh

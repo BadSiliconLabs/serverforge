@@ -234,7 +234,7 @@ _w_roles() {
     [[ "$cur" == *",$m,"* ]] && def+="$((i + 1)) "
     _w_say "$(printf '   %2d) %s' "$((i + 1))" "${W_ROLE_TEXT[$i]}")"
   done
-  _w_note "The security baseline (updates, firewall, fail2ban, hardened SSH, kernel tuning) is always included."
+  _w_note "The security baseline (updates, firewall, fail2ban, hardened SSH, kernel tuning) and the Anvil identity are always included."
   local ans ok
   while :; do
     printf '%s? Numbers separated by spaces (Enter for none)%s [%s]: ' "$C_BOLD" "$C_RST" "$(trim "$def")" >&2
@@ -375,7 +375,7 @@ _wv_raidlevel() { [[ "$1" =~ ^(0|1|5|6|10)$ ]] || _w_bad "0, 1, 5, 6 or 10"; }
 _w_q() { local s="${1//\'/\'\\\'\'}"; printf "'%s'" "$s"; }
 
 _w_modules() {
-  local m out="base,user,ssh,firewall,fail2ban,updates,sysctl"
+  local m out="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil"
   for m in raid docker dockerui vpn nas caddy media medialink iptv cloud photos dashboard backup; do _w_on "$m" && out+=",$m"; done
   printf '%s' "$out"
 }

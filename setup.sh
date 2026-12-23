@@ -3,7 +3,7 @@
 # Usage: sudo ./setup.sh [options]
 set -Eeuo pipefail
 
-SERVERFORGE_VERSION="1.3.0"
+SERVERFORGE_VERSION="1.4.0"
 FORGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export FORGE_DIR
 # shellcheck source=lib/common.sh
@@ -12,10 +12,10 @@ export FORGE_DIR
 . "$FORGE_DIR/lib/steps.sh"
 
 # Every module, in the order they always run, whatever order you list them in:
-# storage before the things that write to it, docker before containers, vpn before nas
+# the baseline and the Anvil identity first, storage before the things that write to it, docker before containers, vpn before nas
 # (so shares can allow the VPN subnet), caddy before the services that publish a site through it,
 # backup last (other modules register their data with it).
-ALL_MODULES=(base user ssh firewall fail2ban updates sysctl raid docker dockerui vpn nas caddy media medialink iptv cloud photos dashboard backup)
+ALL_MODULES=(base user ssh firewall fail2ban updates sysctl anvil raid docker dockerui vpn nas caddy media medialink iptv cloud photos dashboard backup)
 
 # collect_steps MODULE... : print the recorded manual steps of those modules
 collect_steps() {
@@ -78,7 +78,7 @@ Options:
                         (with -c FILE: edit that file; default: config.env next to setup.sh)
   -c, --config FILE     load settings from FILE (see config.example.env)
   -m, --modules LIST    comma-separated modules to run (overrides MODULES in config)
-  -a, --all-safe        run the baseline: base,user,ssh,firewall,fail2ban,updates,sysctl
+  -a, --all-safe        run the baseline: base,user,ssh,firewall,fail2ban,updates,sysctl,anvil
   -n, --dry-run         print what would happen, change nothing
   -y, --yes             don't prompt (generate what would be asked, list it at the end)
   -l, --list            list available modules
@@ -100,7 +100,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     -c|--config)  CONFIG_FILE="${2:?missing file}"; shift 2 ;;
     -m|--modules) MODULES_ARG="${2:?missing list}"; shift 2 ;;
-    -a|--all-safe) MODULES_ARG="base,user,ssh,firewall,fail2ban,updates,sysctl"; shift ;;
+    -a|--all-safe) MODULES_ARG="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil"; shift ;;
     -n|--dry-run) DRY_RUN=1; shift ;;
     -y|--yes)     ASSUME_YES=1; shift ;;
     -l|--list)    LIST_ONLY=1; shift ;;
@@ -151,7 +151,7 @@ if [[ -n "$CONFIG_FILE" ]]; then
 fi
 
 # defaults shared across modules
-cfg MODULES "base,user,ssh,firewall,fail2ban,updates,sysctl"
+cfg MODULES "base,user,ssh,firewall,fail2ban,updates,sysctl,anvil"
 cfg TIMEZONE "UTC"
 cfg LOCALE "en_US.UTF-8"
 cfg ADMIN_USER "admin"

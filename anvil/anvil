@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# anvil - the Anvil system screen: who this server is, how it is doing, and where to get help.
+#
+#   anvil              logo + system summary
+#   anvil --plain      plain-text report to paste into a support request (no logo, no colours)
+#   anvil --motd       the login version (used by the login message; always in colour)
+#   anvil --ascii      plain ASCII logo (automatic when the locale is not UTF-8)
+#   anvil --no-color
+#
+# Read-only, no network access, nothing needs root (some lines are simply left out without it).
+# Settings: /etc/anvil/anvil.conf (written by serverforge). ANVIL_ROOT prefixes every path, for tests.
+set -uo pipefail
+
+R="${ANVIL_ROOT:-}"
+MODE=full COLOR=auto ART=auto
+for a in "$@"; do
+  case "$a" in
+    --plain)    MODE=plain ;;
+    --motd)     MODE=motd ;;
+    --ascii)    ART=ascii ;;
+    --no-color) COLOR=no ;;
+    --color)    COLOR=yes ;;
+    -h|--help)  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) printf 'anvil: unknown option %s (try --help)\n' "$a" >&2; exit 2 ;;
+  esac
+done
+
+ANVIL_SUPPORT="" ANVIL_SERVERFORGE_VERSION=""
+# shellcheck disable=SC1091
+[[ -r "$R/etc/anvil/anvil.conf" ]] && . "$R/etc/anvil/anvil.conf"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+SEP="-"
+
+# ---------------------------------------------------------------- facts (each may come out empty)
+
+osr() { ( set +u; . "$R/etc/os-release" >/dev/null 2>&1 || true; printf '%s' "${!1:-}" ); }
+
+f_os()     { local p; p="$(osr PRETTY_NAME)"; printf '%s' "${p:-$(osr NAME)}"; }
+f_base()   { osr ANVIL_BASE_PRETTY_NAME; }
+f_host()   { cat "$R/proc/sys/kernel/hostname" 2>/dev/null || hostname 2>/dev/null; }
+f_kernel() { uname -r 2>/dev/null; }
+
+f_model() {
+  local d="$R/sys/devices/virtual/dmi/id" v="" p="" virt=""
+  v="$(cat "$d/sys_vendor" 2>/dev/null)"; p="$(cat "$d/product_name" 2>/dev/null)"
+  case "$p" in ""|"To be filled"*|"System Product Name"|"Default string") p="" ;; esac
+  case "$v" in ""|"To be filled"*|"System manufacturer"|"Default string") v="" ;; esac
+  [[ -n "$v" && "$p" == "$v"* ]] && v=""
+  if have systemd-detect-virt; then virt="$(systemd-detect-virt 2>/dev/null)" || virt=""; fi
+  local out; out="$(printf '%s %s' "$v" "$p")"; out="${out# }"; out="${out% }"
+  if [[ -n "$virt" && "$virt" != none ]]; then out="${out:+$out, }$virt"; fi
+  printf '%s' "$out"
+}
+
+f_uptime() {
+  local s d h m out=""
+  s="$(cut -d. -f1 "$R/proc/uptime" 2>/dev/null)" || return 0
+  [[ "$s" =~ ^[0-9]+$ ]] || return 0
+  d=$((s / 86400)) h=$((s % 86400 / 3600)) m=$((s % 3600 / 60))
+  ((d > 0)) && out+="${d}d "
+  ((d > 0 || h > 0)) && out+="${h}h "
+  printf '%s%sm' "$out" "$m"
+}
+
+f_cores() { nproc 2>/dev/null || grep -c '^processor' "$R/proc/cpuinfo" 2>/dev/null; }
+
+f_load() {
+  local l1 l2 l3 _
+  read -r l1 l2 l3 _ 2>/dev/null <"$R/proc/loadavg" || return 0
+  printf '%s %s %s' "$l1" "$l2" "$l3"
+}
+
+f_cpu() {
+  local m
+  m="$(awk -F': *' '/^(model name|Hardware|cpu model)/ { print $2; exit }' "$R/proc/cpuinfo" 2>/dev/null)"
+  m="$(printf '%s' "$m" | sed -E 's/\((R|TM|tm)\)//g; s/ CPU / /; s/ +@.*//; s/ +/ /g')"
+  printf '%s' "$m"
+}
+
+# gib KIB : "1.4G"
+gib() { awk -v k="$1" 'BEGIN { g = k / 1048576; if (g >= 10) printf "%.0fG", g; else printf "%.1fG", g }'; }
+
+f_mem() {
+  local t a
+  t="$(awk '/^MemTotal:/ { print $2 }' "$R/proc/meminfo" 2>/dev/null)"
+  a="$(awk '/^MemAvailable:/ { print $2 }' "$R/proc/meminfo" 2>/dev/null)"
+  [[ "$t" =~ ^[0-9]+$ && "$a" =~ ^[0-9]+$ && "$t" -gt 0 ]] || return 0
+  printf '%s / %s (%d%%)' "$(gib $((t - a)))" "$(gib "$t")" $(((t - a) * 100 / t))
+}
+
+# f_disk MOUNT : "12G / 98G (13%)"
+f_disk() {
+  df -hP "$1" 2>/dev/null | awk 'NR == 2 { printf "%s / %s (%s)", $3, $2, $5 }'
+}
+
+f_ip() {
+  local ip=""
+  if have ip; then
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')"
+  fi
+  [[ -n "$ip" ]] || ip="$(hostname -I 2>/dev/null | awk '{ print $1 }')"
+  printf '%s' "$ip"
+}
+
+active() { have systemctl && systemctl is-active --quiet "$1" 2>/dev/null; }
+
+f_failed() {
+  have systemctl || return 0
+  systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk 'NF { n++ } END { print n + 0 }'
+}
+
+f_failed_names() {
+  have systemctl || return 0
+  systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk 'NF { printf "%s%s", s, $1; s = " " }'
+}
+
+f_containers() {
+  have docker || return 0
+  local out
+  out="$(timeout 2 docker ps -q 2>/dev/null)" || return 0
+  printf '%s' "$out" | awk 'NF { n++ } END { print n + 0 }'
+}
+
+f_security() {
+  local parts=()
+  if active ufw || active firewalld; then parts+=("firewall on"); else parts+=("firewall off"); fi
+  if active fail2ban; then parts+=("fail2ban on"); fi
+  if [[ -r "$R/etc/ssh/sshd_config.d/10-serverforge.conf" ]]; then parts+=("ssh hardened"); fi
+  local IFS=,; printf '%s' "${parts[*]}" | sed "s/,/ ${SEP} /g"
+}
+
+f_forged() {
+  local v="${ANVIL_SERVERFORGE_VERSION:-}" when=""
+  when="$(stat -c %y "$R/var/log/serverforge.log" 2>/dev/null | cut -c1-16)"
+  [[ -n "$v" || -n "$when" ]] || return 0
+  printf 'serverforge%s%s' "${v:+ $v}" "${when:+, last run $when}"
+}
+
+f_attention() {
+  local n=()
+  [[ -e "$R/var/run/reboot-required" ]] && n+=("reboot required")
+  local f; f="$(f_failed)"
+  [[ -n "$f" && "$f" != 0 ]] && n+=("$f failed service(s): systemctl --failed")
+  local IFS=';'; printf '%s' "${n[*]}" | sed "s/;/ ${SEP} /g"
+}
+
+# ---------------------------------------------------------------- plain report
+
+if [[ "$MODE" == plain ]]; then
+  line() { [[ -n "$2" ]] && printf '%-12s %s\n' "$1:" "$2"; return 0; }
+  echo "Anvil system report ($(date '+%Y-%m-%d %H:%M %Z' 2>/dev/null))"
+  line "Host"       "$(f_host)"
+  line "OS"         "$(f_os)"
+  line "Based on"   "$(f_base)"
+  line "Forged by"  "$(f_forged)"
+  line "Kernel"     "$(f_kernel) ($(uname -m 2>/dev/null))"
+  line "Machine"    "$(f_model)"
+  line "Uptime"     "$(f_uptime)"
+  line "CPU"        "$(f_cpu) ($(f_cores) cores)"
+  line "Load"       "$(f_load)"
+  line "Memory"     "$(f_mem)"
+  line "Disk /"     "$(f_disk /)"
+  line "Address"    "$(f_ip)"
+  line "Security"   "$(f_security)"
+  line "Containers" "$(f_containers)"
+  line "Failed"     "$(f_failed_names)"
+  line "Attention"  "$(f_attention)"
+  line "Support"    "${ANVIL_SUPPORT:-}"
+  exit 0
+fi
+
+# ---------------------------------------------------------------- screen
+
+if [[ "$COLOR" == auto ]]; then
+  if [[ "$MODE" == motd ]] || { [[ -t 1 ]] && [[ "${TERM:-dumb}" != dumb ]] && [[ -z "${NO_COLOR:-}" ]]; }; then COLOR=yes; else COLOR=no; fi
+fi
+if [[ "$ART" == auto ]]; then
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*|*UTF8*|*utf-8*) ART=blocks ;; *) ART=ascii ;; esac
+  [[ "$MODE" == motd ]] && ART=blocks   # the login message is shown by sshd/login, not this locale
+fi
+[[ "$ART" == blocks ]] && SEP="·"
+
+if [[ "$COLOR" == yes ]]; then
+  c() { printf '\033[38;5;%sm' "$1"; }
+  RST=$'\033[0m' BOLD=$'\033[1m'
+  ACC="$(c 208)" HOT="$(c 214)" LBL="$(c 208)" DIM="$(c 244)" WARN="$(c 203)"
+else
+  c() { :; }
+  RST="" BOLD="" ACC="" HOT="" LBL="" DIM="" WARN=""
+fi
+
+if [[ "$ART" == blocks ]]; then
+  LOGO=(
+    '                 .  *   .'
+    '          ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄'
+    ' ▄▄▄▄▄▄████████████████████████████'
+    '  ▀▀▀▀▀▀▀▀▀█████████████████████▀▀▀'
+    '              ▀███████████████▀'
+    '                ▀███████████▀'
+    '                 ███████████'
+    '                 ███████████'
+    '             ▄▄███████████████▄▄'
+    '           ▄█████████████████████▄'
+    '           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀'
+  )
+else
+  LOGO=(
+    '                 .  *  .'
+    '          _______________________'
+    ' ________/                       |'
+    ' \_________                   ___|'
+    '           \___           ___/'
+    '               |         |'
+    '               |         |'
+    '            ___|         |___'
+    '          _/                 \_'
+    '         |_____________________|'
+    ''
+  )
+fi
+# sparks, then steel from the lit face down to the shadowed feet
+SHADE=(214 255 253 250 248 247 246 245 243 241 239)
+LOGO_W=37
+
+INFO=()
+add()  { [[ -n "$2" ]] && INFO+=("${LBL}${BOLD}$(printf '%-10s' "$1")${RST} $2"); return 0; }
+
+host="$(f_host)"
+if [[ "$MODE" == motd ]]; then title="$host"; else title="${USER:-$(id -un 2>/dev/null)}@$host"; fi
+INFO+=("${ACC}${BOLD}${title}${RST}")
+INFO+=("${DIM}$(printf '%*s' "${#title}" '' | tr ' ' '-')${RST}")
+add "OS"        "${ACC}${BOLD}$(f_os)${RST}"
+add "Based on"  "$(f_base)"
+add "Forged by" "$(f_forged)"
+add "Kernel"    "$(f_kernel)"
+add "Machine"   "$(f_model)"
+add "Uptime"    "$(f_uptime)"
+load="$(f_load)"; [[ -n "$load" ]] && load+="  ($(f_cores) cores)"
+add "Load"      "$load"
+add "CPU"       "$(f_cpu)"
+add "Memory"    "$(f_mem)"
+add "Disk /"    "$(f_disk /)"
+add "Address"   "$(f_ip)"
+add "Security"  "$(f_security)"
+ct="$(f_containers)"; [[ -n "$ct" ]] && ct+=" running"
+add "Containers" "$ct"
+att="$(f_attention)"; [[ -n "$att" ]] && add "Attention" "${WARN}${att}${RST}"
+add "Support"   "${HOT}${ANVIL_SUPPORT:-anvil --plain  (a report to send with a support request)}${RST}"
+if [[ "$COLOR" == yes ]]; then
+  sw=""; for n in 0 1 2 3 4 5 6 7; do sw+="$(printf '\033[4%sm   ' "$n")"; done
+  INFO+=("" "${sw}${RST}")
+fi
+
+rows=${#LOGO[@]}; (( ${#INFO[@]} > rows )) && rows=${#INFO[@]}
+# Widths are counted in bytes whatever the locale (the login message may run without one): every
+# block glyph is 3 bytes starting with 0xE2, and takes one column.
+export LC_ALL=C
+echo
+for ((i = 0; i < rows; i++)); do
+  art="${LOGO[$i]:-}"
+  glyphs="${art//[!$'\xe2']/}"
+  pad=$((LOGO_W - ${#art} + 2 * ${#glyphs})); ((pad < 1)) && pad=1
+  printf '%s%s%s%*s%s\n' "$(c "${SHADE[$i]:-239}")" "$art" "$RST" "$pad" '' "${INFO[$i]:-}"
+done
+echo
