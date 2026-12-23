@@ -93,14 +93,22 @@ mkdir -p "$S/etc/ufw"; printf 'ENABLED=yes\n' >"$S/etc/ufw/ufw.conf"   # ufw.ser
 grep -q '^Security: *firewall on' <<<"$(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain)" && ok "report: an enabled ufw counts as on" || bad "firewall state (ufw enabled)"
 ! grep -q $'\033' "$T/plain.txt" && ok "report has no colour codes" || bad "colour codes in the report"
 LANG=C.UTF-8 ANVIL_ROOT="$S" "$HERE/anvil/anvil" --no-color >"$T/blocks.txt"
-grep -q '█' "$T/blocks.txt" && grep -q 'Anvil Debian' "$T/blocks.txt" && ok "screen: block logo + name" || bad "block screen"
+grep -qF "|_______,-/'''\-,_______|" "$T/blocks.txt" && grep -q 'Anvil Debian' "$T/blocks.txt" && ok "screen: anvil logo + name" || bad "screen"
 # every info column starts at the same column (the logo is padded by width, not bytes)
 cols="$(python3 -c 'import re,sys; print(len({m.start() for l in open(sys.argv[1], encoding="utf-8") for m in [re.search(r"\b(OS|Kernel|Memory|Support) ", l)] if m}))' "$T/blocks.txt")"
 expect "info aligned next to the logo" "$cols" 1
 LANG=C ANVIL_ROOT="$S" "$HERE/anvil/anvil" --no-color >"$T/ascii.txt"
-grep -q '|_____________________|' "$T/ascii.txt" && ! grep -q '█' "$T/ascii.txt" && ok "ASCII logo without a UTF-8 locale" || bad "ascii fallback"
+grep -qF "|_______,-/'''\-,_______|" "$T/ascii.txt" && ! LC_ALL=C grep -q '[^ -~]' "$T/ascii.txt" && ok "pure ASCII without a UTF-8 locale" || bad "ascii fallback"
 env -i PATH="$PATH" ANVIL_ROOT="$S" "$HERE/anvil/anvil" --motd </dev/null >"$T/motd.txt" 2>&1 && ok "--motd runs with no terminal, locale or USER" || bad "--motd failed"
-grep -q $'\033\\[38;5;208m' "$T/motd.txt" && grep -q '█' "$T/motd.txt" && ok "--motd: colour + block logo" || bad "--motd output"
+grep -q $'\033\\[38;5;208m' "$T/motd.txt" && grep -qF "|_______,-/'''\-,_______|" "$T/motd.txt" && ok "--motd: colour + logo" || bad "--motd output"
+# the logo is generated from the vector drawing: it must still be what the drawing traces to
+if python3 -c 'import cairosvg, numpy, PIL' 2>/dev/null && [[ -f /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf ]]; then
+  want="$(python3 "$HERE/anvil/art/svg2ascii.py" "$HERE/anvil/art/anvil.svg" --cols 40 --thick 1 --bash)"
+  have="$(sed -n '/^LOGO=(/,/^)/p' "$HERE/anvil/anvil" | grep -v "^LOGO=(\|^)\|^    ''$")"
+  expect "logo = the trace of anvil/art/anvil.svg" "$have" "$want"
+else
+  echo "  skip logo vs. drawing check (needs python3 cairosvg, numpy, Pillow and DejaVu Sans Mono)"
+fi
 
 if command -v zsh >/dev/null; then
   echo "== zsh theme"

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" width="800" height="440">
+  <!-- Anvil: the source drawing of the logo. London pattern, side view: horn on the left, hardened
+       face plate, heel on the right, waisted body, two feet with an arch between them.
+
+       Drawn to the character grid of the 40-column ASCII version: one cell = 10 x 20 units, so
+       the straight edges sit on cell boundaries (horizontals at y = 40, 60, ... 200; verticals on
+       multiples of 10) and come out as clean _ and | lines.
+       anvil/art/svg2ascii.py (at 40 columns) turns it into the logo in anvil/anvil. -->
+  <path fill="#000" d="
+    M 10 80
+    C 60 60, 110 44, 160 40
+    L 370 40
+    L 370 80
+    C 338 82, 302 92, 292 120
+    C 286 138, 288 150, 302 162
+    C 318 172, 336 178, 350 182
+    L 350 200
+    L 272 200
+    C 264 184, 196 184, 188 200
+    L 110 200
+    L 110 182
+    C 124 178, 142 172, 158 162
+    C 172 150, 174 138, 168 120
+    C 158 96, 112 92, 10 80
+    Z"/>
+  <!-- the hardened steel face plate welded on top (red = a detail line for svg2ascii.py) -->
+  <path fill="none" stroke="#f00" stroke-width="2" d="M 160 59 L 370 59"/>
+</svg>

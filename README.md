@@ -150,21 +150,28 @@ Ubuntu becomes **Anvil Ubuntu**, Rocky becomes **Anvil Rocky Linux**, and its lo
   get zsh as their login shell unless `ANVIL_ZSH_DEFAULT_SHELL="no"`. If GitHub cannot be reached,
   zsh still gets the anvil prompt, without the oh-my-zsh plugins.
 
+The logo is drawn as a vector, `anvil/art/anvil.svg` (to the 40-column character grid, so its
+straight edges land on whole cells), and traced into ASCII by `anvil/art/svg2ascii.py`: it renders
+the drawing, takes its outline, and gives every character cell the glyph (`_ / \ | ( ) ' . ,` ...)
+whose actual shape best matches the outline there. To change the logo, edit the drawing and run
+`python3 anvil/art/svg2ascii.py anvil/art/anvil.svg --cols 40 --thick 1 --bash` (needs cairosvg,
+numpy and Pillow), then paste the result into `anvil/anvil`; `tests/test_anvil.sh` checks they match.
+
 ```
-                 .  *   .            admin@nas01
-          ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  -----------
- ▄▄▄▄▄▄████████████████████████████  OS         Anvil Debian GNU/Linux 12 (bookworm)
-  ▀▀▀▀▀▀▀▀▀█████████████████████▀▀▀  Based on   Debian GNU/Linux 12 (bookworm)
-              ▀███████████████▀      Forged by  serverforge 1.4.0, last run 2026-12-23 22:10
-                ▀███████████▀        Kernel     6.1.0-28-amd64
-                 ███████████         Uptime     3d 4h 12m
-                 ███████████         Load       0.12 0.30 0.25  (4 cores)
-             ▄▄███████████████▄▄     Memory     1.9G / 7.7G (24%)
-           ▄█████████████████████▄   Disk /     12G / 98G (13%)
-           ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀   Address    192.168.1.20
-                                     Security   firewall on · fail2ban on · ssh hardened
-                                     Containers 9 running
-                                     Support    help@example.com
+                                        admin@nas01
+                                        -----------
+              _______________________   OS         Anvil Debian GNU/Linux 12 (bookworm)
+     __.-/'``` _____________________|   Based on   Debian GNU/Linux 12 (bookworm)
+__-/``                            __|   Forged by  serverforge 1.4.0, last run 2026-12-23 22:10
+  ````''\--.,_                ,/'``     Kernel     6.1.0-28-amd64
+              `\_           _'          Uptime     3d 4h 12m
+                |           |           Load       0.12 0.30 0.25  (4 cores)
+               _'           '_          Memory     1.9G / 7.7G (24%)
+           _./'               `\._      Disk /     12G / 98G (13%)
+          |_______,-/'''\-,_______|     Address    192.168.1.20
+                                        Security   firewall on · fail2ban on · ssh hardened
+                                        Containers 9 running
+                                        Support    help@example.com
 ```
 
 ## Media stack wiring (`medialink`)

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- `anvil`: a new logo, drawn as a vector (`anvil/art/anvil.svg`) and traced into plain ASCII by
+  `anvil/art/svg2ascii.py` (outline + glyph shape matching). Pure ASCII, so it looks the same in
+  every terminal and locale; the test suite checks it still matches the drawing.
+
+### Fixed (found on a real Debian 12 VM)
+- `anvil`: an enabled ufw showed as "firewall off" (ufw.service is only active after a reboot).
+- `anvil`: "ssh hardened" looked for the wrong sshd drop-in.
+- anvil zsh theme: the git branch never showed (oh-my-zsh computes `git_prompt_info` in the
+  background only when it appears literally in `PROMPT`).
+
 ## 1.4.0: Anvil
 
 ### New
