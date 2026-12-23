@@ -16,6 +16,9 @@ ML_HOST="${ML_HOST:-127.0.0.1}"
 ML_SLEEP="${ML_SLEEP:-2}"
 ML_WAIT="${ML_WAIT:-90}"
 ML_DOCKER="${ML_DOCKER:-docker}"
+# the media apps are services of the compose project "media" (containers media-<app>-1): address
+# them through compose, never by a bare container name
+_ml_compose() { "$ML_DOCKER" compose -p media "$@"; }
 ML_FAILS=0
 ML_SKIPPED=()
 
@@ -285,11 +288,15 @@ _ml_upsert() {
 
 # ---------------------------------------------------------------- qBittorrent
 
+# success: qBittorrent 4.x answers "Ok.", 5.x an empty 204; both set the session cookie (SID / QBT_SID_<port>)
 _ml_qbit_login() { # base jar user pass
-  local out
-  out="$(U="$3" P="$4" jq -jn '"username=\($ENV.U | @uri)&password=\($ENV.P | @uri)"' \
-    | curl -sS --max-time 15 -c "$2" -H "Referer: $1" --data-binary @- "$1/api/v2/auth/login" || true)"
-  [[ "$out" == "Ok." ]]
+  local body code out
+  body="$(mktemp)"
+  code="$(U="$3" P="$4" jq -jn '"username=\($ENV.U | @uri)&password=\($ENV.P | @uri)"' \
+    | curl -sS --max-time 15 -o "$body" -w '%{http_code}' -c "$2" -H "Referer: $1" --data-binary @- "$1/api/v2/auth/login" || true)"
+  out="$(cat "$body")"; rm -f "$body"
+  [[ "$out" == "Ok." ]] && return 0
+  [[ "$code" =~ ^2 && "$out" != "Fails." ]] && grep -q 'SID' "$2" 2>/dev/null
 }
 
 _ml_qbit() {
@@ -304,7 +311,7 @@ _ml_qbit() {
   if _ml_qbit_login "$base" "$jar" "$QBIT_USER" "$QBIT_PASS"; then
     log "qBittorrent: stored credentials already work"
   else
-    tmp_pw="$("$ML_DOCKER" logs qbittorrent 2>&1 | grep -i 'temporary password' | tail -n1 | sed 's/.*: *//' | tr -d '\r' || true)"
+    tmp_pw="$(_ml_compose logs --no-log-prefix qbittorrent 2>&1 | grep -i 'temporary password' | tail -n1 | sed 's/.*: *//' | tr -d '\r' || true)"
     local ok_login=0
     for cand in "$tmp_pw" adminadmin; do
       [[ -n "$cand" ]] || continue
@@ -372,7 +379,7 @@ _ml_sab_setup() {
   if [[ ",$wl," != *",sabnzbd,"* ]]; then
     _ml_sab_set misc host_whitelist "value=${wl:+$wl,}sabnzbd" || return 1
     log "SABnzbd: whitelisted hostname 'sabnzbd', restarting container"
-    "$ML_DOCKER" restart sabnzbd >/dev/null 2>&1 || warn "could not restart sabnzbd; restart it manually"
+    _ml_compose restart sabnzbd >/dev/null 2>&1 || warn "could not restart sabnzbd; restart it manually"
     _ml_wait_restart "$base" || return 1
   fi
 

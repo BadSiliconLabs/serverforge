@@ -13,8 +13,13 @@ printf '[misc]\napi_key = sabkey123\n' >"$T/appdata/sabnzbd/sabnzbd.ini"
 
 cat >"$T/bin/docker" <<'EOS'
 #!/usr/bin/env bash
-case "$1" in
-  logs) echo "The WebUI administrator password was not set. A temporary password is provided for this session: TEMP123" ;;
+# only the real call gets an answer: compose project "media", service "qbittorrent"
+# (a bare "docker logs qbittorrent" finds no container on a real host)
+echo "$*" >>"${0%/bin/docker}/docker.log"
+case "$*" in
+  "compose -p media logs --no-log-prefix qbittorrent")
+    echo "The WebUI administrator password was not set. A temporary password is provided for this session: TEMP123" ;;
+  logs*) echo "Error response from daemon: No such container: ${*: -1}" >&2; exit 1 ;;
   *) : ;;
 esac
 EOS

@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# modules/media.sh: the compose file it writes. Jellyfin published on the LAN or through Caddy,
+# apps routed through VPN tunnels (gluetun), and refusing to start an app whose tunnel is missing.
+# Docker is a stub; where a real `docker compose` exists, the generated files are validated with it.
+set -Eeuo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fail=0
+ok()  { echo "  ok   $1"; }
+bad() { echo "  FAIL $1"; fail=1; }
+REAL_DOCKER="$(command -v docker || true)"
+mkdir -p "$T/bin" "$T/caddy/conf.d"
+cat >"$T/bin/docker" <<EOS
+#!/usr/bin/env bash
+echo "\$*" >>"$T/docker.log"
+exit 0
+EOS
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/caddy"; printf '#!/bin/sh\necho "systemctl $*" >>"%s/docker.log"\n' "$T" >"$T/bin/systemctl"
+chmod +x "$T/bin/"*
+printf 'import %s/caddy/conf.d/*.caddy\n' "$T" >"$T/caddy/Caddyfile"
+
+# run_media [VAR=value ...] : module_media in a scratch tree; the compose file ends up in $C
+C="$T/appdata/stack/compose.yaml"
+run_media() (
+  set -Eeuo pipefail
+  export PATH="$T/bin:$PATH" DRY_RUN=0 ASSUME_YES=1 FORGE_DIR="$HERE" BACKUP_DIR="$T/backups" CADDY_DIR="$T/caddy"
+  ADMIN_USER="$(id -un)"
+  export MEDIA_ROOT="$T/media" MEDIA_CONFIG_ROOT="$T/appdata" TUNNELS_DIR="$T/tunnels" ADMIN_USER TIMEZONE=UTC
+  export MEDIA_SERVICES="jellyfin,sonarr,qbittorrent,prowlarr" CURRENT_MODULE=media
+  for kv in "$@"; do export "${kv?}"; done
+  # shellcheck disable=SC1091
+  . "$HERE/lib/common.sh"; detect_os
+  # shellcheck disable=SC1091
+  . "$HERE/modules/media.sh"
+  module_media
+)
+# yq-free checks: the block of one service in the compose file
+svc() { awk -v s="  $1:" '$0 == s { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$C"; }
+validate() {
+  if [[ -n "$REAL_DOCKER" ]] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
+    "$REAL_DOCKER" compose -f "$C" config -q 2>"$T/cfg.err" && ok "$1: docker compose accepts it" || { bad "$1: docker compose rejects it"; cat "$T/cfg.err"; }
+  fi
+}
+
+echo "== default: everything on localhost, nothing routed"
+run_media >"$T/run1.log" 2>&1 || { bad "default run failed"; tail "$T/run1.log"; }
+grep -qx '    ports: \["127.0.0.1:8096:8096"\]' <<<"$(svc jellyfin)" && ok "Jellyfin on 127.0.0.1 only" || bad "jellyfin ports: $(svc jellyfin | grep ports)"
+! grep -q 'tunnel-\|network_mode' "$C" && ok "no tunnels" || bad "tunnel without a route"
+validate "default"
+
+echo "== JELLYFIN_BIND: TVs and phones on the LAN"
+run_media JELLYFIN_BIND=192.168.1.20 >"$T/run2.log" 2>&1 || { bad "LAN run failed"; tail "$T/run2.log"; }
+grep -qx '    ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc jellyfin)" && ok "Jellyfin on localhost and the LAN address" || bad "jellyfin ports: $(svc jellyfin | grep ports)"
+grep -qx '    ports: \["127.0.0.1:8989:8989"\]' <<<"$(svc sonarr)" && ok "the other apps stay on localhost" || bad "sonarr ports"
+grep -q "Jellyfin also at http://192.168.1.20:8096" "$T/run2.log" && ok "says where to find it" || bad "no address in the log"
+set +e; run_media JELLYFIN_BIND=0.0.0.0 >"$T/run3.log" 2>&1; rc=$?; set -e
+[[ $rc -ne 0 ]] && grep -q "internet" "$T/run3.log" && ok "0.0.0.0 refused (Docker would bypass the firewall)" || bad "0.0.0.0 accepted"
+
+echo "== JELLYFIN_DOMAIN: HTTPS through Caddy"
+run_media JELLYFIN_DOMAIN=watch.example.com >"$T/run4.log" 2>&1 || { bad "domain run failed"; tail "$T/run4.log"; }
+grep -q 'reverse_proxy 127.0.0.1:8096' "$T/caddy/conf.d/jellyfin.caddy" 2>/dev/null && grep -q '^watch.example.com {' "$T/caddy/conf.d/jellyfin.caddy" && ok "Caddy site for the domain" || bad "no Caddy site"
+run_media >"$T/run5.log" 2>&1 || true
+[[ ! -e "$T/caddy/conf.d/jellyfin.caddy" ]] && ok "site removed again when the domain is unset" || bad "stale Caddy site"
+
+echo "== routes: a tunnel that is not configured stops the module (fail closed)"
+cp "$C" "$T/before.yaml"; : >"$T/docker.log"
+set +e; run_media MEDIA_ROUTES="qbittorrent=proton" >"$T/run6.log" 2>&1; rc=$?; set -e
+[[ $rc -ne 0 ]] && grep -q "Not starting qbittorrent without its VPN" "$T/run6.log" && ok "refused, and says why" || { bad "ran without a tunnel (rc=$rc)"; tail "$T/run6.log"; }
+cmp -s "$C" "$T/before.yaml" && ! grep -q "up -d" "$T/docker.log" && ok "compose file and containers untouched" || bad "changed things anyway"
+[[ "$(stat -c %a "$T/tunnels/proton.env")" == 600 ]] && grep -q 'VPN_SERVICE_PROVIDER=protonvpn' "$T/tunnels/proton.env" && ok "root-only template written to fill in" || bad "no template"
+
+echo "== routes: qbittorrent through 'proton', sonarr through 'home'"
+printf 'VPN_SERVICE_PROVIDER=protonvpn\nVPN_TYPE=wireguard\nWIREGUARD_PRIVATE_KEY=x\n' >"$T/tunnels/proton.env"
+printf 'VPN_SERVICE_PROVIDER=custom\nVPN_TYPE=wireguard\n' >"$T/tunnels/home.env"
+run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home prowlarr=direct" >"$T/run7.log" 2>&1 || { bad "routed run failed"; tail "$T/run7.log"; }
+q="$(svc qbittorrent)"
+grep -q 'network_mode: "service:tunnel-proton"' <<<"$q" && ! grep -q 'ports:' <<<"$q" && ok "qbittorrent shares the tunnel's network, no ports of its own" || bad "qbittorrent: $q"
+grep -q 'condition: service_healthy' <<<"$q" && grep -q 'restart: true' <<<"$q" && ok "starts after the tunnel is up, restarts with it" || bad "depends_on"
+p="$(svc tunnel-proton)"
+grep -q 'image: qmcgaw/gluetun:v' <<<"$p" && grep -q 'cap_add: \[NET_ADMIN\]' <<<"$p" && grep -q "env_file: \[\"$T/tunnels/proton.env\"\]" <<<"$p" && ok "tunnel: pinned gluetun, NET_ADMIN, its settings file" || bad "tunnel-proton: $p"
+grep -q 'ports: \["127.0.0.1:8080:8080"\]' <<<"$p" && grep -q 'aliases: \[qbittorrent\]' <<<"$p" && grep -q 'FIREWALL_INPUT_PORTS: "8080"' <<<"$p" \
+  && ok "tunnel publishes qBittorrent's UI and answers to its name (the *arrs still reach qbittorrent:8080)" || bad "tunnel ports/alias: $p"
+grep -q 'network_mode: "service:tunnel-home"' <<<"$(svc sonarr)" && grep -q 'aliases: \[sonarr\]' <<<"$(svc tunnel-home)" && ok "a second tunnel for another app" || bad "tunnel-home"
+grep -q 'ports: \["127.0.0.1:9696:9696"\]' <<<"$(svc prowlarr)" && ok "'direct' leaves an app as it is" || bad "prowlarr"
+grep -q "qbittorrent goes out through tunnel 'proton'" "$T/run7.log" && ok "the log says where each app goes out" || bad "no routing log"
+grep -q "up -d --remove-orphans" "$T/docker.log" && ok "old containers removed when routes change" || bad "no --remove-orphans"
+validate "routed"
+cp "$C" "$T/routed.yaml"
+run_media MEDIA_ROUTES="sonarr=home qbittorrent=proton" >/dev/null 2>&1
+cmp -s "$C" "$T/routed.yaml" && ok "same routes in another order: same file (no needless restarts)" || bad "file changed with the order"
+
+echo "== a routed Jellyfin keeps its LAN address (published by the tunnel)"
+run_media MEDIA_ROUTES="jellyfin=proton" JELLYFIN_BIND=192.168.1.20 >/dev/null 2>&1 || bad "routed jellyfin run failed"
+grep -q 'ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc tunnel-proton)" && ok "tunnel publishes both addresses" || bad "routed jellyfin ports: $(svc tunnel-proton | grep ports)"
+
+echo "== bad routes"
+for r in "qbittorrent" "qbittorrent=Proton" "nosuchapp=proton" "radarr=proton"; do
+  set +e; run_media MEDIA_ROUTES="$r" >"$T/bad.log" 2>&1; rc=$?; set -e
+  [[ $rc -ne 0 ]] && grep -q "MEDIA_ROUTES" "$T/bad.log" && ok "refused: $r" || bad "accepted: $r"
+done
+
+[[ $fail -eq 0 ]] && echo "MEDIA TESTS PASSED" || { echo "MEDIA TESTS FAILED"; exit 1; }

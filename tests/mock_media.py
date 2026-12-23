@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mock of the media apps' HTTP APIs, just enough to exercise modules/medialink.sh.
 Usage: mock_media.py STATE_FILE   (listens on 127.0.0.1:18xxx; state is dumped to STATE_FILE)"""
-import json, sys, threading, urllib.parse
+import json
+import re, sys, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 STATE_FILE = sys.argv[1]
@@ -136,9 +137,11 @@ class H(BaseHTTPRequestHandler):
         form = urllib.parse.parse_qs(self.body())
         if path == "/api/v2/auth/login":
             ok = form.get("username", [""])[0] == q["user"] and form.get("password", [""])[0] == q["pass"]
-            return self.send(200, raw=b"Ok." if ok else b"Fails.",
-                             headers={"Set-Cookie": "SID=ok; path=/"} if ok else {})
-        if "SID=ok" not in (self.headers.get("Cookie") or ""):
+            # qBittorrent 5: success is an empty 204 plus the session cookie (4.x said "Ok.")
+            if ok:
+                return self.send(204, raw=b"", headers={"Set-Cookie": "QBT_SID_8080=ok; HttpOnly; path=/"})
+            return self.send(200, raw=b"Fails.")
+        if not re.search(r"(^|[ ;])(QBT_)?SID(_\d+)?=ok", self.headers.get("Cookie") or ""):
             return self.send(403, raw=b"Forbidden")
         if path == "/api/v2/app/setPreferences":
             prefs = json.loads(form["json"][0])

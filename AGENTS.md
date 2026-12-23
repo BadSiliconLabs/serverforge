@@ -104,7 +104,7 @@ Name these to the user before the real run, and go ahead only on their explicit 
 |---|---|---|
 | includes `raid` | It **erases** the disks in `RAID_DEVICES` | The user names the disks and confirms they may be erased. Only then set `RAID_I_UNDERSTAND_DATA_LOSS="yes"`. Never set it yourself on a guess. |
 | changes SSH on a machine you reach over SSH (`SSH_PORT`, `SSH_PASSWORD_AUTH`, `SSH_PERMIT_ROOT`, `SSH_ALLOW_USERS`, the admin's key) | A mistake locks everyone out | Keep your current session open. After the run, open a **new** SSH connection (new port if it changed) and log in before you end. If it fails, fix it from the open session. |
-| publishes a service (`*_DOMAIN`, `*_BIND="lan"`, `DASH_BIND`, `FW_ALLOW_TCP`, `FW_ALLOW_FROM_LAN`) | It opens the machine to the LAN or the internet | Confirm what will be reachable, and from where. |
+| publishes a service (`*_DOMAIN`, `*_BIND="lan"` incl. `JELLYFIN_BIND`, `DASH_BIND`, `FW_ALLOW_TCP`, `FW_ALLOW_FROM_LAN`) | It opens the machine to the LAN or the internet | Confirm what will be reachable, and from where. |
 | sets `AUTO_REBOOT="yes"`, or the report says `reboot_required` | The machine goes down | Ask before rebooting. Never reboot on your own. |
 | first runs the baseline on a machine the user already uses | `anvil` renames the OS to "Anvil ..." and gives the admin zsh as login shell; `updates` upgrades every package | Say so; `ANVIL_OS_NAME="no"` / `ANVIL_ZSH_DEFAULT_SHELL="no"` / leaving `updates` out are the user's call. |
 | would remove or overwrite data, users or settings the user did not mention | | Stop and ask. |
@@ -126,6 +126,8 @@ asking.
   `/etc/serverforge/dockerui/credentials.env`, `/etc/restic/password`.
 - WireGuard client configs (`/etc/wireguard/clients/*.conf`) are private keys: hand them over only
   the way the user asks.
+- VPN provider credentials for `MEDIA_ROUTES` go in `/etc/serverforge/tunnels/<name>.env` (root-only).
+  Ask the user to paste them there themselves, or to give them to you for that file only.
 
 ### Practical notes
 

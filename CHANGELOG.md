@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### New: watch at home, and VPN tunnels per app
+- `media`: `JELLYFIN_BIND="lan"` publishes Jellyfin on the LAN address as well (TVs and phones at home);
+  `JELLYFIN_DOMAIN` publishes it over HTTPS through Caddy.
+- `media`: `MEDIA_ROUTES="qbittorrent=proton"` routes apps through named VPN tunnels (pinned gluetun:
+  ProtonVPN, Mullvad, ... or your own WireGuard server), with a kill switch. A route to an unconfigured
+  tunnel stops the module and writes a commented template instead of starting the app unprotected.
+- Tested on a Debian 12 VM: traffic through the tunnel, no connection while the VPN server is down,
+  Sonarr still reaches qBittorrent, Jellyfin on the LAN address.
+
+### Fixed (found on the VM)
+- `medialink`: could not read qBittorrent's temporary password (it asked for a container named
+  `qbittorrent`; compose names it `media-qbittorrent-1`); the SABnzbd restart had the same bug.
+- `medialink`: qBittorrent 5 answers a successful login with an empty 204, which was taken for a
+  failure; fresh installs with the current image could not be configured.
+
 ### New: run it with an AI agent
 - `--json`: one machine-readable JSON document on stdout, the log on stderr. Runs report the plan,
   each module's status, the changes a dry run would make, the end of a failed module's output, the

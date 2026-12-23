@@ -1,13 +1,118 @@
 #!/usr/bin/env bash
-# media: docker compose stack for a self-hosted media server (Jellyfin + *arr + qBittorrent).
+# media: docker compose stack for a self-hosted media server (Jellyfin + *arr + qBittorrent), apps routable through VPN tunnels.
 # Requires the docker module (installed automatically if missing).
 # shellcheck shell=bash
+#
+# Reaching it:
+#   - every UI is published on 127.0.0.1 (Docker's published ports go around the firewall);
+#   - JELLYFIN_BIND="lan" also publishes Jellyfin on this server's LAN address, for TVs and phones at home;
+#   - JELLYFIN_DOMAIN publishes it over HTTPS through Caddy.
+#
+# Routing (where an app's own traffic goes out):
+#   MEDIA_ROUTES="qbittorrent=proton"  sends qBittorrent through the tunnel "proton": a gluetun
+#   container (ProtonVPN, Mullvad, PIA, ... or any WireGuard/OpenVPN server of your own) configured by
+#   $TUNNELS_DIR/proton.env. The app shares the tunnel's network: if the tunnel is down, the app has
+#   no connection at all (gluetun's firewall is the kill switch). Apps without a route go out directly.
+#   A route to a tunnel that is not configured stops the module: the app is never started unprotected.
+
+# the gluetun release the tunnels run (pinned: its settings change between versions)
+MEDIA_GLUETUN_IMAGE_DEFAULT="qmcgaw/gluetun:v3.40.0"
+
+# _media_tunnel_template FILE : a commented starting point for a tunnel's settings (root-only)
+_media_tunnel_template() {
+  install -d -m 0700 "$(dirname "$1")"
+  ( umask 077; cat >"$1" <<'EOF'
+# A VPN tunnel for serverforge's media apps (MEDIA_ROUTES="app=<this file's name>").
+# These are gluetun settings: https://github.com/qdm12/gluetun-wiki (one page per provider).
+# Uncomment ONE block and fill it in, then:  sudo ./setup.sh -c config.env -m media
+# This file holds your VPN credentials: keep it root-only (chmod 600).
+
+# --- ProtonVPN (WireGuard; key from account.protonvpn.com > WireGuard; port forwarding needs a paid plan) ---
+# VPN_SERVICE_PROVIDER=protonvpn
+# VPN_TYPE=wireguard
+# WIREGUARD_PRIVATE_KEY=
+# SERVER_COUNTRIES=Switzerland
+# PORT_FORWARD_ONLY=on
+# VPN_PORT_FORWARDING=on
+
+# --- Mullvad (WireGuard) ---
+# VPN_SERVICE_PROVIDER=mullvad
+# VPN_TYPE=wireguard
+# WIREGUARD_PRIVATE_KEY=
+# WIREGUARD_ADDRESSES=10.64.0.2/32
+# SERVER_CITIES=Amsterdam
+
+# --- your own WireGuard server (a VPS, your office, serverforge's vpn module elsewhere) ---
+# VPN_SERVICE_PROVIDER=custom
+# VPN_TYPE=wireguard
+# WIREGUARD_ENDPOINT_IP=203.0.113.10
+# WIREGUARD_ENDPOINT_PORT=51820
+# WIREGUARD_PUBLIC_KEY=
+# WIREGUARD_PRIVATE_KEY=
+# WIREGUARD_PRESHARED_KEY=
+# WIREGUARD_ADDRESSES=10.8.0.5/32
+EOF
+  )
+}
+
+# _media_tunnel_ok FILE : the tunnel file exists and names a provider
+_media_tunnel_ok() { [[ -f "$1" ]] && grep -qE '^[[:space:]]*VPN_SERVICE_PROVIDER=[^[:space:]]' "$1"; }
 
 module_media() {
   cfg MEDIA_ROOT "/srv/media"
   cfg MEDIA_CONFIG_ROOT "/srv/appdata"
   cfg MEDIA_SERVICES "jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd"
   cfg MEDIA_TZ "$TIMEZONE"
+  cfg JELLYFIN_BIND "127.0.0.1"
+  cfg JELLYFIN_DOMAIN ""
+  cfg MEDIA_ROUTES ""
+  cfg TUNNELS_DIR "/etc/serverforge/tunnels"
+  cfg MEDIA_GLUETUN_IMAGE "$MEDIA_GLUETUN_IMAGE_DEFAULT"
+
+  _svc_enabled() { [[ ",${MEDIA_SERVICES// /}," == *",$1,"* ]]; }
+
+  local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr "
+  local s d
+  for s in ${MEDIA_SERVICES//,/ }; do
+    [[ "$known" == *" $s "* ]] || die "unknown service in MEDIA_SERVICES: '$s' (known:$known)"
+  done
+
+  # ---- where Jellyfin is published ----
+  [[ -z "$JELLYFIN_DOMAIN" ]] || valid_hostname "$JELLYFIN_DOMAIN" || die "JELLYFIN_DOMAIN '$JELLYFIN_DOMAIN' is not a valid domain name"
+  local jf_ip
+  jf_ip="$(publish_ip "$JELLYFIN_BIND")"
+
+  # ---- routes: app -> tunnel ----
+  local -A route=()
+  local -A tun_ports=() tun_alias=()
+  local r app tun tunnels=()
+  for r in $MEDIA_ROUTES; do
+    [[ "$r" =~ ^([a-z]+)=([a-z0-9][a-z0-9-]{0,30})$ ]] || die "MEDIA_ROUTES: '$r' is not app=tunnel (e.g. qbittorrent=proton)"
+    app="${BASH_REMATCH[1]}" tun="${BASH_REMATCH[2]}"
+    [[ "$known" == *" $app "* ]] || die "MEDIA_ROUTES: unknown app '$app'"
+    _svc_enabled "$app" || die "MEDIA_ROUTES: '$app' is not in MEDIA_SERVICES"
+    [[ "$tun" == direct ]] && continue
+    route[$app]="$tun"
+    [[ " ${tunnels[*]} " == *" $tun "* ]] || tunnels+=("$tun")
+  done
+  if [[ ${#tunnels[@]} -gt 0 ]]; then mapfile -t tunnels < <(printf '%s\n' "${tunnels[@]}" | sort); fi
+  local missing=()
+  for tun in "${tunnels[@]}"; do
+    if ! _media_tunnel_ok "$TUNNELS_DIR/$tun.env"; then
+      missing+=("$tun")
+      if [[ "$DRY_RUN" != 1 && ! -e "$TUNNELS_DIR/$tun.env" ]]; then _media_tunnel_template "$TUNNELS_DIR/$tun.env"; fi
+    fi
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    local apps="" a
+    for a in "${!route[@]}"; do if [[ " ${missing[*]} " == *" ${route[$a]} "* ]]; then apps+=" $a"; fi; done
+    if [[ "$DRY_RUN" == 1 ]]; then
+      warn "tunnel(s) not configured yet: ${missing[*]} (a real run stops here until $TUNNELS_DIR/<name>.env is filled in)"
+    else
+      die "tunnel(s) ${missing[*]} not configured: fill in $TUNNELS_DIR/<name>.env (a commented template is there), then re-run. Not starting${apps} without its VPN."
+    fi
+  fi
+  if [[ ${#tunnels[@]} -gt 0 && ! -e /dev/net/tun ]]; then run modprobe tun || warn "no /dev/net/tun: the VPN tunnels cannot start"; fi
 
   if ! have docker; then
     log "docker not found; running docker module first"
@@ -23,10 +128,7 @@ module_media() {
   # Create what is missing and hand it to the media user. Existing directories are never re-owned:
   # a library can be terabytes, shared with other tools, or owned by someone else on purpose.
   local dirs=("$MEDIA_ROOT" "$MEDIA_ROOT"/{movies,tv,music,downloads} "$MEDIA_CONFIG_ROOT")
-  local s d
-  local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr "
   for s in ${MEDIA_SERVICES//,/ }; do
-    [[ "$known" == *" $s "* ]] || die "unknown service in MEDIA_SERVICES: '$s' (known:$known)"
     [[ "$s" == "flaresolverr" ]] || dirs+=("$MEDIA_CONFIG_ROOT/$s")
   done
   for d in "${dirs[@]}"; do
@@ -39,10 +141,21 @@ module_media() {
   local stack_dir="$MEDIA_CONFIG_ROOT/stack"
   run mkdir -p "$stack_dir"
 
-  _svc_enabled() { [[ ",${MEDIA_SERVICES// /}," == *",$1,"* ]]; }
+  # _net APP HOST_PORT CONTAINER_PORT [EXTRA_IP] : the app's ports, or, when it is routed, its tunnel
+  # (the tunnel publishes the app's port and answers to the app's name, so nothing else changes)
+  _net() {
+    local a="$1" hp="$2" cp="$3" ip="${4:-}" p
+    p="\"127.0.0.1:$hp:$cp\""
+    [[ -n "$ip" && "$ip" != 127.0.0.1 ]] && p+=", \"$ip:$hp:$cp\""
+    if [[ -n "${route[$a]:-}" ]]; then
+      printf '    network_mode: "service:tunnel-%s"\n    depends_on:\n      tunnel-%s:\n        condition: service_healthy\n        restart: true' "${route[$a]}" "${route[$a]}"
+    else
+      printf '    ports: [%s]' "$p"
+    fi
+  }
 
   local compose=""
-  compose+="# managed by serverforge. Edit MEDIA_SERVICES in config and re-run to change.
+  compose+="# managed by serverforge. Edit MEDIA_SERVICES / MEDIA_ROUTES / JELLYFIN_BIND in config and re-run to change.
 name: media
 x-common: &common
   restart: unless-stopped
@@ -52,11 +165,11 @@ x-common: &common
     TZ: \"$MEDIA_TZ\"
 services:
 "
-  # Ports bind to 127.0.0.1 so Docker cannot bypass the firewall; expose via Caddy or VPN.
+  # Ports bind to 127.0.0.1 so Docker cannot bypass the firewall; expose via Caddy, the LAN bind or VPN.
   if _svc_enabled jellyfin; then compose+="  jellyfin:
     image: lscr.io/linuxserver/jellyfin:latest
     <<: *common
-    ports: [\"127.0.0.1:8096:8096\"]
+$(_net jellyfin 8096 8096 "$( [[ -z "$JELLYFIN_DOMAIN" ]] && echo "$jf_ip")")
     volumes:
       - $MEDIA_CONFIG_ROOT/jellyfin:/config
       - $MEDIA_ROOT:/data
@@ -68,7 +181,7 @@ services:
   if _svc_enabled sonarr; then compose+="  sonarr:
     image: lscr.io/linuxserver/sonarr:latest
     <<: *common
-    ports: [\"127.0.0.1:8989:8989\"]
+$(_net sonarr 8989 8989)
     volumes:
       - $MEDIA_CONFIG_ROOT/sonarr:/config
       - $MEDIA_ROOT:/data
@@ -76,7 +189,7 @@ services:
   if _svc_enabled radarr; then compose+="  radarr:
     image: lscr.io/linuxserver/radarr:latest
     <<: *common
-    ports: [\"127.0.0.1:7878:7878\"]
+$(_net radarr 7878 7878)
     volumes:
       - $MEDIA_CONFIG_ROOT/radarr:/config
       - $MEDIA_ROOT:/data
@@ -84,7 +197,7 @@ services:
   if _svc_enabled lidarr; then compose+="  lidarr:
     image: lscr.io/linuxserver/lidarr:latest
     <<: *common
-    ports: [\"127.0.0.1:8686:8686\"]
+$(_net lidarr 8686 8686)
     volumes:
       - $MEDIA_CONFIG_ROOT/lidarr:/config
       - $MEDIA_ROOT:/data
@@ -92,14 +205,14 @@ services:
   if _svc_enabled prowlarr; then compose+="  prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest
     <<: *common
-    ports: [\"127.0.0.1:9696:9696\"]
+$(_net prowlarr 9696 9696)
     volumes:
       - $MEDIA_CONFIG_ROOT/prowlarr:/config
 "; fi
   if _svc_enabled bazarr; then compose+="  bazarr:
     image: lscr.io/linuxserver/bazarr:latest
     <<: *common
-    ports: [\"127.0.0.1:6767:6767\"]
+$(_net bazarr 6767 6767)
     volumes:
       - $MEDIA_CONFIG_ROOT/bazarr:/config
       - $MEDIA_ROOT:/data
@@ -107,7 +220,7 @@ services:
   if _svc_enabled qbittorrent; then compose+="  qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     <<: *common
-    ports: [\"127.0.0.1:8080:8080\"]
+$(_net qbittorrent 8080 8080)
     environment:
       <<: *env
       WEBUI_PORT: \"8080\"
@@ -118,7 +231,7 @@ services:
   if _svc_enabled sabnzbd; then compose+="  sabnzbd:
     image: lscr.io/linuxserver/sabnzbd:latest
     <<: *common
-    ports: [\"127.0.0.1:8085:8080\"]
+$(_net sabnzbd 8085 8080)
     volumes:
       - $MEDIA_CONFIG_ROOT/sabnzbd:/config
       - $MEDIA_ROOT/downloads:/data/downloads
@@ -126,7 +239,7 @@ services:
   if _svc_enabled flaresolverr; then compose+="  flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
     restart: unless-stopped
-    ports: [\"127.0.0.1:8191:8191\"]
+$(_net flaresolverr 8191 8191)
     environment:
       LOG_LEVEL: info
       TZ: \"$MEDIA_TZ\"
@@ -134,22 +247,73 @@ services:
   if _svc_enabled jellyseerr; then compose+="  jellyseerr:
     image: fallenbagel/jellyseerr:latest
     <<: *common
-    ports: [\"127.0.0.1:5055:5055\"]
+$(_net jellyseerr 5055 5055)
     volumes:
       - $MEDIA_CONFIG_ROOT/jellyseerr:/app/config
 "; fi
+
+  # each tunnel publishes the ports of the apps routed through it, and answers to their names
+  # (in a fixed order, so the file only changes when the settings do)
+  local port_list cport routed
+  routed="$(printf '%s\n' "${!route[@]}" | sort)"
+  for app in $routed; do
+    tun="${route[$app]}"
+    case "$app" in
+      jellyfin)
+        port_list="\"127.0.0.1:8096:8096\""
+        if [[ -z "$JELLYFIN_DOMAIN" && "$jf_ip" != 127.0.0.1 ]]; then port_list+=", \"$jf_ip:8096:8096\""; fi ;;
+      sabnzbd) port_list="\"127.0.0.1:8085:8080\"" ;;
+      *) cport="$(case "$app" in sonarr) echo 8989 ;; radarr) echo 7878 ;; lidarr) echo 8686 ;; prowlarr) echo 9696 ;;
+                   bazarr) echo 6767 ;; qbittorrent) echo 8080 ;; flaresolverr) echo 8191 ;; jellyseerr) echo 5055 ;; esac)"
+         port_list="\"127.0.0.1:$cport:$cport\"" ;;
+    esac
+    tun_ports[$tun]+="${tun_ports[$tun]:+, }$port_list"
+    tun_alias[$tun]+="${tun_alias[$tun]:+, }$app"
+  done
+  for tun in "${tunnels[@]}"; do
+    local inports
+    inports="$(grep -oE ':[0-9]+"' <<<"${tun_ports[$tun]}" | tr -d ':"' | sort -un | paste -sd, -)"
+    compose+="  tunnel-$tun:
+    # VPN tunnel '$tun' ($TUNNELS_DIR/$tun.env); the apps routed through it share its network
+    image: $MEDIA_GLUETUN_IMAGE
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: [\"/dev/net/tun:/dev/net/tun\"]
+    env_file: [\"$TUNNELS_DIR/$tun.env\"]
+    environment:
+      TZ: \"$MEDIA_TZ\"
+      FIREWALL_INPUT_PORTS: \"$inports\"
+    ports: [${tun_ports[$tun]}]
+    networks:
+      default:
+        aliases: [${tun_alias[$tun]}]
+"
+  done
 
   write_file "$stack_dir/compose.yaml" 0644 < <(printf '%s' "$compose")
 
   if [[ "$DRY_RUN" != "1" ]]; then
     if docker compose -f "$stack_dir/compose.yaml" config -q 2>/dev/null; then
-      docker compose -f "$stack_dir/compose.yaml" up -d
-      ok "media stack running; UIs are bound to 127.0.0.1 (proxy via Caddy or reach through VPN/SSH tunnel)"
+      docker compose -f "$stack_dir/compose.yaml" up -d --remove-orphans
+      ok "media stack running; UIs are bound to 127.0.0.1${JELLYFIN_DOMAIN:+, Jellyfin at https://$JELLYFIN_DOMAIN}$( [[ -z "$JELLYFIN_DOMAIN" && "$jf_ip" != 127.0.0.1 ]] && echo ", Jellyfin also at http://$jf_ip:8096")"
     else
       warn "generated compose file failed validation: $stack_dir/compose.yaml"
       return 1
     fi
   else
-    log "[dry-run] would run: docker compose -f $stack_dir/compose.yaml up -d"
+    log "[dry-run] would run: docker compose -f $stack_dir/compose.yaml up -d --remove-orphans"
   fi
+  for app in $routed; do log "$app goes out through tunnel '${route[$app]}' (no tunnel, no connection)"; done
+
+  if _svc_enabled jellyfin && [[ -n "$JELLYFIN_DOMAIN" ]]; then
+    caddy_site jellyfin <<CADDY || return 1
+# managed by serverforge (media)
+$JELLYFIN_DOMAIN {
+	reverse_proxy 127.0.0.1:8096
+}
+CADDY
+  else
+    caddy_site_remove jellyfin
+  fi
+  return 0
 }

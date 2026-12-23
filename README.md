@@ -174,6 +174,25 @@ __-/``                            __|   Forged by  serverforge 1.4.1, last run 2
                                         Support    help@example.com
 ```
 
+## Watching at home, and VPN tunnels for apps (`media`)
+
+- **Jellyfin on your home network**: `JELLYFIN_BIND="lan"` publishes Jellyfin on this server's LAN
+  address too (`http://<server>:8096`), so TVs, phones and the Jellyfin apps at home can use it. The
+  other apps stay on localhost. `JELLYFIN_DOMAIN="watch.example.com"` (with the `caddy` module)
+  publishes it over HTTPS for use away from home.
+- **VPN tunnels per app**: `MEDIA_ROUTES="qbittorrent=proton"` sends qBittorrent's traffic through
+  the tunnel `proton`; apps not listed go out directly. Each tunnel is a
+  [gluetun](https://github.com/qdm12/gluetun) container (pinned version) configured by
+  `/etc/serverforge/tunnels/<name>.env`: ProtonVPN, Mullvad, PIA and ~30 other providers, or your own
+  WireGuard/OpenVPN server. The first run writes a commented template there and stops until you
+  fill it in. Several tunnels can coexist (`qbittorrent=proton prowlarr=mine`).
+  - A routed app shares its tunnel's network: if the tunnel is down, the app has **no connection at
+    all** (gluetun's firewall is the kill switch). A route to a tunnel that is not configured stops the
+    module, so the app is never started unprotected.
+  - Nothing else changes: the tunnel publishes the app's port and answers to the app's name, so the
+    *arr apps still reach `qbittorrent:8080`, and you still open `http://127.0.0.1:8080`.
+  - Check the address an app uses: `sudo docker exec media-tunnel-proton-1 wget -qO- https://ipinfo.io/ip`.
+
 ## Media stack wiring (`medialink`)
 
 Use it together with `media`. It waits for each app, reads its API key itself, and configures
@@ -432,6 +451,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_vpn.sh` | WireGuard clients: addresses, NAT endpoint, AllowedIPs, idempotency, no private key in the output |
 | `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |
 | `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
+| `test_media.sh` | the media compose file: Jellyfin on the LAN or through Caddy, apps routed through VPN tunnels, refusing to start an app whose tunnel is missing, a stable file whatever the order of the routes |
 | `test_medialink.sh` | the whole media wiring, twice, against mocks of every API, plus the live steps |
 | `test_wizard.sh` | the interactive setup with scripted answers: validation, added dependencies, the saved file, the chained dry run, editing an existing file |
 | `test_anvil.sh` | the OS name on Debian/Ubuntu/plain-file layouts (upgrades, odd characters, restore), the screen (report, alignment, ASCII, login mode), the zsh theme and generated zshrc in a real zsh, the module in a scratch root: idempotency, an existing `~/.zshrc` left alone, turning it off, dry run |

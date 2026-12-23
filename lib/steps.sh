@@ -285,6 +285,29 @@ _s_media_ports() {
   return 0
 }
 
+# where Jellyfin can be reached besides the tunnel, and which apps go out through a VPN
+_s_media_reach() {
+  local out="" r ip
+  if [[ -n "${JELLYFIN_DOMAIN:-}" ]]; then
+    out+="  - Jellyfin for everyone: point DNS for ${JELLYFIN_DOMAIN} at $(_s_public_ip), then  https://${JELLYFIN_DOMAIN}$(_s_nat_note "TCP 80 and 443")
+"
+  elif [[ -n "${JELLYFIN_BIND:-}" && "${JELLYFIN_BIND}" != 127.0.0.1 && "${JELLYFIN_BIND}" != localhost ]]; then
+    ip="${JELLYFIN_BIND}"; [[ "$ip" == lan ]] && ip="$(server_ip)"
+    out+="  - Jellyfin on your home network (TVs, phones, the Jellyfin apps):  http://$ip:8096
+"
+  else
+    out+="    (For TVs and phones at home set JELLYFIN_BIND=\"lan\"; for outside, JELLYFIN_DOMAIN with the 'caddy' module.)
+"
+  fi
+  for r in ${MEDIA_ROUTES:-}; do
+    [[ "${r#*=}" == direct ]] && continue
+    out+="  - ${r%%=*} goes out through the VPN tunnel '${r#*=}' only. Check the address it uses:
+        sudo docker exec media-tunnel-${r#*=}-1 wget -qO- https://ipinfo.io/ip
+"
+  done
+  printf '%s' "$out"
+}
+
 steps_media() {
   local ports gpu
   ports="$(_s_media_ports)"
@@ -299,7 +322,7 @@ steps_media() {
         $(tunnel_cmd $ports)
     then browse to:
 $(_s_media_urls)
-    (Or publish Jellyfin properly with the 'caddy' module and a domain.)
+$(_s_media_reach)
   - Put your media in:  ${MEDIA_ROOT}/movies  ${MEDIA_ROOT}/tv  ${MEDIA_ROOT}/music
     (downloads land in ${MEDIA_ROOT}/downloads; keep everything on one filesystem so imports are instant hardlinks).
 $gpu
@@ -397,9 +420,9 @@ steps_medialink() {
      Everything else (client, folders, categories) is already set.
 "
   fi
-  if _s_has qbittorrent; then
-    n=$((n+1)); body+="  $n. Privacy: torrent traffic leaves this server's real IP. If that matters, route qBittorrent through a VPN
-     container (e.g. gluetun) before using public trackers. Usenet is unaffected.
+  if _s_has qbittorrent && [[ " ${MEDIA_ROUTES:-} " != *" qbittorrent="* || " ${MEDIA_ROUTES:-} " == *" qbittorrent=direct "* ]]; then
+    n=$((n+1)); body+="  $n. Privacy: torrent traffic leaves this server's real IP. If that matters, send qBittorrent through a VPN
+     tunnel before using public trackers: MEDIA_ROUTES=\"qbittorrent=<name>\" in your config (see TUNNELS_DIR). Usenet is unaffected.
 "
   fi
   _s_emit "Media apps: finish the parts that need YOUR accounts" "$body"
