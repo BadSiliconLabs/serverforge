@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Mock of the media apps' HTTP APIs, just enough to exercise modules/medialink.sh.
+Usage: mock_media.py STATE_FILE   (listens on 127.0.0.1:18xxx; state is dumped to STATE_FILE)"""
+import json, sys, threading, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+STATE_FILE = sys.argv[1]
+LOCK = threading.Lock()
+PORTS = {"sonarr": 18989, "radarr": 17878, "prowlarr": 19696,
+         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283}
+KEYS = {"sonarr": "sonarrkey", "radarr": "radarrkey", "prowlarr": "prowlarrkey"}
+SABKEY = "sabkey123"
+
+
+def F(*names):
+    return [{"name": n, "value": ""} for n in names]
+
+
+SCHEMAS = {
+    "downloadclient": [
+        {"implementation": "QBittorrent", "name": "", "fields": F("host", "port", "useSsl", "username", "password", "tvCategory", "movieCategory")},
+        {"implementation": "Sabnzbd", "name": "", "fields": F("host", "port", "useSsl", "apiKey", "tvCategory", "movieCategory")},
+    ],
+    "applications": [
+        {"implementation": "Sonarr", "name": "", "fields": F("prowlarrUrl", "baseUrl", "apiKey")},
+        {"implementation": "Radarr", "name": "", "fields": F("prowlarrUrl", "baseUrl", "apiKey")},
+    ],
+    "indexer": [
+        {"implementation": "Newznab", "definitionName": "Newznab", "name": "", "fields": F("baseUrl", "apiPath", "apiKey")},
+        {"implementation": "Torznab", "definitionName": "Torznab", "name": "", "fields": F("baseUrl", "apiPath", "apiKey")},
+        {"implementation": "Cardigann", "definitionName": "1337x", "name": "", "fields": F("baseUrl")},
+        {"implementation": "Cardigann", "definitionName": "privatesite", "name": "", "fields": F("username", "password")},
+    ],
+    "indexerProxy": [
+        {"implementation": "FlareSolverr", "name": "", "fields": F("host", "requestTimeout")},
+    ],
+}
+
+S = {
+    "sonarr": {"downloadclient": [], "rootfolder": [], "calls": []},
+    "radarr": {"downloadclient": [], "rootfolder": [], "calls": []},
+    "prowlarr": {"applications": [], "indexer": [], "indexerProxy": [], "tag": [], "appprofile": [{"id": 1}], "calls": []},
+    "qbit": {"user": "admin", "pass": "TEMP123", "prefs": None},
+    "sab": {"whitelist": "myhost", "set": []},
+    "js": {"initialized": False, "logged": False, "libs": None, "radarr": None, "sonarr": None},
+    "hostcfg": {a: {"id": 1, "authenticationMethod": "none", "authenticationRequired": "disabledForLocalAddresses", "username": "", "password": ""} for a in ("sonarr", "radarr", "prowlarr")},
+    "portainer": {"admin": None, "init_calls": 0, "fail_first": True},
+    "immich": {"users": [], "sessions": 0, "logouts": 0, "config": {
+        "server": {"externalDomain": "", "loginPageMessage": "", "publicUsers": True},
+        "machineLearning": {"enabled": True, "urls": ["http://immich-machine-learning:3003"]},
+        "backup": {"database": {"enabled": True, "cronExpression": "0 02 * * *", "keepLastAmount": 14}}}, "config_puts": 0},
+    "jf": {"wizard": False, "user": None, "pass": None, "plugins": [], "installs": [], "libraries": [],
+           "repos": [], "restarts": 0, "config": {"PluginRepositories": []}},
+}
+NEXT_ID = [100]
+
+
+def dump():
+    with open(STATE_FILE, "w") as f:
+        json.dump(S, f, indent=1)
+
+
+class H(BaseHTTPRequestHandler):
+    app = ""
+
+    def log_message(self, *a):
+        pass
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n).decode() if n else ""
+
+    def send(self, code, obj=None, raw=None, headers=None):
+        data = raw if raw is not None else (json.dumps(obj).encode() if obj is not None else b"")
+        self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        if obj is not None:
+            self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def handle_any(self, method):
+        with LOCK:
+            try:
+                getattr(self, "h_" + self.app)(method)
+            finally:
+                dump()
+
+    do_GET = lambda self: self.handle_any("GET")
+    do_POST = lambda self: self.handle_any("POST")
+    do_PUT = lambda self: self.handle_any("PUT")
+
+    # ---------------- sonarr / radarr / prowlarr
+    def arr(self, method, app):
+        if self.headers.get("X-Api-Key") != KEYS[app]:
+            return self.send(401, {"error": "bad key"})
+        parts = urllib.parse.urlparse(self.path).path.strip("/").split("/")
+        coll, rest = parts[2], parts[3:]
+        st = S[app]
+        st["calls"].append(method + " " + self.path)
+        if coll == "config" and rest == ["host"]:
+            if method == "PUT":
+                S["hostcfg"][app] = json.loads(self.body() or "{}")
+                return self.send(202, S["hostcfg"][app])
+            return self.send(200, S["hostcfg"][app])
+        if rest == ["schema"]:
+            return self.send(200, SCHEMAS.get(coll, []))
+        if method == "GET":
+            return self.send(200, st.get(coll, []))
+        payload = json.loads(self.body() or "{}")
+        lst = st.setdefault(coll, [])
+        if method == "POST":
+            if "name" in payload and any(x.get("name") == payload["name"] for x in lst):
+                return self.send(400, [{"errorMessage": "duplicate name"}])
+            payload["id"] = NEXT_ID[0]; NEXT_ID[0] += 1
+            lst.append(payload)
+            return self.send(201, payload)
+        if method == "PUT":
+            i = int(rest[0])
+            for k, x in enumerate(lst):
+                if x["id"] == i:
+                    lst[k] = payload
+                    return self.send(202, payload)
+            return self.send(404, {})
+
+    def h_sonarr(self, m): self.arr(m, "sonarr")
+    def h_radarr(self, m): self.arr(m, "radarr")
+    def h_prowlarr(self, m): self.arr(m, "prowlarr")
+
+    # ---------------- qbittorrent
+    def h_qbittorrent(self, m):
+        q = S["qbit"]
+        path = urllib.parse.urlparse(self.path).path
+        form = urllib.parse.parse_qs(self.body())
+        if path == "/api/v2/auth/login":
+            ok = form.get("username", [""])[0] == q["user"] and form.get("password", [""])[0] == q["pass"]
+            return self.send(200, raw=b"Ok." if ok else b"Fails.",
+                             headers={"Set-Cookie": "SID=ok; path=/"} if ok else {})
+        if "SID=ok" not in (self.headers.get("Cookie") or ""):
+            return self.send(403, raw=b"Forbidden")
+        if path == "/api/v2/app/setPreferences":
+            prefs = json.loads(form["json"][0])
+            q["prefs"] = {k: v for k, v in prefs.items() if k != "web_ui_password"}
+            q["user"], q["pass"] = prefs["web_ui_username"], prefs["web_ui_password"]
+            return self.send(200, raw=b"")
+        return self.send(404, raw=b"")
+
+    # ---------------- sabnzbd
+    def h_sabnzbd(self, m):
+        qs = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+        if qs.get("apikey") != SABKEY:
+            return self.send(200, {"error": "API Key Incorrect"})
+        mode = qs.get("mode")
+        if mode == "get_config":
+            return self.send(200, {"config": {"misc": {"host_whitelist": S["sab"]["whitelist"]}}})
+        if mode == "set_config":
+            S["sab"]["set"].append({k: v for k, v in qs.items() if k != "apikey"})
+            if qs.get("keyword") == "host_whitelist":
+                S["sab"]["whitelist"] = qs.get("value", "")
+            return self.send(200, {"status": True})
+        return self.send(200, {"error": "unknown mode"})
+
+    # ---------------- jellyseerr
+    def h_jellyseerr(self, m):
+        js = S["js"]
+        u = urllib.parse.urlparse(self.path); path = u.path
+        raw = self.body(); data = json.loads(raw) if raw else {}
+        if path == "/api/v1/status":
+            return self.send(200, {"version": "x"})
+        if path == "/api/v1/settings/public":
+            return self.send(200, {"initialized": js["initialized"]})
+        if path == "/api/v1/auth/jellyfin":
+            if data.get("username") == S["jf"]["user"] and data.get("password") == S["jf"]["pass"] and data.get("hostname") == "jellyfin":
+                js["logged"] = True
+                return self.send(200, {"id": 1}, headers={"Set-Cookie": "connect.sid=abc; Path=/"})
+            return self.send(401, {})
+        if self.headers.get("Cookie", "").find("connect.sid=abc") < 0:
+            return self.send(403, {})
+        if path == "/api/v1/settings/jellyfin/library":
+            q = urllib.parse.parse_qs(u.query)
+            if "enable" in q:
+                js["libs"] = q["enable"][0]
+            return self.send(200, [{"id": "lib1", "name": "Movies"}, {"id": "lib2", "name": "Shows"}])
+        for app, key in (("radarr", "radarrkey"), ("sonarr", "sonarrkey")):
+            if path == "/api/v1/settings/%s/test" % app:
+                if data.get("apiKey") != key:
+                    return self.send(500, {"message": "bad key"})
+                return self.send(200, {"profiles": [{"id": 4, "name": "HD-1080p"}], "rootFolders": [{"id": 1, "path": "/data/x"}]})
+            if path == "/api/v1/settings/" + app and m == "POST":
+                js[app] = data
+                return self.send(201, data)
+        if path == "/api/v1/settings/initialize" and m == "POST":
+            js["initialized"] = True
+            return self.send(200, {"initialized": True})
+        return self.send(404, {})
+
+    # ---------------- immich
+    def h_immich(self, m):
+        im = S["immich"]
+        path = urllib.parse.urlparse(self.path).path
+        raw = self.body(); data = json.loads(raw) if raw else {}
+        auth = self.headers.get("Authorization") or ""
+        me = next((u for u in im["users"] if auth == "Bearer tok-" + u["email"]), None)
+        if path == "/api/server/ping":
+            return self.send(200, {"res": "pong"})
+        if path == "/api/server/config":
+            return self.send(200, {"isInitialized": any(u["isAdmin"] for u in im["users"]), "isOnboarded": False,
+                                   "externalDomain": im["config"]["server"]["externalDomain"]})
+        if path == "/api/auth/admin-sign-up" and m == "POST":
+            if any(u["isAdmin"] for u in im["users"]):
+                return self.send(400, {"message": "The server already has an admin"})
+            if not all(data.get(k) for k in ("email", "password", "name")):
+                return self.send(400, {"message": "missing field"})
+            im["users"].append({"email": data["email"], "password": data["password"], "name": data["name"], "isAdmin": True})
+            return self.send(201, {"id": "admin-id", "email": data["email"]})
+        if path == "/api/auth/login" and m == "POST":
+            u = next((u for u in im["users"] if u["email"] == data.get("email") and u["password"] == data.get("password")), None)
+            if not u:
+                return self.send(401, {"message": "Incorrect email or password"})
+            im["sessions"] += 1
+            return self.send(201, {"accessToken": "tok-" + u["email"], "isAdmin": u["isAdmin"], "userEmail": u["email"]})
+        if not me:
+            return self.send(401, {"message": "Authentication required"})
+        if path == "/api/auth/logout" and m == "POST":
+            im["logouts"] += 1
+            return self.send(200, {"successful": True})
+        if not me["isAdmin"]:
+            return self.send(403, {"message": "Forbidden"})
+        if path == "/api/system-config":
+            if m == "PUT":
+                im["config"] = data; im["config_puts"] += 1
+            return self.send(200, im["config"])
+        if path == "/api/admin/users":
+            if m == "POST":
+                if any(u["email"] == data.get("email") for u in im["users"]):
+                    return self.send(400, {"message": "User exists"})
+                im["users"].append({"email": data["email"], "password": data["password"], "name": data.get("name", ""),
+                                    "isAdmin": False, "shouldChangePassword": data.get("shouldChangePassword")})
+                return self.send(201, {"id": "u-" + data["email"], "email": data["email"]})
+            return self.send(200, [{"email": u["email"], "name": u["name"], "isAdmin": u["isAdmin"]} for u in im["users"]])
+        return self.send(404, {})
+
+    # ---------------- portainer
+    def h_portainer(self, m):
+        pt = S["portainer"]
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/system/status":
+            return self.send(200, {"Version": "2.x"})
+        if path == "/api/users/admin/check":
+            return self.send(204) if pt["admin"] else self.send(404, {"message": "no admin"})
+        if path == "/api/users/admin/init" and m == "POST":
+            data = json.loads(self.body() or "{}")
+            pt["init_calls"] += 1
+            if pt["fail_first"] and pt["init_calls"] == 1:
+                return self.send(303, {"message": "Administrator initialization timeout"})
+            if len(data.get("Password", "")) < 12:
+                return self.send(400, {"message": "password too short"})
+            pt["admin"] = {"user": data["Username"], "pass": data["Password"]}
+            return self.send(200, {"Id": 1, "Username": data["Username"]})
+        return self.send(404, {})
+
+    # ---------------- jellyfin
+    def h_jellyfin(self, m):
+        j = S["jf"]
+        path = urllib.parse.urlparse(self.path).path
+        qs = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+        auth = self.headers.get("Authorization") or ""
+        raw = self.body()
+        data = json.loads(raw) if raw else {}
+        if path == "/System/Info/Public":
+            return self.send(200, {"ServerName": "mock", "StartupWizardCompleted": j["wizard"]})
+        if path.startswith("/Startup/"):
+            if j["wizard"]:
+                return self.send(403, {})
+            if path == "/Startup/User" and m == "POST":
+                j["user"], j["pass"] = data["Name"], data["Password"]
+            if path == "/Startup/Complete":
+                j["wizard"] = True
+            return self.send(204) if m == "POST" else self.send(200, {"Name": "", "Password": ""})
+        if path == "/Users/AuthenticateByName":
+            if data.get("Username") == j["user"] and data.get("Pw") == j["pass"]:
+                return self.send(200, {"AccessToken": "jftoken"})
+            return self.send(401, {})
+        if 'Token="jftoken"' not in auth:
+            return self.send(401, {})
+        if path == "/Plugins":
+            return self.send(200, [{"Name": n, "Version": v} for n, v in j["plugins"]])
+        if path == "/Packages":
+            return self.send(200, [
+                {"name": "Open Subtitles", "guid": "g-os", "versions": [{"version": "1.0.0", "timestamp": "2020-01-01"}, {"version": "2.0.0", "timestamp": "2021-01-01"}]},
+                {"name": "Playback Reporting", "guid": "g-pr", "versions": [{"version": "3.0.0", "timestamp": "2022-01-01"}]},
+                {"name": "Third Party Thing", "guid": "g-tp", "versions": [{"version": "0.1", "timestamp": "2023-01-01"}]},
+            ])
+        if path.startswith("/Packages/Installed/"):
+            name = urllib.parse.unquote(path.split("/Packages/Installed/")[1])
+            j["installs"].append({"name": name, "guid": qs.get("assemblyGuid"), "version": qs.get("version")})
+            j["plugins"].append([name, qs.get("version")])
+            return self.send(204)
+        if path == "/System/Configuration":
+            if m == "GET":
+                return self.send(200, j["config"])
+            j["config"] = data
+            return self.send(204)
+        if path == "/System/Restart":
+            j["restarts"] += 1
+            return self.send(204)
+        if path == "/Library/VirtualFolders":
+            if m == "GET":
+                return self.send(200, [{"Name": x["name"]} for x in j["libraries"]])
+            j["libraries"].append({"name": qs["name"], "type": qs["collectionType"], "path": qs["paths"]})
+            return self.send(204)
+        if path == "/Library/Refresh":
+            return self.send(204)
+        return self.send(404, {})
+
+
+def serve(app, port):
+    cls = type("H_" + app, (H,), {"app": app})
+    ThreadingHTTPServer(("127.0.0.1", port), cls).serve_forever()
+
+
+if __name__ == "__main__":
+    dump()
+    for a, p in PORTS.items():
+        threading.Thread(target=serve, args=(a, p), daemon=True).start()
+    print("mock ready", flush=True)
+    threading.Event().wait()

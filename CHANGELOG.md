@@ -1,0 +1,180 @@
+# Changelog
+
+## 1.3.0: interactive setup
+
+### New
+- `sudo ./setup.sh --wizard` (also `-w`, `-i`, `--interactive`) builds the config with you.
+  - It asks role by role, with defaults detected from the machine, checks every answer, and adds
+    what the roles need (Docker, Caddy, the media server).
+  - It saves the config root-only, backing up the previous one, then offers a dry run and the real run.
+  - Run it on an existing file to change it: your values are the defaults, and settings it does not
+    ask about are kept.
+  - No passwords are asked: the modules generate them, as before.
+- `sudo ./setup.sh` with no config on a terminal offers the wizard instead of running the baseline.
+
+## 1.2.0: live TV channels
+
+### New
+- `iptv`: virtual "cable TV" channels from your Jellyfin library, watched in Jellyfin Live TV
+  (guide and channels, tuning in mid-programme).
+  - Tunarr by default; `IPTV_ENGINE=ersatztv` switches to ErsatzTV (pinned to v26.11.3).
+  - Runs on the media stack's network, so the engine and Jellyfin find each other by name.
+  - Media read-only at the same `/data` path as Jellyfin, GPU passthrough when there is one, a
+    filler folder for bumpers and idents, localhost-only by default (the UI has no login).
+  - Switching engines removes the old container but keeps its channels on disk, with a warning.
+  - The manual steps give the exact Jellyfin source, tuner and guide URLs for the chosen engine.
+- The dashboard recognises Tunarr and ErsatzTV.
+
+## 1.1.0: your own Google / Microsoft suite, plus a full review
+
+### New: drive, office, calendar and photos
+- `cloud`: Nextcloud (files and sync, sharing, calendar, contacts, tasks, notes, deck, forms) with
+  Collabora Online for documents, on PostgreSQL + Valkey with a background-jobs container.
+  - Installed and configured through `occ`: apps, trusted domains, proxy settings, cron jobs, and
+    family accounts (`CLOUD_USERS`) with generated first passwords.
+  - Collabora is wired to Nextcloud on their private network and shares Nextcloud's domain, so no
+    second certificate is needed.
+- `photos`: Immich (phone backup, timeline, albums, sharing, faces, smart search), based on its
+  own release compose file.
+  - The admin and family accounts are created through its API, and the share-link address and
+    machine learning are set in its config.
+- Both can run three ways: HTTPS through Caddy (`*_DOMAIN`), LAN-only (`*_BIND=lan`), or localhost
+  with an SSH tunnel. They are never published on all addresses.
+- Their secrets are Docker secrets or a 0600 `.env`, never on a command line.
+- Backup registry: modules declare extra paths, excludes and pre-backup steps in
+  `/etc/serverforge/backup.d`. Nextcloud gets a `pg_dump` before every backup; live database files
+  and rebuildable thumbnails are excluded.
+- Live manual steps for every device: desktop and phone apps, CalDAV/CardDAV, the Immich app, and
+  importing from Google Takeout.
+
+### Fixed (could break a server or hide a failure)
+- **Module failures were silently ignored.** Modules ran inside `if ( … )`, which disables `set -e`,
+  so a failing command was skipped and the module still reported "done" (for example a failed
+  `mdadm --create` carried on to mkfs and fstab). Modules now run with errexit really in force;
+  the first failing command stops the module and is reported with its file, line and command.
+- **SSH port changes could lock you out.**
+  - On Ubuntu 22.10+ sshd is started by `ssh.socket`, so a new `SSH_PORT` never took effect while
+    the firewall only allowed the new port. The socket is now rebuilt.
+  - The new port is opened in ufw/firewalld (and SELinux on RHEL) before sshd moves.
+  - The run fails loudly if nothing listens on the new port afterwards.
+- **Root access could be lost.** With `-y` the admin user had a key but no password, so it could
+  log in but not use sudo, while root login was switched off. Root login and `AllowUsers` are now
+  only restricted once an allowed user can log in and use sudo (checked with `sudo -l`).
+- A config rejected by `sshd -t` is now replaced by the previous one, instead of the file being
+  deleted, which dropped all hardening.
+- **More SSH lockout paths, found in an independent review:**
+  - A new port already held by another program (a container, say) is refused before anything changes.
+  - The new port is checked for a real SSH banner, not just for "something listens".
+  - When sshd does not answer, the old config is put back and re-applied.
+  - The firewall keeps every port sshd really uses open, not just `SSH_PORT`.
+  - Root no longer counts as a way in when `SSH_PERMIT_ROOT=no` switches root login off.
+- **Docker:** merged log options are only added for the local/json-file log drivers (journald would
+  have refused them and stopped every container), live-restore is left out on swarm nodes, and the
+  merged `daemon.json` is checked with `dockerd --validate` before docker is restarted.
+- **RAID:** no longer aborts on a btrfs-subvolume or ZFS root.
+- **Backups:** a re-run never creates a repository that already existed, for example when the backup
+  disk is unplugged. Only a repository never seen working may be created, and never inside an fstab
+  mount point that is not mounted.
+
+### Security
+- **WireGuard QR codes were written to the log.** The codes contain the client's private key, and
+  `/var/log/serverforge.log` was world-readable. The QR now goes to the terminal only, and the log
+  is root-only (0600).
+- The Tailscale auth key is no longer passed on the command line; it goes through a 0600 file.
+- The *arr login probe no longer puts the API key on curl's command line.
+- **restic:** the password was written unquoted into a file that is sourced as shell code (so it
+  could break, or run). It now lives in `/etc/restic/password` (`RESTIC_PASSWORD_FILE`), and
+  older installs are migrated.
+- **Dashboard:**
+  - The web app no longer gets the Docker socket, which made it root-equivalent. A separate,
+    sandboxed root service writes a container snapshot file instead.
+  - `X-Forwarded-For` is only trusted on requests that carry a secret header added by its own Caddy
+    site, so a spoofed header (from the internet, an SSH tunnel or a local user) no longer bypasses
+    the login rate limit.
+  - At most 64 connections are held open at once.
+  - Login attempts are counted before they are checked, so parallel guesses can't slip past the
+    limit, and at most two password hashes run at once (no CPU exhaustion).
+  - A Host allow-list blocks DNS rebinding when it listens on localhost.
+  - Connections time out after 30 s (no slowloris).
+  - The systemd unit has a syscall filter and more sandboxing.
+- Samba now refuses everyone except localhost, the LAN and the VPN (`hosts deny = ALL`), so it is
+  safe even when no firewall is active. IPv6 on the LAN (link-local and the LAN's prefixes) is
+  allowed too: Windows often tries it first, and a refusal there is an error, not a fallback.
+- Passwords are detected from the shadow file instead of `passwd -S`, whose output differs on RHEL
+  ("PS" vs "P"). On RHEL that had re-applied `ADMIN_PASSWORD_HASH` on every run.
+
+### Your data and settings are respected
+- `media` no longer runs `chown -R` over the whole library and appdata on every run: it only sets
+  ownership on folders it creates.
+- `docker` merges its defaults into an existing `daemon.json` instead of overwriting it, so
+  registry mirrors, GPU runtimes and your own log settings stay.
+- `nas` keeps your own shares in `/etc/samba/smb.local.conf`, which is never overwritten. Share
+  folders are no longer re-owned on every run.
+- Changing `RESTIC_PASSWORD` for an existing repository is refused with a warning. Changing it
+  would have locked you out of your own backups.
+- The backup script never creates a repository. An unmounted backup disk now makes the backup fail
+  instead of silently starting a new repository on the system disk.
+- New config files are validated before they replace the old ones (Caddyfile, `smb.conf`, sudoers),
+  so a bad change no longer leaves a broken file in place.
+- `ADMIN_PASSWORDLESS_SUDO=no` now removes the NOPASSWD rule again. It is kept if the user has no
+  password, so sudo keeps working. Sudoers file names with a dot (which sudo ignores) are sanitised.
+
+### Robustness
+- apt waits for the dpkg lock (fresh VMs are often still updating), never stops at a config-file
+  prompt, and never asks about service restarts.
+- `fail2ban` installs `python3-systemd`, which its journal backend needs and which apt only pulls
+  in as a recommendation.
+- Reverse-path filtering is loose instead of strict, which broke VPN exit nodes, subnet routers and
+  multi-homed hosts.
+- **RAID:**
+  - `mdadm.conf` is matched by array UUID; the old match could match nothing and skip it.
+  - fstab is guarded against an empty UUID and against a mount point that is already taken.
+  - fsck pass is 0 for xfs and btrfs.
+  - systemd is reloaded after fstab changes.
+- **WireGuard:**
+  - `iptables` is installed (wg-quick needs it).
+  - Behind NAT, clients get the public address as their endpoint.
+  - Clients route the home LAN by default (`WG_ALLOWED_IPS` to change).
+  - firewalld support.
+- **Docker** on Mint, Pop!_OS and other derivatives uses the parent distribution's codename; Kali
+  uses the current Debian stable (`DOCKER_APT_CODENAME` overrides it).
+- **base:**
+  - The hostname is validated.
+  - On rename, the old name on the `127.0.1.1` line is replaced in place, so a
+    `host.example.com host` entry keeps its domain.
+  - cloud-init is told to keep the new name across reboots.
+  - Locales work on both Debian and Ubuntu.
+  - Debian minimal gets `sudo`.
+- **Swapfile:** creation is skipped on btrfs, and a failure no longer aborts the module.
+- **Dashboard:**
+  - Port probes run in their own thread, so the live view never freezes.
+  - Server IPs show again (the sandbox blocked netlink).
+  - Routine polling is no longer written to the journal.
+  - Background tabs stop polling.
+  - IPv6 bind addresses work.
+
+### New
+- Modules always run in dependency order, duplicates are ignored, and the end of the run prints a
+  per-module summary with timings.
+- `--list` shows descriptions, and `--version` prints the version.
+- A lock prevents two runs at once, and a warning appears for a world-readable `config.env`.
+- New options:
+  - `FW_ALLOW_FROM_LAN=auto`
+  - `ADMIN_PASSWORD_HASH`, for unattended sudo passwords
+  - `WG_ALLOWED_IPS`, `WG_CLIENT_DNS`
+  - `DASH_ALLOWED_HOSTS`
+  - `/etc/restic/env.local` for cloud credentials; an old-format env file's extra lines move there
+  - `DOCKER_APT_CODENAME`
+- The NAS allows the VPN subnet (WireGuard or Tailscale), in Samba and in the firewall.
+- Manual steps:
+  - When the server is behind a router, they give the public address for DNS and say which ports
+    to forward.
+  - They say how to close the old SSH port, and when root login was left on on purpose.
+- Tests:
+  - `tests/run_all.sh` runs lint and all tests.
+  - New tests for the runner, the SSH lockout guards (port conflicts, rollback, root handling),
+    WireGuard clients, backups (with real restic: registry, migration, no silent re-init), the cloud
+    and photos modules, plus more dashboard security tests.
+  - Where they are installed, the real `docker compose` and `caddy` check the generated compose
+    files and Caddy sites.
+  - A GitHub Actions workflow runs it all.

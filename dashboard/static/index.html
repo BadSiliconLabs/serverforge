@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Server dashboard</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span id="host" class="host">…</span><span id="osline" class="muted"></span></div>
+  <div class="top-right">
+    <span id="clock" class="muted"></span>
+    <form method="post" action="/logout"><button class="ghost" type="submit">Sign out</button></form>
+  </div>
+</header>
+
+<main>
+  <section id="alerts" class="alerts" hidden></section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Services</h2>
+      <div class="actions">
+        <button id="copy-tunnel" class="ghost" type="button" title="Copies an ssh command that forwards every localhost-only service to your computer">Copy SSH tunnel command</button>
+      </div>
+    </div>
+    <div id="services" class="cards"></div>
+    <details class="more"><summary>Other listening ports</summary><div id="ports" class="ports"></div></details>
+    <div id="links-wrap" hidden><h3>Your links</h3><div id="links" class="cards"></div></div>
+  </section>
+
+  <section class="grid2">
+    <div class="panel">
+      <div class="panel-head"><h2>CPU</h2><span id="cpu-sum" class="muted"></span></div>
+      <canvas id="cpu-graph" class="graph" width="600" height="110"></canvas>
+      <div id="cores" class="cores"></div>
+      <div id="loadline" class="muted small"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Memory</h2><span id="mem-sum" class="muted"></span></div>
+      <div id="mem-bars"></div>
+      <div class="panel-head sub"><h2>Network</h2><span id="net-sum" class="muted"></span></div>
+      <canvas id="net-graph" class="graph" width="600" height="90"></canvas>
+      <div class="panel-head sub"><h2>Disk I/O</h2><span id="io-sum" class="muted"></span></div>
+      <canvas id="io-graph" class="graph" width="600" height="70"></canvas>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Processes</h2>
+      <div class="actions">
+        <input id="pfilter" type="search" placeholder="filter…" aria-label="Filter processes">
+        <button id="sort-cpu" class="ghost on" type="button">CPU</button>
+        <button id="sort-mem" class="ghost" type="button">Memory</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table id="ptable"><thead><tr><th>PID</th><th>Name</th><th>User</th><th class="num">CPU %</th><th class="num">Memory</th><th>Command</th></tr></thead><tbody></tbody></table></div>
+    <div id="pcount" class="muted small"></div>
+  </section>
+
+  <section class="grid2">
+    <div class="panel"><div class="panel-head"><h2>Disks</h2></div><div id="disks"></div><div id="raid"></div><div id="temps" class="temps"></div></div>
+    <div class="panel"><div class="panel-head"><h2>Docker</h2><span id="docker-sum" class="muted"></span></div><div id="docker"></div></div>
+  </section>
+</main>
+<footer class="muted small">Read-only view · refreshes automatically</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

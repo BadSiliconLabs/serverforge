@@ -1,0 +1,370 @@
+# serverforge
+
+A modular, idempotent Linux server setup script. Debian/Ubuntu first, with best-effort
+support for RHEL-family distros. Safe to re-run: every step checks state before changing
+anything, changed config files are backed up to `/var/backups/serverforge`, and config files
+that have a validator (sshd, Caddy, Samba, sudoers) are checked before they replace anything.
+
+## Quick start
+
+The easy way: answer a few questions, and serverforge writes the config, shows a dry run and runs it.
+
+```bash
+sudo ./setup.sh --wizard
+```
+
+By hand:
+
+```bash
+cp config.example.env config.env && chmod 600 config.env   # edit it
+sudo ./setup.sh -c config.env -n      # dry run: shows exactly what would happen
+sudo ./setup.sh -c config.env         # do it
+```
+
+One-off module runs without a config file:
+
+```bash
+sudo ./setup.sh -m base,docker,caddy -y
+sudo ./setup.sh --list
+```
+
+## Interactive setup (`--wizard`)
+
+`sudo ./setup.sh --wizard` builds `config.env` with you, then runs it:
+
+1. **This server and you**: host name, time zone and locale (detected), admin user, SSH key
+   (paste one, use your GitHub keys, or keep the installed ones), SSH port, LAN trust, auto-reboot.
+2. **What it should do**: pick roles from a numbered list (Docker, Portainer, Caddy, media
+   server, live TV, NAS, VPN, cloud drive + office, photos, dashboard, backups, RAID). The
+   security baseline is always included, and what a role needs is added by itself (Docker for
+   the apps, Caddy for a domain, the media server for live TV).
+3. **A few questions per role**: folders, which media apps, family accounts, and for each web
+   app how you will reach it: HTTPS with your domain, your home network, or only through an
+   SSH tunnel/VPN.
+4. **Review and save**: it shows the whole file, saves it root-only (0600), and keeps a dated
+   copy of the previous one.
+5. **Run**: a dry run first (recommended), then the real run, or stop and run it later.
+
+Details:
+- Every answer is checked; a wrong one is explained and asked again.
+- No passwords are asked: each module generates its own and keeps it root-only.
+- Run it again on an existing file (`--wizard -c FILE`) to change it: your current values are
+  the defaults, so Enter keeps them, and settings it does not ask about are kept as they are.
+- RAID is only armed after you type `ERASE` for the disks you picked.
+- Running `sudo ./setup.sh` with no config on a terminal offers the wizard.
+- Answers can be piped in (one per line), which is how `tests/test_wizard.sh` drives it.
+
+## Modules
+
+| Module     | What it does |
+|------------|--------------|
+| `base`     | hostname, timezone, NTP, locale, essential tools, persistent journal, shell defaults |
+| `user`     | admin user with sudo and your SSH key (each key checked with `ssh-keygen` before install) |
+| `ssh`      | hardened sshd drop-in, validated with `sshd -t`; lockout guards, see below |
+| `firewall` | ufw (Debian) or firewalld (RHEL); default deny in, SSH allowed first |
+| `fail2ban` | SSH brute-force protection using the systemd journal and your firewall backend |
+| `updates`  | upgrades now + unattended security updates, optional auto-reboot |
+| `sysctl`   | network/kernel hardening, BBR, inotify limits, 1G swapfile on small hosts with no swap |
+| `raid`     | mdadm array + filesystem + fstab + initramfs. **Destructive**, see below |
+| `docker`   | Docker Engine + compose from the official repo, log rotation (your own `daemon.json` settings are kept), admin in `docker` group |
+| `dockerui` | Portainer CE web UI for Docker (localhost-only); the admin account is created for you |
+| `vpn`      | WireGuard server plus ready-made client configs and QR codes, or Tailscale |
+| `nas`      | Samba shares (optional NFS), reachable from your LAN and VPN only; your own shares go in `/etc/samba/smb.local.conf` |
+| `caddy`    | Caddy reverse proxy with automatic HTTPS (starter Caddyfile, never overwrites your edits) |
+| `media`    | compose stack: Jellyfin, Sonarr, Radarr, Prowlarr, qBittorrent, SABnzbd (+ Lidarr, Bazarr, Jellyseerr, FlareSolverr) |
+| `medialink`| wires that stack together through the apps' APIs and collects your indexer/usenet details, see below |
+| `iptv`     | "cable TV" channels from your library (Tunarr, or ErsatzTV) in Jellyfin Live TV, see below |
+| `cloud`    | your own Google Drive / Microsoft 365: Nextcloud (files, sync, calendar, contacts, tasks, notes) + Collabora office, see below |
+| `photos`   | your own Google Photos: Immich (phone backup, timeline, albums, sharing, faces, search), see below |
+| `dashboard`| **optional**, password-protected home page: every service/port on the box, status, disks, live btop-style view |
+| `backup`   | restic with systemd timer, retention policy, weekly data verification |
+
+**Order.** Modules always run in the order of this table, whatever order you list them in
+(storage before what writes to it, Docker before containers, VPN before the NAS so shares can
+allow the VPN subnet, Caddy before the dashboard). Duplicates are ignored.
+
+**Failures.** Each module runs in its own subshell with `set -e` really in force: the first
+failing command stops that module, is reported with its file and line, and the module is marked
+FAILED in the summary. The other modules still run; the run exits non-zero.
+
+## Safety rails worth knowing
+
+- **SSH lockout protection.** Every run checks the real machine:
+  - password logins stay on until an allowed user has a key in `authorized_keys`;
+  - root login and `AllowUsers` are only restricted once an allowed user can log in **and** use
+    sudo (a password, or passwordless sudo). Otherwise they are left as they are and the
+    manual steps say what is missing;
+  - a new `SSH_PORT` is opened in ufw/firewalld (and SELinux on RHEL) before sshd moves to it,
+    Ubuntu's socket-activated sshd (22.10+) is handled, and the module fails loudly if nothing
+    listens on the new port afterwards;
+  - a config `sshd -t` rejects is replaced by the previous one, exactly.
+
+  Always test a second SSH session before closing the first.
+- **RAID refuses by default.** It needs `RAID_I_UNDERSTAND_DATA_LOSS=yes`, an interactive
+  confirmation (unless `-y`), and it refuses mounted disks, the root disk, and wrong device
+  counts for the chosen level. Existing signatures are printed first.
+- **Docker bypasses ufw.** Published container ports go straight to iptables. Everything
+  serverforge starts binds to `127.0.0.1`; put Caddy or a VPN in front. Do the same for your own containers.
+- **Secrets.** `config.env` can contain passwords and keys: keep it `chmod 600` (setup.sh warns if
+  it is not). Generated credentials live in root-only files under `/etc/serverforge`, the restic
+  password in `/etc/restic/password`. Secrets never go on a command line (visible in `ps`) or in
+  the log; `/var/log/serverforge.log` is root-only. WireGuard QR codes are shown on the terminal only.
+- **Your edits survive.** Files you are expected to change are never rewritten: an unmanaged
+  Caddyfile, `daemon.json` keys you set, `smb.local.conf`, `/etc/restic/env.local`, existing
+  media folders (never re-owned).
+- **Dry run first.** `-n` prints every command and file write without touching the system.
+- **One run at a time.** A lock stops two runs from editing the same files at once.
+
+## Media stack wiring (`medialink`)
+
+Use it together with `media`. It waits for each app, reads its API key itself, and configures
+everything through the apps' own APIs:
+
+- **qBittorrent**: sets a generated web login (kept in `credentials.env`) and the save path.
+- **SABnzbd**: whitelists the `sabnzbd` hostname, sets download dirs and per-app categories, adds your usenet providers.
+- **Sonarr / Radarr / Lidarr**: root folders and the qBittorrent + SABnzbd download clients, with the right categories.
+- **Prowlarr**: registers Sonarr/Radarr/Lidarr (so indexers sync to them automatically), adds a FlareSolverr proxy if enabled, and adds your indexers.
+- **Jellyfin**: runs the first-run wizard (admin login generated), registers extra plugin repositories, installs the plugins in `JELLYFIN_PLUGINS`, restarts once to activate them, and creates the libraries.
+- **Logins**: Sonarr/Radarr/Lidarr/Prowlarr get a web login (one generated login, `ARR_USER`/`ARR_PASS`), so nothing is open on your network.
+- **Jellyseerr** (best effort): signs in through Jellyfin, syncs libraries, connects Sonarr/Radarr. If it cannot finish, its manual wizard step comes back.
+
+It builds each entry from the app's own `/schema`, so it adapts to the installed version, and it
+updates entries in place on re-runs (no duplicates).
+
+### Your external accounts
+
+Anything that is yours (indexer keys, usenet login) is read from root-only files in `ML_DIR`
+(`/etc/serverforge/media`). If they are empty and you run interactively you are prompted
+(secrets are not echoed); with `-y` they are skipped and listed at the end.
+
+`indexers.list`, one per line, `#` for comments:
+
+```
+# type|name|url|flags|apikey-or-fields
+newznab|NZBgeek|https://api.nzbgeek.info||YOUR_API_KEY
+torznab|MyTracker|https://tracker.example/api|flare|YOUR_API_KEY
+public|1337x|-|flare|
+definition|SomePrivateSite|-||username=me;password=secret
+```
+
+- `type`: `newznab` (usenet), `torznab` (torrent), `public` (a built-in Prowlarr tracker definition, no login), `definition` (built-in definition that needs fields; `key=value;key=value`, field names as in Prowlarr's UI).
+- `flags`: `flare` routes that indexer through FlareSolverr (needs `flaresolverr` in `MEDIA_SERVICES`).
+- The last column may contain `|`; the first ones may not.
+
+`usenet.list`: `name|host|port|ssl(1/0)|connections|username|password`.
+
+Re-run any time after editing the files: `sudo ./setup.sh -c config.env -m medialink -y`.
+Changed your mind about being prompted? Delete `usenet.skip` / `indexers.skip` in `ML_DIR`.
+
+Not automated: Bazarr and anything that needs an account you have not given it. If you finished
+Jellyfin's wizard by hand before running this, put an admin `JF_USER` / `JF_PASS` into
+`credentials.env` so it can manage plugins and libraries.
+
+## Live TV channels (`iptv`)
+
+Turns the Jellyfin library into channels you tune into mid-programme: themed channels, a series
+in order, movie blocks, music, filler and blank spots, with a guide, in every Jellyfin app.
+
+- **Engine**: [Tunarr](https://tunarr.com) by default (drag-and-drop scheduling, emulates an
+  HDHomeRun tuner). `IPTV_ENGINE=ersatztv` uses [ErsatzTV](https://ersatztv.org) instead (more
+  scheduling options; its image is pinned, because ErsatzTV does not support downgrades).
+- **How it is wired**: the engine is its own compose project (`$IPTV_CONFIG_ROOT/compose.yaml`)
+  on the media stack's network, so it reaches Jellyfin at `http://jellyfin:8096` and Jellyfin
+  reaches it at `http://tunarr:8000` (or `http://ersatztv:8409`). It is not added to the media
+  compose file, which `media` rewrites on every run.
+- **Media** is mounted read-only at `/data`, the same path Jellyfin uses, so the engine reads
+  files from disk with no path mapping. A filler folder outside `MEDIA_ROOT` is mounted at `/filler`.
+- **GPU**: `/dev/dri` is passed through when the host has it (`IPTV_HW_ACCEL=yes`).
+- **Private by default**: the UI is on `127.0.0.1` because it has no login. Viewers never need
+  it: Jellyfin streams the channels to its apps.
+- **Backups**: the engine's folder is registered with `backup` (Tunarr also keeps daily backups in it).
+- **Switching engines** removes the old container and keeps its channels in
+  `$IPTV_CONFIG_ROOT/<engine>`; switch back to get them. The new engine starts empty.
+
+What stays manual (printed after the run, with the exact URLs): creating a Jellyfin API key and
+adding Jellyfin as a source in the engine, building the channels, and adding the tuner
+(`HD Homerun`) and the XMLTV guide in Jellyfin's Live TV settings.
+
+## Live manual steps
+
+Some things cannot or should not be automated (your accounts, router/DNS settings, provider
+firewalls). Instead of leaving you to guess, each module records exactly what is **still**
+needed right after it runs, filled in with this server's real IP, ports, usernames and paths,
+and `setup.sh` prints it all at the end:
+
+```
+=================== MANUAL STEPS: what could not be automated ===================
+== SSH ==
+  - BEFORE you close this session, open a SECOND terminal ... ssh -p 22 admin@203.0.113.7
+== Media apps: finish the parts that need YOUR accounts ==
+  1. Open the web UIs from YOUR computer ... ssh -N -L 8096:127.0.0.1:8096 ... admin@203.0.113.7
+  ...
+```
+
+- The steps are **live**: they check the real state first, so a step disappears once it is done
+  (the Samba-password step after `smbpasswd`, the indexer step after you add indexers, the
+  Jellyseerr wizard once it is set up). Re-run a module and its note is refreshed.
+- Show what is still pending any time, without running anything: `sudo ./setup.sh --steps`
+  (also saved as `/var/lib/serverforge/NEXT-STEPS.txt`).
+- Behind a home router, notes that involve DNS or port forwarding name both your public address
+  and the LAN address to forward to.
+- Secrets are never printed: API keys appear as a `sudo sed ...` command to run, and generated logins
+  as a pointer to the root-only credentials file.
+- Add notes for your own module by defining `steps_<module>()` in `lib/steps.sh` (use `_s_emit`).
+
+## Your own Google / Microsoft suite (`cloud`, `photos`)
+
+| Instead of | You get | Module |
+|------------|---------|--------|
+| Google Drive, OneDrive, Dropbox | Nextcloud Files: sync clients for Windows/macOS/Linux, phone apps, sharing links, WebDAV | `cloud` |
+| Docs/Sheets/Slides, Word/Excel/PowerPoint | Collabora Online inside Nextcloud: edit .docx .xlsx .pptx .odt in the browser, together | `cloud` |
+| Google Calendar/Contacts, Outlook | Nextcloud Calendar + Contacts (CalDAV/CardDAV: phones, Thunderbird, Outlook plugins) | `cloud` |
+| Keep, Tasks, Trello, Forms | Notes, Tasks, Deck, Forms | `cloud` |
+| Google Photos, iCloud Photos | Immich: automatic phone backup, timeline, albums, sharing, faces, smart search | `photos` |
+
+Everything is set up through the apps' own APIs and `occ`, with nothing to click:
+- **Nextcloud**: PostgreSQL, Valkey (Redis) and a background-jobs container, installed on first start; trusted
+  domains, proxy and HTTPS settings, cron jobs, phone region, database indices; the apps in `CLOUD_APPS`;
+  family accounts from `CLOUD_USERS` with generated first passwords.
+- **Office**: Collabora is wired to Nextcloud on their private network (`richdocuments:activate-config`) and
+  announces the address browsers use. With a domain it shares Nextcloud's, so there is no second certificate.
+- **Immich**: its own release compose file; admin and `PHOTOS_USERS` accounts created through its API (each must
+  change the generated password); public address for share links; machine learning on or off (`PHOTOS_ML`).
+- **Access**: `*_DOMAIN` publishes over HTTPS through Caddy (reachable everywhere, phones included). Without a
+  domain, `*_BIND=lan` makes it reachable on your LAN only, and the default `127.0.0.1` keeps it to an SSH
+  tunnel. Nothing is ever published on all addresses (Docker would bypass the firewall).
+- **Secrets**: generated, kept in `/etc/serverforge/cloud|photos` (root-only), handed to containers as Docker
+  secrets or a 0600 `.env`, never on a command line.
+- **Backups**: both register with the `backup` module (below). Nextcloud gets a `pg_dump` before every backup
+  and Immich already dumps its database daily into the library, so live database files are excluded.
+
+The live steps then say exactly how to connect each device (desktop client, phone apps, DAVx5 / iPhone
+settings for calendar and contacts, the Immich app) and how to import from Google Takeout.
+
+### Backups of everything (`backup`)
+
+Modules register what they need in `/etc/serverforge/backup.d`, and the backup script reads it on every run:
+`NAME.paths` (extra paths), `NAME.exclude` (restic exclude patterns), `NAME.sh` (runs before the backup, for
+example a database dump). A failed step fails the run, so it shows up as a failed unit (also on the dashboard),
+but the files are still backed up.
+
+## Dashboard and Docker UI (both optional)
+
+Add `dockerui` and/or `dashboard` to `MODULES`.
+
+**Dashboard** (`dashboard`): one page that lists every web service and open port on the server (with links),
+server status (CPU, memory, load, uptime, temperatures), disks and RAID, Docker containers, and a live
+btop-style process view. It is read-only and sits behind a login.
+- Runs as an unprivileged, sandboxed systemd service (no capabilities, read-only filesystem, syscall
+  filter) on `127.0.0.1:8880`. Reach it with an SSH tunnel or a VPN, or set `DASH_DOMAIN` to serve it
+  over HTTPS through Caddy.
+- Password: `DASH_PASSWORD`, or generated and saved in `/etc/serverforge/dashboard/password` (only a
+  hash is given to the service). PBKDF2 hashes, at most two checks at a time, 5 failures per address
+  per 10 minutes, sessions expire after 12 hours.
+- The web app never gets the Docker socket (that would make it root-equivalent): a separate, sandboxed
+  root service writes the container list to a file every 10 s. `DASH_DOCKER=no` removes it.
+- When it listens on localhost only, requests must name localhost (or `DASH_DOMAIN`, or
+  `DASH_ALLOWED_HOSTS`) as their host, so a web page you visit cannot reach it through your SSH tunnel
+  (DNS rebinding). `X-Forwarded-*` headers are only believed behind its own Caddy site.
+- Add your own cards with `DASH_LINKS="Router|http://192.168.1.1|gateway;..."`.
+
+**Docker UI** (`dockerui`): Portainer CE on `127.0.0.1:9000`, with the local Docker already connected and the
+admin account created through its API (it locks itself if left unconfigured, so this also avoids that trap).
+Login is in `/etc/serverforge/dockerui/credentials.env`. It controls Docker, which means root on this machine:
+keep it on localhost, a VPN or HTTPS.
+
+## What is automated, and what is left
+
+Interactive runs ask for what only you know (sudo password, SSH key or GitHub username, Samba password,
+indexers, Usenet); with `-y` it generates credentials, stores them root-only, and lists the rest.
+- SSH key from a pasted key, a URL or `ADMIN_GITHUB_USER`; sudo password prompt, or
+  `ADMIN_PASSWORD_HASH` (from `openssl passwd -6`) for unattended runs.
+- Samba password set through `smbpasswd -s` (prompted or generated). SMB/NFS are allowed from your
+  detected LAN and your VPN subnet, in Samba and in the firewall; never from the internet.
+- WireGuard: `WG_CLIENTS="phone laptop"` creates keys, preshared keys, addresses, peers and
+  `/etc/wireguard/clients/<name>.conf` (+ QR). Clients route the VPN subnet and your home LAN
+  (`WG_ALLOWED_IPS` / `WG_FULL_TUNNEL` to change that). Behind NAT the public address is looked up
+  for the endpoint; set `WG_ENDPOINT` to a DNS name if yours changes.
+- Backups: with no repository configured, a local one and a generated password are used (and flagged:
+  off-site is better). Cloud credentials go in `/etc/restic/env.local`. The repository is created by
+  setup.sh only, so an unmounted backup disk makes the backup fail instead of silently starting a new
+  repository on the system disk.
+- Media stack: see above. Router port forwarding, DNS records, and provider firewalls cannot be automated; the live steps say exactly what to do.
+
+Outbound calls: package repositories, the container registries, GitHub (only if you give a GitHub
+user for SSH keys), and Cloudflare's `https://1.1.1.1/cdn-cgi/trace` to learn this network's public
+address when a note or the WireGuard endpoint needs it (set `WG_ENDPOINT` to avoid that).
+
+## Typical profiles
+
+Docker / web host:
+
+```
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,docker,caddy"
+```
+
+Home NAS + media + VPN:
+
+```
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,raid,docker,dockerui,vpn,nas,caddy,media,medialink,dashboard,backup"
+```
+
+Family cloud (drive, office, calendar, photos) with HTTPS:
+
+```
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,docker,caddy,cloud,photos,dashboard,backup"
+CLOUD_DOMAIN="cloud.example.com"   PHOTOS_DOMAIN="photos.example.com"
+CLOUD_USERS="alice bob"            PHOTOS_USERS="alice@example.com bob@example.com"
+```
+
+Media server with live TV channels:
+
+```
+MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,docker,vpn,media,medialink,iptv,backup"
+```
+
+## Extending
+
+Add `modules/<name>.sh` defining `module_<name>()` (line 2 of the file is its `--list`
+description), then add `<name>` to `ALL_MODULES` in `setup.sh` at the right place in the order.
+Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write_file`
+(idempotent, sets `FILE_CHANGED`), `write_file_checked` (validates the new content first),
+`ensure_line`, `svc_enable_now`, `cfg`, `ufw_active`, `lan_cidr`, `trim`.
+
+- Modules run with `set -Eeuo pipefail` in force: any failing command ends the module. Use
+  `|| true` for commands that may fail harmlessly, and end the function with `return 0`.
+- Do not pipe into `write_file` (it would run in a subshell); use `<<EOF` or `< <(...)`.
+- Never put a secret on a command line: pass it on stdin, in a 0600 file, or through `$ENV` in jq.
+
+## Tested
+
+`tests/run_all.sh` runs everything: `bash -n` + `shellcheck` + Python/JS syntax, then
+
+| Test | What it covers |
+|------|----------------|
+| `test_units.sh` | shared helpers (network math, validation, checked writes), SSH key checks, `daemon.json` merge, no re-owning of media folders |
+| `test_setup.sh` | runner: a failing command stops its module (file:line reported), ordering, de-duplication, a dry run of all 19 other modules |
+| `test_ssh.sh` | lockout guards with fake sshd/systemctl/ufw/sudo: key-only, no-sudo user, NOPASSWD, socket activation, port opened first, rollback, not-listening |
+| `test_vpn.sh` | WireGuard clients: addresses, NAT endpoint, AllowedIPs, idempotency, no private key in the output |
+| `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |
+| `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
+| `test_medialink.sh` | the whole media wiring, twice, against mocks of every API, plus the live steps |
+| `test_wizard.sh` | the interactive setup with scripted answers: validation, added dependencies, the saved file, the chained dry run, editing an existing file |
+| `test_iptv.sh` | Tunarr/ErsatzTV with a fake Docker: dry run changes nothing, compose file, re-run makes no changes, engine switch, refusals, steps |
+| `test_cloud.sh` | Nextcloud + Collabora against a fake Docker/`occ`: secrets, settings, apps, office wiring, users, Caddy, backups, idempotency |
+| `test_photos.sh` | Immich against a mock of its API: admin sign-up, settings, family accounts, Caddy, backups, an admin it did not create |
+| `test_dashboard.sh` | the dashboard app: auth, rate limits (also behind a proxy and in parallel), Host check, headers, discovery, Docker snapshot |
+| `test_dashboard_module.sh` | installs the dashboard for real with a fake systemctl (`--system` only: it creates a user and files) |
+
+Where a real `docker compose` and `caddy` are installed, `test_cloud.sh` and `test_photos.sh` also
+check the compose files they generate against the compose schema, and their Caddy sites with
+`caddy validate`. They skip those checks otherwise.
+
+CI (`.github/workflows/ci.yml`) installs both and runs `sudo tests/run_all.sh --system` on Ubuntu 24.04.
+
+The mocks follow the Sonarr/Radarr/Prowlarr v3/v1, qBittorrent v2, SABnzbd, Jellyfin 10.x,
+Jellyseerr, Portainer, Nextcloud `occ` and Immich v3 APIs (the last two checked against their
+current source); real versions can differ, in which case the module fails loudly with the HTTP
+error. The destructive and service-starting paths (RAID, WireGuard interfaces, Docker installs,
+firewall enable, sshd reloads, the Nextcloud/Collabora/Immich containers) were not executed on a
+real server: try them on a throwaway VM first.

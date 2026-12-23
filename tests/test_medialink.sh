@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Runs modules/medialink.sh against tests/mock_media.py, twice, and checks the result.
+set -Eeuo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)"
+trap 'kill "${MOCK_PID:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
+
+mkdir -p "$T/appdata"/{sonarr,radarr,prowlarr,sabnzbd} "$T/etc" "$T/bin"
+for a in sonarr radarr prowlarr; do
+  printf '<Config>\n  <ApiKey>%skey</ApiKey>\n</Config>\n' "$a" >"$T/appdata/$a/config.xml"
+done
+printf '[misc]\napi_key = sabkey123\n' >"$T/appdata/sabnzbd/sabnzbd.ini"
+
+cat >"$T/bin/docker" <<'EOS'
+#!/usr/bin/env bash
+case "$1" in
+  logs) echo "The WebUI administrator password was not set. A temporary password is provided for this session: TEMP123" ;;
+  *) : ;;
+esac
+EOS
+chmod +x "$T/bin/docker"
+
+cat >"$T/etc/usenet.list" <<'EOS'
+# name|host|port|ssl|connections|username|password
+Eweka|news.eweka.example|563|1|30|usenetuser|p@ss|word"quote
+EOS
+cat >"$T/etc/indexers.list" <<'EOS'
+# type|name|url|flags|apikey-or-fields
+newznab|MyNZB|https://api.mynzb.example|flare|NZBKEY123
+torznab|TorIdx|https://tor.example/api|-|TORKEY456
+public|1337x|-|flare|
+definition|privatesite|-||username=me;password=s3cret
+EOS
+
+python3 "$HERE/tests/mock_media.py" "$T/state.json" >"$T/mock.log" 2>&1 &
+MOCK_PID=$!
+for _ in $(seq 1 50); do grep -q "mock ready" "$T/mock.log" 2>/dev/null && break; sleep 0.1; done
+
+run_module() {
+  (
+    set -Eeuo pipefail
+    export DRY_RUN=0 ASSUME_YES=1 ML_NONINTERACTIVE=1 ML_SLEEP=0 ML_WAIT=5
+    export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker"
+    export MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_ROOT="$T/media"
+    export MEDIA_SERVICES="jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr"
+    export JELLYFIN_PLUGIN_REPOS="Extra Repo|https://repo.example/manifest.json"
+    export ML_PORT_SONARR=18989 ML_PORT_RADARR=17878 ML_PORT_PROWLARR=19696
+    export ML_PORT_QBITTORRENT=18080 ML_PORT_SABNZBD=18085 ML_PORT_JELLYFIN=18096 ML_PORT_JELLYSEERR=15055
+    # shellcheck disable=SC1091
+    . "$HERE/lib/common.sh"
+    detect_os
+    # shellcheck disable=SC1091
+    . "$HERE/modules/medialink.sh"
+    module_medialink
+  )
+}
+
+fail=0
+check() { # description jq-expression  (must print "true")
+  if [[ "$(jq -r "$2" "$T/state.json")" == "true" ]]; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi
+}
+
+echo "== run 1"; run_module; echo "exit=$?"
+. "$T/etc/credentials.env"
+check "credentials file is 0600" "true"; [[ "$(stat -c %a "$T/etc/credentials.env")" == "600" ]] || { echo "  FAIL credentials perms"; fail=1; }
+
+check "qbit password rotated to stored one" ".qbit.user == \"$QBIT_USER\" and .qbit.pass == \"$QBIT_PASS\" and .qbit.prefs.save_path == \"/data/downloads\""
+check "sonarr has qbit + sab clients"       '[.sonarr.downloadclient[].name] | sort == ["SABnzbd","qBittorrent"]'
+check "sonarr qbit client fields"            '.sonarr.downloadclient[] | select(.name=="qBittorrent") | ([.fields[]|select(.name=="host")|.value][0]=="qbittorrent" and [.fields[]|select(.name=="tvCategory")|.value][0]=="sonarr")'
+check "radarr sab apiKey from ini"           '.radarr.downloadclient[] | select(.name=="SABnzbd") | [.fields[]|select(.name=="apiKey")|.value][0]=="sabkey123"'
+check "sonarr/radarr root folders"           '(.sonarr.rootfolder[0].path=="/data/tv") and (.radarr.rootfolder[0].path=="/data/movies")'
+check "prowlarr apps point at containers"    '[.prowlarr.applications[] | [.fields[]|select(.name=="baseUrl")|.value][0]] | sort == ["http://radarr:7878","http://sonarr:8989"]'
+check "prowlarr app keys discovered"         '[.prowlarr.applications[] | [.fields[]|select(.name=="apiKey")|.value][0]] | sort == ["radarrkey","sonarrkey"]'
+check "flaresolverr proxy + tag"             '(.prowlarr.tag[0].label=="flaresolverr") and (.prowlarr.indexerProxy[0].name=="FlareSolverr")'
+check "4 indexers added"                     '[.prowlarr.indexer[].name] | sort == ["1337x","MyNZB","TorIdx","privatesite"]'
+check "newznab url+key"                      '.prowlarr.indexer[] | select(.name=="MyNZB") | ([.fields[]|select(.name=="baseUrl")|.value][0]=="https://api.mynzb.example" and [.fields[]|select(.name=="apiKey")|.value][0]=="NZBKEY123")'
+check "flare tag on MyNZB + 1337x only"      '([.prowlarr.indexer[]|select((.tags|length)>0)|.name]|sort)==["1337x","MyNZB"]'
+check "definition fields mapped"             '.prowlarr.indexer[] | select(.name=="privatesite") | ([.fields[]|select(.name=="username")|.value][0]=="me" and [.fields[]|select(.name=="password")|.value][0]=="s3cret")'
+check "sab whitelist includes sabnzbd"       '.sab.whitelist | contains("sabnzbd")'
+check "sab usenet server w/ odd password"    '.sab.set[] | select(.section=="servers") | (.host=="news.eweka.example" and .password=="p@ss|word\"quote" and .username=="usenetuser")'
+check "sab categories sonarr+radarr"         '[.sab.set[]|select(.section=="categories")|.keyword]|sort==["radarr","sonarr"]'
+check "jellyfin wizard done + admin made"    ".jf.wizard == true and .jf.user == \"$JF_USER\" and .jf.pass == \"$JF_PASS\""
+check "jellyfin plugins (latest version)"    '([.jf.installs[]|.name+"@"+.version]|sort)==["Open Subtitles@2.0.0","Playback Reporting@3.0.0"]'
+check "jellyfin restarted once"              '.jf.restarts == 1'
+check "jellyfin extra repo registered"       '.jf.config.PluginRepositories[0].Url == "https://repo.example/manifest.json"'
+check "jellyfin 3 libraries"                 '[.jf.libraries[].name]|sort==["Movies","Music","Shows"]'
+
+check "arr login enabled (forms) for all 3"  '[.hostcfg[]|select(.authenticationMethod=="forms" and .authenticationRequired=="enabled")]|length==3'
+. "$T/etc/credentials.env"
+check "arr login uses stored credentials"    ".hostcfg.sonarr.username == \"$ARR_USER\" and .hostcfg.radarr.password == \"$ARR_PASS\" and .hostcfg.prowlarr.id == 1"
+check "jellyseerr initialized"               '.js.initialized == true and .js.logged == true and .js.libs == "lib1,lib2"'
+check "jellyseerr wired to radarr+sonarr"    '(.js.radarr.hostname=="radarr" and .js.radarr.apiKey=="radarrkey" and .js.radarr.activeProfileId==4) and (.js.sonarr.hostname=="sonarr" and .js.sonarr.activeDirectory=="/data/x")'
+
+cp "$T/state.json" "$T/state1.json"
+echo "== run 2 (idempotency)"; run_module; echo "exit=$?"
+check "no duplicate clients/apps/indexers"   '(.sonarr.downloadclient|length)==2 and (.radarr.downloadclient|length)==2 and (.prowlarr.applications|length)==2 and (.prowlarr.indexer|length)==4 and (.prowlarr.indexerProxy|length)==1 and (.prowlarr.tag|length)==1'
+check "no reinstall / extra restart"         '(.jf.installs|length)==2 and .jf.restarts==1 and (.jf.libraries|length)==3'
+check "second run used PUT (update in place)" '[.prowlarr.calls[]|select(startswith("PUT "))]|length > 0'
+
+echo "== live next-steps"
+export STEPS_T="$T/steps"
+run_steps() { # module
+  (
+    set -Eeuo pipefail
+    export DRY_RUN=0 ML_DIR="$T/etc" MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_ROOT="$T/media" STEPS_DIR="$STEPS_T"
+    export MEDIA_SERVICES="jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd,jellyseerr,bazarr"
+    export ADMIN_USER=root SSH_PORT=2222 MODULES="media,medialink"
+    export ML_PORT_SONARR=18989 ML_PORT_RADARR=17878 ML_PORT_PROWLARR=19696 ML_PORT_JELLYSEERR="${ML_PORT_JELLYSEERR:-15055}"
+    # shellcheck disable=SC1091
+    . "$HERE/lib/common.sh"; . "$HERE/lib/steps.sh"
+    CURRENT_MODULE="$1"; "steps_$1"
+  )
+}
+run_steps media; run_steps medialink
+grep -q "ssh -N -L 8096:127.0.0.1:8096" "$STEPS_T/media.txt" && echo "  ok   tunnel command lists enabled ports" || { echo "  FAIL tunnel"; fail=1; }
+grep -q -- "-p 2222 root@" "$STEPS_T/media.txt" && echo "  ok   uses configured ssh port/user" || { echo "  FAIL ssh port"; fail=1; }
+grep -q "Bazarr" "$STEPS_T/medialink.txt" && echo "  ok   bazarr instructions present" || { echo "  FAIL bazarr"; fail=1; }
+grep -q "Jellyseerr" "$STEPS_T/medialink.txt" && { echo "  FAIL jellyseerr wizard shown although it is set up"; fail=1; } || echo "  ok   jellyseerr wizard hidden (automated)"
+grep -q "ARR_USER" "$STEPS_T/medialink.txt" && echo "  ok   arr login pointer present" || { echo "  FAIL arr login pointer"; fail=1; }
+grep -q "Authentication = Forms" "$STEPS_T/medialink.txt" && { echo "  FAIL arr login step shown although enabled"; fail=1; } || echo "  ok   arr login step hidden (automated)"
+ML_PORT_JELLYSEERR=1 run_steps medialink
+grep -q "http://jellyfin:8096" "$STEPS_T/medialink.txt" && echo "  ok   jellyseerr wizard shown when it is NOT set up" || { echo "  FAIL jellyseerr fallback"; fail=1; }
+grep -q "indexers.list" "$STEPS_T/medialink.txt" && echo "  fail: indexers already configured but step shown" && fail=1 || echo "  ok   indexer step hidden (already configured)"
+grep -q "NZBKEY123\|sabkey123\|$QBIT_PASS\|$JF_PASS" "$STEPS_T"/*.txt && { echo "  FAIL secrets leaked into steps"; fail=1; } || echo "  ok   no secrets printed in steps"
+echo "  --- other modules' steps run cleanly:"
+for m in user ssh firewall updates docker caddy raid nas vpn backup; do
+  (set -Eeuo pipefail; export DRY_RUN=0 STEPS_DIR="$STEPS_T" ADMIN_USER=root SSH_PORT=22 MODULES=x NAS_SAMBA_SHARES=public
+   . "$HERE/lib/common.sh"; . "$HERE/lib/steps.sh"; CURRENT_MODULE=$m; "steps_$m") && printf '       %s ok\n' "$m" || { echo "  FAIL steps_$m"; fail=1; }
+done
+if [[ -n "${SHOW_STEPS:-}" ]]; then cat "$STEPS_T"/*.txt; fi
+
+if [[ $fail -eq 0 ]]; then echo "ALL PASSED"; else echo "SOME CHECKS FAILED"; exit 1; fi

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Lint + every test, with a summary.  Usage: tests/run_all.sh [--system]
+#
+# Most tests run in temp dirs against mocks and fakes and leave the machine alone. Tests marked
+# "system" install real files (a system user, /opt/serverforge-dashboard, a unit in
+# /etc/systemd/system): they only run with --system, meant for CI or a throwaway VM/container.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SYSTEM=0
+[[ "${1:-}" == "--system" ]] && SYSTEM=1
+cd "$HERE" || exit 1
+
+results=() failed=0
+record() { # name status seconds
+  results+=("$(printf '  %-24s %-6s %4ss' "$1" "$2" "$3")")
+  [[ "$2" == "FAIL" ]] && failed=1
+  return 0
+}
+run_test() { # name script [system]
+  local name="$1" script="$2" kind="${3:-}" start=$SECONDS log
+  if [[ "$kind" == "system" && $SYSTEM -eq 0 ]]; then record "$name" "skip" 0; return 0; fi
+  if [[ "$kind" == "system" && $EUID -ne 0 ]]; then echo "$name needs root"; record "$name" "FAIL" 0; return 0; fi
+  log="$(mktemp)"
+  echo "=== $name"
+  if bash "$script" >"$log" 2>&1; then
+    if grep -q '^SKIP' "$log"; then record "$name" "skip" $((SECONDS - start)); else record "$name" "ok" $((SECONDS - start)); fi
+  else
+    record "$name" "FAIL" $((SECONDS - start))
+    tail -n 40 "$log" | sed 's/^/    /'
+  fi
+  rm -f "$log"
+}
+
+echo "=== lint"
+start=$SECONDS lint_ok=1
+for f in setup.sh lib/*.sh modules/*.sh tests/*.sh; do bash -n "$f" || lint_ok=0; done
+if command -v shellcheck >/dev/null; then
+  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh || lint_ok=0
+else
+  echo "    (shellcheck not installed: only syntax was checked)"
+fi
+python3 -m py_compile dashboard/app.py tests/mock_media.py || lint_ok=0
+rm -rf dashboard/__pycache__ tests/__pycache__
+if command -v node >/dev/null; then node --check dashboard/static/app.js || lint_ok=0; fi
+if [[ $lint_ok -eq 1 ]]; then record lint ok $((SECONDS - start)); else record lint FAIL $((SECONDS - start)); fi
+
+run_test "helpers + internals"  tests/test_units.sh
+run_test "setup.sh runner"      tests/test_setup.sh
+run_test "ssh lockout guards"   tests/test_ssh.sh
+run_test "wireguard clients"    tests/test_vpn.sh
+run_test "backup (restic)"      tests/test_backup.sh
+run_test "dockerui (portainer)" tests/test_dockerui.sh
+run_test "medialink + steps"    tests/test_medialink.sh
+run_test "wizard"               tests/test_wizard.sh
+run_test "iptv (tunarr)"        tests/test_iptv.sh
+run_test "cloud (nextcloud)"    tests/test_cloud.sh
+run_test "photos (immich)"      tests/test_photos.sh
+run_test "dashboard app"        tests/test_dashboard.sh
+run_test "dashboard module"     tests/test_dashboard_module.sh system
+
+echo
+printf '%s\n' "${results[@]}"
+if [[ $failed -eq 0 ]]; then echo "ALL GREEN"; else echo "SOMETHING FAILED"; fi
+[[ $SYSTEM -eq 1 ]] || echo "(system tests skipped: run with --system on a throwaway machine or in CI)"
+exit "$failed"
