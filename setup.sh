@@ -139,6 +139,7 @@ json_mod_extra() {
 usage() {
   cat <<EOF
 serverforge $SERVERFORGE_VERSION - modular, idempotent Linux server setup
+by BadSiliconLabs (https://github.com/BadSiliconLabs/serverforge), AGPL-3.0-or-later (see LICENSE, NOTICE)
 
 Usage: sudo ./setup.sh [options]
 

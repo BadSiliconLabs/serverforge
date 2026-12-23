@@ -473,3 +473,11 @@ current source); real versions can differ, in which case the module fails loudly
 error. The destructive and service-starting paths (RAID, WireGuard interfaces, Docker installs,
 firewall enable, sshd reloads, the Nextcloud/Collabora/Immich containers) were not executed on a
 real server: try them on a throwaway VM first.
+
+## License
+
+serverforge is free software under the [GNU AGPL-3.0-or-later](LICENSE), with one additional term
+(AGPL section 7(b), see [NOTICE](NOTICE)): copies and modified versions, including ones offered over
+a network, keep the credit "Based on serverforge by BadSiliconLabs" in their documentation and in
+`setup.sh --help`. Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports:
+[SECURITY.md](SECURITY.md).

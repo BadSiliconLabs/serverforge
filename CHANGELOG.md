@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Project
+- Licensed under the GNU AGPL-3.0-or-later with an attribution term (LICENSE, NOTICE); CONTRIBUTING.md,
+  SECURITY.md (private vulnerability reports), issue and PR templates. TODO.md lists what comes next.
+
 ### New: watch at home, and VPN tunnels per app
 - `media`: `JELLYFIN_BIND="lan"` publishes Jellyfin on the LAN address as well (TVs and phones at home);
   `JELLYFIN_DOMAIN` publishes it over HTTPS through Caddy.
