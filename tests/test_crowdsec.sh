@@ -20,7 +20,7 @@ run_cs() (
   for kv in "$@"; do export "${kv?}"; done
   # shellcheck disable=SC1091
   . "$HERE/lib/common.sh"; detect_os; PKG=apt
-  is_debian_family() { return 0; }; have() { [[ "$1" == docker ]] && [[ -n "${FAKE_DOCKER:-}" ]] && return 0; command -v "$1" >/dev/null 2>&1; }
+  is_debian_family() { return 0; }; have() { if [[ "$1" == docker ]]; then [[ -n "${FAKE_DOCKER:-}" ]]; return; fi; command -v "$1" >/dev/null 2>&1; }   # Docker present or not, whatever this machine has
   # shellcheck disable=SC1091
   . "$HERE/modules/crowdsec.sh"
   module_crowdsec
