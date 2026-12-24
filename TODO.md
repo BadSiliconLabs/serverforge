@@ -89,6 +89,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
     up with the rest.
 - [x] Library numbers in the dashboard.
 - [ ] A library search page in the dashboard (search, missing subtitles).
+- [x] The wanted list: add a title to the catalog and it gets downloaded (medialib `want`, dashboard box).
 - [x] Navidrome (music server for `MEDIA_ROOT/music`, Subsonic apps), wired like Jellyfin.
 - [x] Pin media images per app (`MEDIA_IMAGE_<APP>`), plus a weekly update check that restarts nothing.
 - [ ] A tested set of image versions per release (needs CI runs against the real images).

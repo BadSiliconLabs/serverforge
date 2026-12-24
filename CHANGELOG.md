@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### New
+- The wanted list (medialib, the other way round): `medialib want "Dune" --year 2021` (or a show, an
+  album, or by id) and Radarr/Sonarr/Lidarr find and download it; it is ticked off when the file
+  arrives. Only unambiguous matches are added (otherwise: the candidates). Also as a "Wanted" box on the
+  dashboard, and `/api/wanted` on medialib's API (JSON only). Synced every 15 minutes.
+
+### Fixed
+- The crowdsec test assumed no Docker on the machine (failed on the CI runner).
+
 ## 1.8.0: CrowdSec, --remove, --rebuild (disaster recovery), Cloudflare Tunnel, VM end-to-end tests
 
 ### New

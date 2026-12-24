@@ -170,6 +170,37 @@ function renderSlow(d) {
   }
 }
 
+// ---------------------------------------------------------------- the wanted list (medialib)
+function renderWanted(list) {
+  const w = $("wanted"); clear(w);
+  if (!Array.isArray(list)) return;
+  if (!list.length) { w.append(el("div", "muted small", "Nothing wanted yet: type a title above.")); return; }
+  list.slice(0, 50).forEach((x) => {
+    const r = el("div", "wrow"), cls = { have: "have", added: "added", "not found": "nf", error: "error" }[x.status] || "";
+    const label = { have: "have it", added: "searching", "not found": "not found", pending: "waiting", error: "problem" }[x.status] || x.status;
+    r.append(el("span", "st " + cls, label), el("span", "", (x.title || x.query) + (x.year ? " (" + x.year + ")" : "")), el("span", "note", x.note || ""));
+    w.append(r);
+  });
+}
+async function tickWanted() { try { renderWanted(await get("/api/wanted")); } catch (e) { /* medialib not answering */ } }
+$("want-kind").addEventListener("change", (e) => { $("want-artist").hidden = e.target.value !== "album"; $("want-year").hidden = e.target.value === "album"; });
+$("want-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const kind = $("want-kind").value, msg = $("want-msg");
+  const body = { query: $("want-q").value.trim(), kind };
+  if ($("want-year").value.trim() && kind !== "album") body.year = Number($("want-year").value.trim());
+  if (kind === "album") body.artist = $("want-artist").value.trim();
+  msg.textContent = "Asking " + ({ movie: "Radarr", show: "Sonarr", album: "Lidarr" }[kind]) + "…";
+  try {
+    const r = await fetch("/api/wanted", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (r.status === 401) { location.href = "/login"; return; }
+    msg.textContent = r.ok ? ((d.wanted && d.wanted.note) || "On the list.") : (d.error || "Something went wrong.");
+    if (r.ok) { $("want-q").value = ""; $("want-year").value = ""; }
+  } catch (err) { msg.textContent = "The server did not answer."; }
+  tickWanted();
+});
+
 // ---------------------------------------------------------------- polling
 async function get(path) {
   const r = await fetch(path, { credentials: "same-origin", cache: "no-store" });
@@ -178,7 +209,13 @@ async function get(path) {
 }
 // a background tab does not poll (the server also slows its sampling down when nobody is looking)
 async function tickLive() { if (document.hidden) return; try { live = await get("/api/live"); renderLive(live); } catch (e) { /* retry next tick */ } }
-async function tickSlow() { if (document.hidden) return; try { slow = await get("/api/slow"); renderSlow(slow); } catch (e) { /* retry next tick */ } }
+async function tickSlow() {
+  if (document.hidden) return;
+  try { slow = await get("/api/slow"); renderSlow(slow); } catch (e) { return; /* retry next tick */ }
+  // the wanted list lives in the library catalog: shown where there is one
+  $("wanted-panel").hidden = !slow.library;
+  if (slow.library) tickWanted();
+}
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickLive(); tickSlow(); } });
 
 $("sort-cpu").addEventListener("click", () => { sortBy = "cpu"; $("sort-cpu").classList.add("on"); $("sort-mem").classList.remove("on"); renderProcs(live); });

@@ -35,6 +35,7 @@ MEDIALIB_DB=$(printf '%q' "$MEDIALIB_DIR/library.db")
 MEDIALIB_INBOX=$(printf '%q' "$inbox")
 MEDIALIB_PROBE=$(is_true "$MEDIALIB_PROBE" && echo yes || echo no)
 MEDIALIB_PORT=$MEDIALIB_PORT
+MEDIA_CONFIG_ROOT=$(printf '%q' "${MEDIA_CONFIG_ROOT:-/srv/appdata}")
 EOF
 
   # the inbox: written by the *arr apps (they run as the media user), read by root
@@ -109,10 +110,34 @@ Persistent=true
 WantedBy=timers.target
 EOF
   [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  # the wanted list: hand new titles to Radarr/Sonarr/Lidarr, tick off what arrived
+  write_file "$sd/medialib-sync.service" 0644 <<'EOF'
+# managed by serverforge (medialib)
+[Unit]
+Description=medialib: hand the wanted list to Radarr/Sonarr/Lidarr
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/medialib sync
+EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  write_file "$sd/medialib-sync.timer" 0644 <<'EOF'
+# managed by serverforge (medialib)
+[Unit]
+Description=medialib: the wanted list every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
   write_file "$sd/medialib-api.service" 0644 <<EOF
 # managed by serverforge (medialib)
 [Unit]
-Description=medialib: read-only JSON API on 127.0.0.1:$MEDIALIB_PORT
+Description=medialib: JSON API on 127.0.0.1:$MEDIALIB_PORT (the catalog; the wanted list)
 After=network.target
 
 [Service]
@@ -130,7 +155,7 @@ EOF
   [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
   if have systemctl; then
     [[ $changed -eq 1 ]] && run systemctl daemon-reload
-    run systemctl enable --now --quiet medialib-ingest.path medialib-scan.timer medialib-api.service
+    run systemctl enable --now --quiet medialib-ingest.path medialib-scan.timer medialib-sync.timer medialib-api.service
     [[ $changed -eq 1 ]] && run systemctl restart medialib-api.service
     if [[ ! -f "$MEDIALIB_DIR/library.db" ]]; then
       log "first full scan of $MEDIA_ROOT started in the background (see: journalctl -u medialib-scan)"

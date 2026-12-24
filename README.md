@@ -416,9 +416,25 @@ $ medialib export --csv library.csv
   `$MEDIA_ROOT/.medialib/inbox` and is applied at once by a systemd path unit; nothing needs network
   access between the containers and the host, and events wait if anything is down. An hourly
   incremental scan catches files you add by hand (only new or changed files are probed).
-- **Reading it**: the `medialib` command, a read-only JSON API on `127.0.0.1:8787`
+- **Reading it**: the `medialib` command, a JSON API on `127.0.0.1:8787`
   (`/api/stats`, `/api/items?q=&kind=`, `/api/missing-subs?lang=`, `/api/item/<id>`), CSV export.
   The database (`$MEDIA_CONFIG_ROOT/medialib/library.db`) is backed up with the rest.
+- **The other way round: the wanted list.** Put a title on it and Radarr, Sonarr or Lidarr find and
+  download it; it is ticked off when the file arrives.
+
+  ```bash
+  sudo medialib want "Dune" --year 2021                 # a movie (Radarr)
+  sudo medialib want Severance --kind show               # a show, every episode (Sonarr)
+  sudo medialib want "OK Computer" --kind album --artist Radiohead   # an album (Lidarr)
+  sudo medialib want tmdb:438631                         # by id: tmdb:, tvdb:, or a MusicBrainz id
+  sudo medialib wanted                                   # the list and where each title is
+  ```
+
+  The dashboard has the same as a box ("Wanted"). A title is only added when it is unambiguous: "Dune"
+  alone matches several films, so it comes back as *not found* with the candidates (add the year or
+  the id). It goes in with the app's first quality profile (`MEDIALIB_QUALITY` picks another by name)
+  and root folder, monitored, with a search started. Every 15 minutes the list is synced; what is
+  already in the app is not added twice.
 
 ## Media stack wiring (`medialink`)
 

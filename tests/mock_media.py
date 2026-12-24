@@ -11,6 +11,15 @@ PORTS = {"sonarr": 18989, "radarr": 17878, "lidarr": 18686, "prowlarr": 19696,
          "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533, "bazarr": 16767}
 KEYS = {"sonarr": "sonarrkey", "radarr": "radarrkey", "lidarr": "lidarrkey", "prowlarr": "prowlarrkey"}
 SABKEY = "sabkey123"
+# what the *arr lookups find (the wanted list): two films with the same title, a series, an album
+LOOKUP = {
+    "radarr": [{"title": "Dune", "year": 2021, "tmdbId": 438631}, {"title": "Dune", "year": 1984, "tmdbId": 841},
+               {"title": "Dune: Part Two", "year": 2024, "tmdbId": 693134}],
+    "sonarr": [{"title": "Severance", "year": 2022, "tvdbId": 371980}],
+    "lidarr": [{"title": "OK Computer", "foreignAlbumId": "0b6b4ba0-d36f-47bd-b4ea-6a5b91842d29",
+                "artist": {"artistName": "Radiohead", "foreignArtistId": "a74b1b7f-71a5-4011-9441-d0b5e4122711"}}],
+}
+COLL = {"radarr": ("movie", "tmdbId"), "sonarr": ("series", "tvdbId"), "lidarr": ("album", "foreignAlbumId")}
 
 
 def F(*names):
@@ -49,9 +58,9 @@ SCHEMAS = {
 }
 
 S = {
-    "sonarr": {"downloadclient": [], "rootfolder": [], "calls": []},
-    "radarr": {"downloadclient": [], "rootfolder": [], "calls": []},
-    "lidarr": {"downloadclient": [], "rootfolder": [], "calls": []},
+    "sonarr": {"downloadclient": [], "rootfolder": [], "calls": [], "qualityprofile": [{"id": 4, "name": "HD-1080p"}, {"id": 6, "name": "Ultra-HD"}]},
+    "radarr": {"downloadclient": [], "rootfolder": [], "calls": [], "qualityprofile": [{"id": 4, "name": "HD-1080p"}, {"id": 6, "name": "Ultra-HD"}]},
+    "lidarr": {"downloadclient": [], "rootfolder": [], "calls": [], "qualityprofile": [{"id": 1, "name": "Lossless"}], "metadataprofile": [{"id": 2, "name": "Standard"}]},
     "prowlarr": {"applications": [], "indexer": [], "indexerProxy": [], "tag": [], "appprofile": [{"id": 1}], "calls": []},
     "qbit": {"user": "admin", "pass": "TEMP123", "prefs": None},
     "sab": {"whitelist": "myhost", "set": []},
@@ -134,6 +143,17 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, S["hostcfg"][app])
         if rest == ["schema"]:
             return self.send(200, SCHEMAS.get(coll, []))
+        if rest == ["lookup"] and app in LOOKUP:
+            term = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("term", [""])[0].lower()
+            ckey, idk = COLL[app]
+            found = []
+            for item in LOOKUP[app]:
+                m = re.fullmatch(r"(tmdb|tvdb|lidarr):(.+)", term)
+                hit = str(item[idk]) == m.group(2) if m else all(w in (item["title"] + " " + item.get("artist", {}).get("artistName", "")).lower() for w in term.split())
+                if hit:
+                    added = next((x for x in st.get(ckey, []) if x.get(idk) == item[idk]), None)
+                    found.append(dict(item, id=added["id"]) if added else dict(item))
+            return self.send(200, found)
         if method == "GET":
             return self.send(200, st.get(coll, []))
         payload = json.loads(self.body() or "{}")

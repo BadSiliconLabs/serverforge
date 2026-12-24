@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# medialib's wanted list against the mock *arr apps: a title with its year goes to Radarr (the right
+# one of two "Dune"s) with search on; without a year it is "not found" with the candidates (never a
+# guess); by id works; a show goes to Sonarr, an album to Lidarr; nothing is added twice; the entry is
+# ticked off when the file arrives (an *arr import event); the API takes JSON only.
+set -Eeuo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)"
+trap 'kill "${MOCK_PID:-0}" "${API_PID:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
+fail=0
+ok()  { echo "  ok   $1"; }
+bad() { echo "  FAIL $1"; fail=1; }
+python3 "$HERE/tests/mock_media.py" "$T/state.json" >"$T/mock.log" 2>&1 & MOCK_PID=$!
+for _ in $(seq 1 50); do grep -q "mock ready" "$T/mock.log" 2>/dev/null && break; sleep 0.1; done
+st() { jq -r "$1" "$T/state.json"; }
+for a in radarr:17878:radarrkey:/api/v3:/data/movies sonarr:18989:sonarrkey:/api/v3:/data/tv lidarr:18686:lidarrkey:/api/v1:/data/music; do
+  IFS=: read -r _app port key base root <<<"$a"
+  curl -fs -o /dev/null -H "X-Api-Key: $key" -H 'Content-Type: application/json' -d "{\"path\":\"$root\"}" "http://127.0.0.1:$port$base/rootfolder"
+done
+export MEDIA_ROOT="$T/media" MEDIALIB_DB="$T/library.db" MEDIALIB_INBOX="$T/inbox" MEDIALIB_PROBE=no MEDIALIB_ENV="$T/none.env" MEDIA_CONFIG_ROOT="$T/appdata"
+export MEDIALIB_RADARR_URL=http://127.0.0.1:17878 MEDIALIB_SONARR_URL=http://127.0.0.1:18989 MEDIALIB_LIDARR_URL=http://127.0.0.1:18686
+export MEDIALIB_SONARR_KEY=sonarrkey MEDIALIB_LIDARR_KEY=lidarrkey
+mkdir -p "$T/appdata/radarr" "$T/media/movies/Dune (2021)" "$T/inbox"
+printf '<Config>\n  <ApiKey>radarrkey</ApiKey>\n</Config>\n' >"$T/appdata/radarr/config.xml"   # Radarr's key read from its own config.xml
+ML="$HERE/medialib/medialib"
+
+python3 "$ML" want Dune --year 2021 >"$T/w1" 2>&1 || bad "want failed: $(cat "$T/w1")"
+[[ "$(st '.radarr.movie | length')" == 1 ]] && [[ "$(st '.radarr.movie[0] | "\(.tmdbId) \(.qualityProfileId) \(.rootFolderPath) \(.monitored) \(.addOptions.searchForMovie)"')" == "438631 4 /data/movies true true" ]] \
+  && ok "Dune (2021) added to Radarr: the right film, a quality profile, the movies folder, searching" || bad "radarr: $(st '.radarr.movie')"
+grep -q "radarr is searching for Dune (2021)" "$T/w1" && ok "says what happened" || bad "message: $(cat "$T/w1")"
+
+python3 "$ML" want Dune >"$T/w2" 2>&1
+grep -q "not found" "$T/w2" && grep -q "Dune (2021); Dune (1984)" "$T/w2" && [[ "$(st '.radarr.movie | length')" == 1 ]] \
+  && ok "Dune without a year: not added (two films), the candidates listed" || bad "ambiguous: $(cat "$T/w2")"
+python3 "$ML" want tmdb:841 >/dev/null 2>&1
+[[ "$(st '[.radarr.movie[].tmdbId] | sort')" == "$(jq -c -n '[841, 438631]' | jq .)" ]] && ok "by id (tmdb:841): the 1984 one" || bad "by id: $(st '[.radarr.movie[].tmdbId]')"
+
+python3 "$ML" want Severance --kind show >/dev/null 2>&1
+[[ "$(st '.sonarr.series[0] | "\(.tvdbId) \(.seasonFolder) \(.addOptions.searchForMissingEpisodes) \(.rootFolderPath)"')" == "371980 true true /data/tv" ]] && ok "a show goes to Sonarr, all episodes searched" || bad "sonarr: $(st '.sonarr.series')"
+python3 "$ML" want "OK Computer" --kind album --artist Radiohead >/dev/null 2>&1
+[[ "$(st '.lidarr.album[0] | "\(.foreignAlbumId) \(.artist.metadataProfileId) \(.artist.qualityProfileId) \(.addOptions.searchForNewAlbum)"')" == "0b6b4ba0-d36f-47bd-b4ea-6a5b91842d29 2 1 true" ]] && ok "an album goes to Lidarr with its artist" || bad "lidarr: $(st '.lidarr.album')"
+set +e; python3 "$ML" want "OK Computer" --kind album >/dev/null 2>&1; rc=$?; set -e
+[[ $rc -eq 2 ]] && ok "an album without its artist: refused" || bad "album without artist accepted"
+
+python3 "$ML" want Dune --year 2021 >/dev/null 2>&1
+python3 "$ML" sync >/dev/null 2>&1
+[[ "$(st '.radarr.movie | length')" == 2 ]] && ok "nothing added twice (same entry, or already in Radarr)" || bad "duplicate: $(st '.radarr.movie | length')"
+
+# the file arrives: Radarr's import event (Custom Script) lands in the inbox
+echo x >"$T/media/movies/Dune (2021)/Dune (2021).mkv"
+printf 'radarr_eventtype=Download\nradarr_movie_tmdbid=438631\nradarr_moviefile_path=/data/movies/Dune (2021)/Dune (2021).mkv\n' >"$T/inbox/1-a.env"
+python3 "$ML" ingest >"$T/ing" 2>&1
+python3 "$ML" wanted --json >"$T/list.json"
+[[ "$(jq -r '.[] | select(.tmdb == "438631") | .status' "$T/list.json")" == have ]] && grep -q "Dune: have" "$T/ing" && ok "ticked off when the file arrives" || bad "not ticked: $(jq -c '.[] | {query, status, tmdb}' "$T/list.json") $(cat "$T/ing")"
+python3 "$ML" wanted >"$T/list.txt"; grep -q "not found" "$T/list.txt" && grep -q "added" "$T/list.txt" && ok "wanted: the list with each status" || bad "list: $(cat "$T/list.txt")"
+id="$(jq -r '.[] | select(.status == "not found") | .id' "$T/list.json" | head -1)"
+python3 "$ML" unwant "$id" >/dev/null && [[ "$(python3 "$ML" wanted --json | jq --arg i "$id" '[.[] | select(.id == ($i | tonumber))] | length')" == 0 ]] && ok "unwant takes it off" || bad "unwant"
+
+echo "== the API"
+PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+python3 "$ML" serve --port "$PORT" >"$T/api.log" 2>&1 & API_PID=$!
+for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$PORT/api/stats" >/dev/null 2>&1 && break; sleep 0.1; done
+r="$(curl -s -H 'Content-Type: application/json' -d '{"query":"Dune: Part Two","year":2024}' "http://127.0.0.1:$PORT/api/wanted")"
+jq -e '.wanted.status == "added" and .wanted.tmdb == "693134"' <<<"$r" >/dev/null && ok "POST /api/wanted adds and hands it over" || bad "api: $r"
+code="$(curl -s -o /dev/null -w '%{http_code}' -d 'query=Evil' "http://127.0.0.1:$PORT/api/wanted")"
+[[ "$code" == 415 ]] && ok "a form post (what another web page could send) is refused" || bad "form post: $code"
+[[ "$(curl -s "http://127.0.0.1:$PORT/api/wanted" | jq 'length')" -ge 4 ]] && ok "GET /api/wanted lists it" || bad "api list"
+[[ $fail -eq 0 ]] && echo "WANTED TESTS PASSED" || { echo "WANTED TESTS FAILED"; exit 1; }

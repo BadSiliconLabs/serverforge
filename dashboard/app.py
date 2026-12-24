@@ -32,6 +32,7 @@ from collections import deque
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -339,6 +340,23 @@ def library_stats(url):
         return {k: s.get(k) for k in ("total", "by_kind", "size_bytes", "hours", "shows", "artists", "albums", "by_resolution", "hdr")}
     except Exception:
         return None
+
+
+def medialib_call(stats_url, method="GET", body=None):
+    """the wanted list on medialib's API (same host as its stats): GET the list, POST an entry"""
+    base = stats_url.rsplit("/api/", 1)[0]
+    req = urllib.request.Request(base + "/api/wanted", method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return r.status, json.loads(r.read().decode() or "null")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode() or "null")
+        except ValueError:
+            return e.code, {"error": "medialib answered %d" % e.code}
+    except (OSError, ValueError):
+        return 503, {"error": "the library catalog (medialib) is not answering"}
 
 
 def health_problems(directory):
@@ -904,6 +922,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(data)
         if path == "/api/me":
             return self.send_json({"user": State.auth.get("user"), "title": State.cfg.get("title", "Server")})
+        if path == "/api/wanted":
+            code, data = medialib_call(State.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats"))
+            return self.send_json(data, code)
         return self.send_bytes(404, b"not found", "text/plain")
 
     def do_POST(self):
@@ -924,6 +945,20 @@ class Handler(BaseHTTPRequestHandler):
                 with State.lock:
                     State.sessions.pop(c["sfd_session"].value, None)
             return self.redirect("/login", [self.cookie("", 0)])
+        if path == "/api/wanted":
+            # signed in, and JSON only: a page on another site can neither send the session cookie
+            # (SameSite=Strict) nor a JSON request without the browser asking this server first
+            if not self.session_user():
+                return self.send_json({"error": "unauthorized"}, 401)
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+                return self.send_json({"error": "JSON only"}, 415)
+            try:
+                d = json.loads(body or "{}")
+                entry = {k: d.get(k) for k in ("query", "kind", "year", "artist") if d.get(k) not in (None, "")}
+            except (ValueError, AttributeError):
+                return self.send_json({"error": "bad JSON"}, 400)
+            code, data = medialib_call(State.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats"), "POST", entry)
+            return self.send_json(data, code)
         if path != "/login":
             return self.send_bytes(404, b"not found", "text/plain")
         ip = self.client_ip()

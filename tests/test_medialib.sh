@@ -118,7 +118,7 @@ set +e; run_module >"$T/mod.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "
 [[ -x "$R/usr/local/bin/medialib" && -x "$T/appdata2/medialib/hook.sh" ]] && ok "medialib and its hook installed" || bad "files missing"
 [[ "$(stat -c %a "$T/lib2/.medialib/inbox")" == 770 ]] && ok "inbox writable by the media apps' user" || bad "inbox mode"
 grep -q "DirectoryNotEmpty=$T/lib2/.medialib/inbox" "$R/etc/systemd/system/medialib-ingest.path" && grep -q "OnCalendar=hourly" "$R/etc/systemd/system/medialib-scan.timer" \
-  && grep -q "enable --now --quiet medialib-ingest.path medialib-scan.timer medialib-api.service" "$T/calls.log" && ok "inbox watcher, hourly scan and API enabled" || bad "units"
+  && grep -q "enable --now --quiet medialib-ingest.path medialib-scan.timer medialib-sync.timer medialib-api.service" "$T/calls.log" && ok "inbox watcher, hourly scan, wanted-list sync and API enabled" || bad "units"
 grep -q "start --no-block medialib-scan.service" "$T/calls.log" && ok "first full scan started in the background" || bad "no first scan"
 grep -qx "$T/appdata2/medialib" "$T/reg/medialib.paths" && ok "catalog registered with the backups" || bad "backup registry"
 # the hook, with the container's /data pointing at this library

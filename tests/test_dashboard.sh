@@ -23,10 +23,16 @@ printf 'LINKS=lan=lo\\ wan=nonexist9\nEXPOSE=jellyfin=8096:lan,wan\n' >"$T/links
 printf 'disk:/srv\ndisk /srv is 95%% full (/dev/sdb1)\n' >"$T/health/disk__srv"; printf '2026-12-24\n' >"$T/health/digest-day"
 MLPORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
 python3 -c 'import http.server,sys,json
+W=[]
 class H(http.server.BaseHTTPRequestHandler):
+    def out(self, code, obj):
+        b=json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
-        b=json.dumps({"total":12,"by_kind":{"movie":2,"episode":10},"shows":1,"size_bytes":5e9,"hours":9.5,"hdr":1}).encode()
-        self.send_response(200); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+        if self.path == "/api/wanted": return self.out(200, W)
+        self.out(200, {"total":12,"by_kind":{"movie":2,"episode":10},"shows":1,"size_bytes":5e9,"hours":9.5,"hdr":1})
+    def do_POST(self):
+        d=json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        W.append(dict(d, status="added", note="radarr is searching")); self.out(201, {"wanted": W[-1], "sync": []})
     def log_message(self,*a): pass
 http.server.HTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' "$MLPORT" & ML=$!
 
@@ -56,6 +62,12 @@ JAR="$T/jar"
 expect "right password -> 303"                   "$(code -c "$JAR" -d 'username=boss&password=correct+horse+battery' "$U/login")" 303
 grep -q 'HttpOnly' "$JAR" && ok "session cookie is HttpOnly" || bad "cookie not HttpOnly"
 grep -qi 'samesite=strict' <<<"$(curl -s -i -d 'username=boss&password=correct+horse+battery' "$U/login")" && ok "session cookie is SameSite=Strict" || bad "cookie not SameSite"
+# the wanted list through the dashboard: signed in, JSON only, only the four fields passed on
+expect "wanted: signed out -> 401" "$(code -H 'Content-Type: application/json' -d '{"query":"Dune"}' "$U/api/wanted")" 401
+expect "wanted: a form post -> 415 (what another site could send)" "$(code -b "$JAR" -d 'query=Dune' "$U/api/wanted")" 415
+r="$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"query":"Dune","year":2021,"kind":"movie","evil":"x"}' "$U/api/wanted")"
+jq -e '.wanted.query == "Dune" and .wanted.year == 2021 and (.wanted | has("evil") | not)' <<<"$r" >/dev/null && ok "wanted: passed on to medialib (only query/kind/year/artist)" || bad "wanted post: $r"
+[[ "$(curl -s -b "$JAR" "$U/api/wanted" | jq 'length')" == 1 ]] && ok "wanted: the list through the dashboard" || bad "wanted list"
 expect "index loads with session"                "$(code -b "$JAR" "$U/")" 200
 expect "app.js loads with session"               "$(code -b "$JAR" "$U/static/app.js")" 200
 expect "path traversal blocked"                  "$(code -b "$JAR" --path-as-is "$U/static/../app.py")" 404

@@ -62,6 +62,18 @@
 
   <section class="grid2">
     <div class="panel" id="server-panel" hidden><div class="panel-head"><h2>This server</h2></div><div id="server"></div></div>
+    <div class="panel" id="wanted-panel" hidden>
+      <div class="panel-head"><h2>Wanted</h2><span class="muted small">Radarr, Sonarr or Lidarr find and download it</span></div>
+      <form id="want-form" class="want">
+        <input id="want-q" placeholder="Title, or tmdb:ID / tvdb:ID" required maxlength="200" autocomplete="off">
+        <input id="want-year" placeholder="Year" inputmode="numeric" maxlength="4" size="5">
+        <select id="want-kind"><option value="movie">Movie</option><option value="show">Show</option><option value="album">Album</option></select>
+        <input id="want-artist" placeholder="Artist" hidden maxlength="200">
+        <button type="submit">Get it</button>
+      </form>
+      <div id="want-msg" class="muted small"></div>
+      <div id="wanted"></div>
+    </div>
     <div class="panel"><div class="panel-head"><h2>Disks</h2></div><div id="disks"></div><div id="raid"></div><div id="temps" class="temps"></div></div>
     <div class="panel"><div class="panel-head"><h2>Docker</h2><span id="docker-sum" class="muted"></span></div><div id="docker"></div></div>
   </section>
