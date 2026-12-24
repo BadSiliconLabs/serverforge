@@ -189,6 +189,23 @@ steps_links() {
   _s_emit "Connections" "$body"
 }
 
+steps_cftunnel() {
+  local b="  - In Cloudflare Zero Trust > Networks > Tunnels > your tunnel > Public hostnames, add a name per app
+    you want on the internet, with the service type HTTP and these addresses (cloudflared runs on this server):
+" pair
+  for pair in $_S_MEDIA_PAIRS; do _s_has "${pair%%:*}" && b+="      ${pair%%:*}  http://127.0.0.1:${pair##*:}
+"; done
+  _s_mod photos && b+="      photos  http://127.0.0.1:${PHOTOS_PORT:-2283}
+"
+  _s_mod cloud && b+="      cloud  http://127.0.0.1:${CLOUD_PORT:-8081}
+"
+  b+="  - Only Jellyfin, Jellyseerr, Immich and Nextcloud are made for the open internet (their own logins). Put
+    Cloudflare Access (Zero Trust > Access > Applications) in front of anything else, e.g. the *arr apps.
+  - Nothing is published until you add a hostname there; removing it there unpublishes it at once.
+"
+  _s_emit "Cloudflare Tunnel" "$b"
+}
+
 steps_crowdsec() {
   _s_emit "CrowdSec" "  - Who is banned now and why:  sudo cscli decisions list      What it sees:  sudo cscli metrics
   - Banned yourself by mistake:  sudo cscli decisions delete --ip <your address>   (and add it to CROWDSEC_WHITELIST)

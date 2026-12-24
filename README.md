@@ -92,6 +92,7 @@ Details:
 | `gpu`      | hardware video transcoding: Intel (Iris Xe, UHD, Arc) or AMD GPU, drivers and firmware, checked with `vainfo`; Jellyfin, live TV and Immich then use it, see below |
 | `notify`   | alerts on your phone or by e-mail (ntfy, Telegram, SMTP), system mail delivered, health checks every 15 minutes, see below |
 | `crowdsec` | CrowdSec instead of (or next to) fail2ban: SSH attacks banned, plus the community blocklist; guards Docker's ports too |
+| `cftunnel` | Cloudflare Tunnel: apps reachable from the internet without opening a port (works behind CGNAT); you choose what in Cloudflare |
 | `ddns`     | dynamic DNS: a DuckDNS or Cloudflare name that follows your home's public address (every 5 minutes; CGNAT detected) |
 | `raid`     | mdadm array + filesystem + fstab + initramfs. **Destructive**, see below |
 | `docker`   | Docker Engine + compose from the official repo, log rotation (your own `daemon.json` settings are kept), admin in `docker` group |

@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### New
+- `cftunnel` module: Cloudflare Tunnel, apps reachable from the internet without opening a port (works
+  behind CGNAT). cloudflared with the token kept root-only; what is published, under which name, stays
+  your choice in Cloudflare, and the manual steps list each app's local address and when to add Access.
 - `tests/vm/e2e.sh` and the `vm-e2e` workflow: every release is set up for real on a fresh Debian 12 VM
   (dry run, run, SSH on the new port, a second run with no drift, login screen, status, Docker).
 - Disaster recovery: `setup.sh --rebuild REPOSITORY` on a new machine restores the old server's
