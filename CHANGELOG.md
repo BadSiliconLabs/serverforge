@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0: single sign-on, storage pool, UPS, apps, --status
 
 ### New: apps
 - `apps` module: Vaultwarden (sign-ups off, admin token root-only), Syncthing (sync ports LAN-only),

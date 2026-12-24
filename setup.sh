@@ -3,7 +3,7 @@
 # Usage: sudo ./setup.sh [options]
 set -Eeuo pipefail
 
-SERVERFORGE_VERSION="1.5.0"
+SERVERFORGE_VERSION="1.6.0"
 FORGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export FORGE_DIR
 # shellcheck source=lib/common.sh
