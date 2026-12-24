@@ -3,16 +3,12 @@
 ## Unreleased
 
 ### New
+- `apps`: Forgejo (git hosting, SQLite): no installer page, sign-ups closed, an admin with a password
+  Forgejo generates (kept root-only), git over SSH on the LAN address (`FORGEJO_SSH_PORT`, 2223).
 - The anvil screen shows the VPN tunnels (up/down), the last backup and the open health problems.
 - `backup`: a monthly restore test restores a random sample of files from the latest snapshot and
   compares them with the originals (sha256 for files unchanged since); a failure fails the unit, so
   sf-health tells you.
-
-### Fixed
-- The dashboard's new panel reused a JavaScript name (caught by node in CI).
-- The test mock saves its state before answering (an intermittent CI failure in the disk guard test).
-
-### New
 - `ssh2fa` module: two-factor SSH (key + TOTP code) in two steps, `enroll` then `yes`; refuses to enforce
   while a user has no secret; `no` restores PAM exactly. Verified on a VM with real logins.
 - `MEDIA_IMAGE_<APP>` pins a media app to an image version; `sf-image-updates` (weekly, docker module)
@@ -23,6 +19,10 @@
 - Dashboard: a "This server" panel with the GPU (and what it encodes), the named connections (up/down,
   address, which apps answer where) and the library catalog's numbers; the problems sf-health is
   tracking show in the alert bar, and a GPU reboot still pending is flagged.
+
+### Fixed
+- The dashboard's new panel reused a JavaScript name (caught by node in CI).
+- The test mock saves its state before answering (an intermittent CI failure in the disk guard test).
 
 ## 1.6.0: single sign-on, storage pool, UPS, apps, --status
 

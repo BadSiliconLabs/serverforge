@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# apps: more self-hosted apps: Vaultwarden (passwords), Syncthing (file sync), Paperless-ngx (documents).
+# apps: more self-hosted apps: Vaultwarden (passwords), Syncthing (file sync), Paperless-ngx (documents), Forgejo (git).
 # shellcheck shell=bash
 #
 #   APPS="vaultwarden syncthing paperless"     the ones you want
@@ -8,6 +8,9 @@
 #     web vault over HTTPS: use it through LOCAL_HTTPS (dns module) or a domain;
 #   - syncthing: keeps folders in sync between your devices; its web UI on localhost (or the LAN with
 #     APPS_BIND=lan), the sync ports on this server's LAN address only;
+#   - forgejo: git hosting (Forgejo 9, SQLite); no installer page, sign-ups closed, an admin made with a
+#     password Forgejo generates (/etc/serverforge/apps/forgejo-admin-password); git over SSH on the LAN
+#     address, port FORGEJO_SSH_PORT (2223: the server's own SSH keeps its port);
 #   - paperless: scans and documents with full-text search; the admin is created on first start
 #     (/etc/serverforge/apps/paperless.env), files dropped in APPS_DATA/paperless/consume are imported.
 # Each app has a local name with the dns module (vaultwarden.home.arpa ...). Secrets are generated
@@ -19,10 +22,12 @@ module_apps() {
   cfg APPS_DATA "$MEDIA_CONFIG_ROOT/apps"
   cfg APPS_BIND "127.0.0.1"
   cfg SYNCTHING_ROOT "/srv/sync"
+  cfg FORGEJO_SSH_PORT "2223"
+  [[ "$FORGEJO_SSH_PORT" =~ ^[0-9]+$ && "$FORGEJO_SSH_PORT" != "${SSH_PORT:-22}" ]] || die "FORGEJO_SSH_PORT must be a port number other than SSH_PORT"
   local docker="${APPS_DOCKER:-docker}" etc="${APPS_ETC:-/etc/serverforge/apps}" a
   [[ -n "$APPS" ]] || { log "APPS is empty: nothing to set up"; return 0; }
   for a in $APPS; do
-    case "$a" in vaultwarden|syncthing|paperless) ;; *) die "APPS: unknown app '$a' (vaultwarden, syncthing, paperless)" ;; esac
+    case "$a" in vaultwarden|syncthing|paperless|forgejo) ;; *) die "APPS: unknown app '$a' (vaultwarden, syncthing, paperless, forgejo)" ;; esac
   done
   _on() { [[ " $APPS " == *" $1 "* ]]; }
 
@@ -116,10 +121,49 @@ services:
       - $APPS_DATA/paperless/export:/usr/src/paperless/export
 "
   fi
+  if _on forgejo; then
+    local furl="" flan fhost
+    flan="$(publish_ip lan 2>/dev/null)" || flan=""
+    [[ -n "${DNS_DOMAIN:-}" && "${LOCAL_HTTPS:-no}" == yes ]] && furl="https://forgejo.$DNS_DOMAIN/"
+    # the host in the clone URLs Forgejo shows: its local name, else the LAN address
+    fhost="${furl:+forgejo.$DNS_DOMAIN}"; fhost="${fhost:-$flan}"
+    run install -d -m 0755 "$APPS_DATA/forgejo"
+    [[ "$DRY_RUN" == 1 ]] || chown "$uid:$gid" "$APPS_DATA/forgejo" 2>/dev/null || true
+    compose+="  forgejo:
+    image: codeberg.org/forgejo/forgejo:9
+    restart: unless-stopped
+    environment:
+      USER_UID: \"$uid\"
+      USER_GID: \"$gid\"
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__security__INSTALL_LOCK: \"true\"
+      FORGEJO__service__DISABLE_REGISTRATION: \"true\"
+      FORGEJO__server__SSH_PORT: \"$FORGEJO_SSH_PORT\"${fhost:+
+      FORGEJO__server__SSH_DOMAIN: \"$fhost\"}${furl:+
+      FORGEJO__server__ROOT_URL: \"$furl\"}
+    ports: [$(_p 3001 3000)${flan:+, \"$flan:$FORGEJO_SSH_PORT:22\"}]
+    volumes:
+      - $APPS_DATA/forgejo:/data
+"
+  fi
   write_file "$APPS_DATA/compose.yaml" 0644 <<<"$compose"
   if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would start: $APPS"; return 0; fi
   "$docker" compose -f "$APPS_DATA/compose.yaml" config -q || { warn "generated compose file is invalid: $APPS_DATA/compose.yaml"; return 1; }
   "$docker" compose -f "$APPS_DATA/compose.yaml" up -d --remove-orphans
+  # Forgejo's admin: once, with a password Forgejo generates (nothing secret on a command line)
+  if _on forgejo && [[ ! -s "$etc/forgejo-admin-password" ]]; then
+    local fo _i
+    for _i in $(seq 1 "${APPS_WAIT:-60}"); do
+      "$docker" compose -f "$APPS_DATA/compose.yaml" exec -T -u git forgejo forgejo admin user list >/dev/null 2>&1 && break
+      sleep "${APPS_SLEEP:-2}"
+    done
+    fo="$("$docker" compose -f "$APPS_DATA/compose.yaml" exec -T -u git forgejo forgejo admin user create --admin --username forge-admin \
+          --email "forge-admin@${DNS_DOMAIN:-localhost}" --random-password --must-change-password=false 2>&1)" \
+      || { warn "forgejo: could not create the admin: $(tail -n 2 <<<"$fo" | tr '\n' ' ')"; return 1; }
+    ( umask 077; sed -n "s/.*generated random password is '\(.*\)'.*/\1/p" <<<"$fo" >"$etc/forgejo-admin-password" )
+    [[ -s "$etc/forgejo-admin-password" ]] || { warn "forgejo: admin created, but its password was not in the answer: reset it with  docker compose exec -u git forgejo forgejo admin user change-password --username forge-admin --password ..."; rm -f "$etc/forgejo-admin-password"; }
+    log "forgejo: admin 'forge-admin' created (password in $etc/forgejo-admin-password)"
+  fi
   backup_paths apps "$APPS_DATA" "$etc"
   ok "apps running: $APPS (on 127.0.0.1$( [[ "$ip" != 127.0.0.1 ]] && echo " and $ip"))"
   return 0

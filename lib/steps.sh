@@ -145,6 +145,9 @@ steps_apps() {
 "
   [[ " ${APPS:-} " == *" paperless "* ]] && b+="  - Paperless: user admin, password:  sudo cat /etc/serverforge/apps/paperless-admin-password   (drop files in ${APPS_DATA:-/srv/appdata/apps}/paperless/consume)
 "
+  [[ " ${APPS:-} " == *" forgejo "* ]] && b+="  - Forgejo: https://forgejo.${d:-<domain>} (or http://127.0.0.1:3001), user forge-admin, password:  sudo cat /etc/serverforge/apps/forgejo-admin-password
+    Sign-ups are closed: add people from Site administration. Git over SSH: ssh://git@<this server>:${FORGEJO_SSH_PORT:-2223}/<user>/<repo>.git
+"
   _s_emit "Apps" "$b"
 }
 

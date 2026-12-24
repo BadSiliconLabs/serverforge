@@ -29,6 +29,7 @@ _dns_apps() {
     [[ " ${APPS:-} " == *" vaultwarden "* ]] && echo "vaultwarden 8222"
     [[ " ${APPS:-} " == *" syncthing "* ]] && echo "syncthing 8384"
     [[ " ${APPS:-} " == *" paperless "* ]] && echo "paperless 8010"
+    [[ " ${APPS:-} " == *" forgejo "* ]] && echo "forgejo 3001"
   fi
   echo "dns ${DNS_UI_PORT:-3000}"
   return 0
