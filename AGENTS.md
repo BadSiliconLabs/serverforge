@@ -95,6 +95,8 @@ for real runs, to `/var/log/serverforge.log`). With `--json`, a run must say `-n
 }
 ```
 
+- The shapes are published as JSON Schema: `schema/report.schema.json` (runs) and
+  `schema/status.schema.json` (`--status`); the tests check real output against them.
 - `changes` (dry runs only) are the files it would write and the commands it would run.
 - `manual_steps` (real runs only) are what serverforge could not do: give them to the user word for
   word. They are filled in with this server's real address, ports and users.

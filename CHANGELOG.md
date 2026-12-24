@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### New
+- JSON Schemas for the `--json` reports (`schema/`), checked against real output in the tests.
 - `mcp/serverforge-mcp`: serverforge as an MCP server (list_modules, status, pending_steps, dry_run,
   apply). apply needs the token of a dry run of the same config contents and modules (once, 30 min).
 - Dashboard: a "This server" panel with the GPU (and what it encodes), the named connections (up/down,

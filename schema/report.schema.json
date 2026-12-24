@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/BadSiliconLabs/serverforge/schema/report.schema.json",
+  "title": "serverforge run report (setup.sh -n|-y --json)",
+  "type": "object",
+  "required": ["serverforge", "ok", "exit_code"],
+  "properties": {
+    "serverforge": {"type": "string"},
+    "ok": {"type": "boolean"},
+    "exit_code": {"type": "integer"},
+    "error": {"type": "string", "description": "only when the run stopped before any module"},
+    "dry_run": {"type": "boolean"},
+    "config": {"type": "string"},
+    "os": {"type": "object", "required": ["id", "version", "package_manager"],
+           "properties": {"id": {"type": "string"}, "version": {"type": "string"}, "package_manager": {"type": "string"}}},
+    "plan": {"type": "array", "items": {"type": "string"}},
+    "modules": {"type": "array", "items": {
+      "type": "object", "required": ["name", "status", "seconds"],
+      "properties": {
+        "name": {"type": "string"},
+        "status": {"enum": ["ok", "failed"]},
+        "exit": {"type": "integer"},
+        "seconds": {"type": "integer"},
+        "changes": {"type": "array", "items": {"type": "string"}},
+        "output_tail": {"type": "array", "items": {"type": "string"}}}}},
+    "failed": {"type": "array", "items": {"type": "string"}},
+    "manual_steps": {"type": "array", "items": {
+      "type": "object", "required": ["module", "text"],
+      "properties": {"module": {"type": "string"}, "text": {"type": "string"}}}},
+    "reboot_required": {"type": "boolean"},
+    "log": {"type": ["string", "null"]}
+  }
+}

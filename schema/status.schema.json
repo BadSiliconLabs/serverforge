@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/BadSiliconLabs/serverforge/schema/status.schema.json",
+  "title": "serverforge status (setup.sh --status --json)",
+  "type": "object",
+  "required": ["serverforge", "host", "os", "health", "containers", "pending_steps"],
+  "properties": {
+    "serverforge": {"type": "string"},
+    "host": {"type": "string"},
+    "os": {"type": "string"},
+    "health": {"type": "object", "required": ["checked", "ok", "problems"],
+               "properties": {"checked": {"type": "boolean"}, "ok": {"type": "boolean"}, "problems": {"type": "array", "items": {"type": "string"}}}},
+    "links": {"type": "string"},
+    "containers": {"type": "array", "items": {"type": "object", "required": ["name", "status", "healthy"],
+                   "properties": {"name": {"type": "string"}, "status": {"type": "string"}, "healthy": {"type": "boolean"}}}},
+    "pending_steps": {"type": "array", "items": {"type": "string"}},
+    "last_run": {"type": ["string", "null"]}
+  }
+}

@@ -104,6 +104,11 @@ if command -v jq >/dev/null; then
   "$HERE/setup.sh" --status --json 2>/dev/null | jq -e '(.serverforge | type) == "string" and (.host | type) == "string" and (.health | has("ok")) and (.containers | type) == "array" and (.pending_steps | type) == "array"' >/dev/null \
     && ok "--status --json: host, health, containers, pending steps" || bad "--status --json: $("$HERE/setup.sh" --status --json 2>&1 | head -3)"
   "$HERE/setup.sh" --status >"$T/status.txt" 2>&1 && grep -q "^== Manual steps" "$T/status.txt" && ok "--status works even before the first run" || bad "--status: $(head -5 "$T/status.txt")"
+  # the reports match their published schemas (schema/*.schema.json)
+  sc() { python3 "$HERE/schema/check.py" "$HERE/schema/$1.schema.json"; }
+  sc report <"$T/dry.json" && sc report <"$T/fail.json" && sc report <"$T/refuse.json" && sc report <"$T/err.json" && ok "run reports match schema/report.schema.json" || bad "a run report does not match its schema"
+  "$HERE/setup.sh" --status --json 2>/dev/null | sc status && ok "--status --json matches schema/status.schema.json" || bad "status does not match its schema"
+  printf '%s' '{"serverforge":"1","ok":"yes","exit_code":0}' | sc report 2>/dev/null && bad "the checker accepts a wrong type" || ok "(the checker rejects a wrong type)"
   "$HERE/setup.sh" -V --json | jq -e '.serverforge | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' >/dev/null && ok "--version --json" || bad "--version --json"
 else
   echo "  skip --json checks (jq not installed)"

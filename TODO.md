@@ -138,7 +138,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 - [x] An MCP server around `setup.sh --json` (list modules, dry run, run, steps), enforcing
       dry-run-before-run in the tool itself.
-- [ ] A JSON Schema for the `--json` reports, checked in CI.
+- [x] A JSON Schema for the `--json` reports, checked in CI.
 - [ ] `--json` for the wizard's questions.
 - [ ] An end-to-end test of the agent workflow on a VM.
 

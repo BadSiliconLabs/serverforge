@@ -41,7 +41,7 @@ else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
 python3 -m py_compile dashboard/app.py tests/mock_media.py || lint_ok=0
-python3 -c 'import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' medialib/medialib mcp/serverforge-mcp || lint_ok=0
+python3 -c 'import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' medialib/medialib mcp/serverforge-mcp schema/check.py || lint_ok=0
 rm -rf dashboard/__pycache__ tests/__pycache__
 if command -v node >/dev/null; then node --check dashboard/static/app.js || lint_ok=0; fi
 if [[ $lint_ok -eq 1 ]]; then record lint ok $((SECONDS - start)); else record lint FAIL $((SECONDS - start)); fi
