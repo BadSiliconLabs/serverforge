@@ -80,6 +80,10 @@ function renderProcs(d) {
 
 // ---------------------------------------------------------------- slow panel
 const host = location.hostname, viaLocal = ["127.0.0.1", "localhost", "[::1]"].includes(host);
+// opened through a proxy (HTTPS on the default port, by name: a domain, a Cloudflare link): that name only
+// leads to the dashboard, so the other apps' links use the server's own address (they work at home)
+const viaProxy = !viaLocal && location.protocol === "https:" && !location.port && !/^\d+\.\d+\.\d+\.\d+$/.test(host);
+const isPrivate = (ip) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 
 function tunnelCmd() {
   const a = slow.access || {}; const loop = (slow.services || []).filter((s) => s.scope === "loopback" && s.web).map((s) => s.port);
@@ -91,7 +95,8 @@ function tunnelCmd() {
 function serviceCard(s) {
   const reachable = s.scope !== "loopback" || viaLocal;
   // a service bound to one specific IPv4 address is only reachable on that address
-  const where = s.scope === "loopback" ? "127.0.0.1" : (s.scope === "addr" && /^\d+\.\d+\.\d+\.\d+$/.test(s.addr) ? s.addr : host);
+  const home = ((slow.info || {}).ips || []).find(isPrivate) || ((slow.info || {}).ips || [])[0] || host;
+  const where = s.scope === "loopback" ? "127.0.0.1" : (s.scope === "addr" && /^\d+\.\d+\.\d+\.\d+$/.test(s.addr) ? s.addr : (viaProxy ? home : host));
   const url = "http://" + where + ":" + s.port + "/";
   const node = reachable ? el("a", "card") : el("div", "card off");
   if (reachable) { node.href = url; node.target = "_blank"; node.rel = "noopener noreferrer"; }
@@ -100,8 +105,10 @@ function serviceCard(s) {
   sub.append(el("span", "", ":" + s.port));
   sub.append(el("span", "badge " + (s.scope === "loopback" ? "local" : "lan"), s.scope === "loopback" ? "localhost only" : "network"));
   if (s.status) sub.append(el("span", "", "HTTP " + s.status));
+  if (reachable && viaProxy && s.scope !== "loopback") sub.append(el("span", "badge local", "at home"));
   node.append(t, sub);
   if (!reachable) node.title = "Listens on localhost only. Use the SSH tunnel button, then open this page via 127.0.0.1.";
+  else if (viaProxy && s.scope !== "loopback") node.title = "You opened the dashboard through " + host + ", which only leads to the dashboard. This app answers at " + where + ":" + s.port + " on your home network (or through a VPN / the SSH tunnel).";
   return node;
 }
 
