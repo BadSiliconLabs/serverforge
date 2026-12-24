@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### New
+- `setup.sh --drift` (and `--drift --json`, the MCP tool `drift`): the managed files that were edited by
+  hand or removed since serverforge wrote them. Real runs record each file's checksum; a module stops
+  tracking files its config no longer asks for. sf-health alerts on drift (`NOTIFY_DRIFT`).
 - `dockerui`: `DOCKERUI_ACCESS="readonly"` puts Portainer behind a Docker socket proxy that only answers
   reads (containers, logs, stats, images): a look-only UI that cannot stop, exec or pull, even with a
   leaked login. `full` (the default) is unchanged.

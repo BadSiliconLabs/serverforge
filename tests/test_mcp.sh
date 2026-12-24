@@ -30,7 +30,7 @@ iserr() { jq -r "select(.id == $1) | .result.isError" <<<"$2"; }
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 [[ "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$out")" == serverforge && "$(jq -r 'select(.id == 1) | .result.capabilities | has("tools")' <<<"$out")" == true ]] && ok "initialize: server info, tools capability" || bad "initialize: $out"
 [[ "$(wc -l <<<"$out")" -eq 2 ]] && ok "no answer to the notification" || bad "answered a notification"
-[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,dry_run,list_modules,pending_steps,status" ]] && ok "five tools" || bad "tools: $out"
+[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,drift,dry_run,list_modules,pending_steps,status" ]] && ok "six tools" || bad "tools: $out"
 
 C="$T/config.env"
 out="$(mcp "$(call 3 apply "{\"config\":\"$C\",\"approval_token\":\"made-up\"}")")"

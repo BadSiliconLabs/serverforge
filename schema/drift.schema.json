@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/BadSiliconLabs/serverforge/schema/drift.schema.json",
+  "title": "serverforge drift (setup.sh --drift --json)",
+  "type": "object",
+  "required": ["serverforge", "ok", "tracked", "files"],
+  "properties": {
+    "serverforge": {"type": "string"},
+    "ok": {"type": "boolean", "description": "true when every managed file is as serverforge wrote it"},
+    "tracked": {"type": "integer", "minimum": 0, "description": "managed files recorded by real runs"},
+    "files": {"type": "array", "description": "only the files that drifted",
+              "items": {"type": "object", "required": ["path", "module", "state"],
+                        "properties": {"path": {"type": "string"}, "module": {"type": "string"},
+                                       "state": {"enum": ["edited", "missing", "unreadable"]}}}}
+  }
+}

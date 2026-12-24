@@ -7,7 +7,7 @@
 #   sf-health --digest   also send the daily digest (fail2ban bans); sf-health.timer does it once a day
 #
 # Checks: failed services, full disks, degraded RAID, SMART health, failed or overdue backups, VPN
-# tunnels (media) down, a reboot waiting. Settings: /etc/serverforge/notify/notify.env.
+# tunnels (media) down, a reboot waiting, managed files edited by hand (HEALTH_DRIFT=no turns it off). Settings: /etc/serverforge/notify/notify.env.
 # SF_HEALTH_ROOT prefixes the files it reads, SF_HEALTH_STATE moves its memory (tests).
 set -uo pipefail
 
@@ -18,7 +18,7 @@ NOTIFY="${SF_NOTIFY_BIN:-/usr/local/sbin/sf-notify}"
 MODE=check
 case "${1:-}" in --status) MODE=status ;; --digest) MODE=digest ;; "") ;; *) echo "usage: sf-health [--status|--digest]" >&2; exit 2 ;; esac
 
-DISK_PCT=90 BACKUP_MAX_AGE_H=48 HEALTH_IGNORE_UNITS=""
+DISK_PCT=90 BACKUP_MAX_AGE_H=48 HEALTH_IGNORE_UNITS="" HEALTH_DRIFT=yes
 # shellcheck disable=SC1090
 [[ -r "$ENV_FILE" ]] && . "$ENV_FILE"
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -83,6 +83,18 @@ if have docker; then
     [[ "$status" == *"(healthy)"* || "$status" == *"health: starting"* ]] && continue
     prob "tunnel:$name" "VPN tunnel ${name#media-tunnel-} is not healthy ($status): the apps routed through it have no connection"
   done < <(timeout 10 docker ps -a --filter 'name=^media-tunnel-' --format '{{.Names}} {{.Status}}' 2>/dev/null | sed 's/-1 / /')
+fi
+
+# ---- managed files no longer as serverforge wrote them (the manifest setup.sh keeps, see --drift)
+if [[ "$HEALTH_DRIFT" == yes && -r "$R/var/lib/serverforge/managed.tsv" ]]; then
+  n=0 first=""
+  while IFS=$'\t' read -r p sum _; do
+    [[ -n "$p" ]] || continue
+    now="$(sha256sum <"$R$p" 2>/dev/null)" || now=""
+    [[ "${now%% *}" == "$sum" ]] && continue
+    n=$((n + 1)); [[ -n "$first" ]] || first="$p"
+  done <"$R/var/lib/serverforge/managed.tsv"
+  (( n == 0 )) || prob "drift" "$n managed file(s) changed by hand or removed (e.g. $first): the next serverforge run puts them back (see: sudo setup.sh --drift)"
 fi
 
 # ---- a reboot waiting (kernel or GPU firmware updates)

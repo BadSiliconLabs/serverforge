@@ -5,6 +5,7 @@ Tools:
   list_modules            every module, what it does, the settings it reads
   status                  how the server is doing (setup.sh --status --json)
   pending_steps           manual steps still waiting (setup.sh --steps --json)
+  drift                   managed files edited by hand or removed since the last run (setup.sh --drift --json)
   dry_run(config, modules?)  what a run would change; returns an approval token
   apply(config, modules?, approval_token)  the real run; only with a token from a dry run of the
                           very same config file contents and modules, at most 30 minutes old, used once
@@ -126,6 +127,11 @@ TOOLS = {
         "description": "The manual steps serverforge could not do, still waiting for the user (pass them on word for word).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "run": lambda a: run_setup(["--steps"])[0],
+    },
+    "drift": {
+        "description": "Files serverforge manages that were edited by hand or removed since it wrote them (the next run would put them back). ok=false means drift: tell the user before a run overwrites their edits.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "run": lambda a: run_setup(["--drift"])[0],
     },
     "dry_run": {
         "description": "What a run with this config would change, module by module; changes nothing. Returns an approval_token for apply. Always show the user the plan before applying.",

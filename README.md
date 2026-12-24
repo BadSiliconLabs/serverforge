@@ -25,6 +25,7 @@ How the server is doing, any time (system, health problems, connections, contain
 
 ```bash
 sudo ./setup.sh --status          # or --status --json
+sudo ./setup.sh --drift           # files serverforge manages that someone edited by hand (exit 1 if any)
 ```
 
 One-off module runs without a config file:

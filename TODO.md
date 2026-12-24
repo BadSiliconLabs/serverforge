@@ -123,7 +123,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 - [x] `setup.sh --status`: system, health problems, connections, containers, pending steps.
 - [ ] Versions of every installed app in `--status` (and what is newer).
-- [ ] Drift detection: `-n` reports what a re-run would change because a managed file was edited.
+- [x] Drift detection: `setup.sh --drift`, an sf-health alert and an MCP tool.
 - [ ] Removing a module cleanly (`--remove media`).
 - [x] Periodic restore test of the backups (restore a sample, compare checksums).
 - [ ] Several servers from one config (an inventory), and config templates for common setups.

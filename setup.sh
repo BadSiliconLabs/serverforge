@@ -70,6 +70,7 @@ WIZARD=0
 JSON=0
 SHOW_VERSION=0
 SHOW_STATUS=0
+SHOW_DRIFT=0
 
 # ---------- --json: one machine-readable document on stdout, for scripts and AI agents ----------
 # json_str STRING : a JSON string literal
@@ -155,6 +156,7 @@ Options:
   -l, --list            list available modules
   -s, --steps           show the manual steps still pending from earlier runs
   -S, --status          how the server is doing: system, health problems, connections, containers, steps
+  -D, --drift           managed files changed or removed since serverforge wrote them (exit 1 if any)
   -V, --version         print the version
   -j, --json            machine-readable: one JSON document on stdout, the log on stderr
                         (for scripts and AI agents; a run needs -n or -y, see AGENTS.md)
@@ -181,6 +183,7 @@ while [[ $# -gt 0 ]]; do
     -l|--list)    LIST_ONLY=1; shift ;;
     -s|--steps)   SHOW_STEPS=1; shift ;;
     -S|--status)  SHOW_STATUS=1; shift ;;
+    -D|--drift)   SHOW_DRIFT=1; shift ;;
     -w|--wizard|-i|--interactive) WIZARD=1; shift ;;
     -V|--version) SHOW_VERSION=1; shift ;;
     -j|--json)    JSON=1; shift ;;
@@ -241,6 +244,34 @@ if [[ $SHOW_STATUS -eq 1 ]]; then
   echo; echo "== Manual steps"
   if [[ ${#pending[@]} -gt 0 ]]; then echo "pending for: ${pending[*]}  (sudo $0 --steps)"; else echo "none pending"; fi
   exit 0
+fi
+
+# ---------- --drift: files serverforge wrote that are no longer what it wrote ----------
+if [[ $SHOW_DRIFT -eq 1 ]]; then
+  manifest="$STATE_DIR/managed.tsv" tracked=0 flist="" drifted=0
+  [[ -r "$manifest" || ! -e "$manifest" ]] || die "cannot read $manifest (run as root: sudo $0 --drift)"
+  while IFS=$'\t' read -r p sum mod _; do
+    [[ -n "$p" ]] || continue
+    tracked=$((tracked + 1)) state=""
+    if [[ ! -e "$p" ]]; then state=missing
+    elif [[ ! -r "$p" ]]; then state=unreadable
+    else now="$(sha256sum <"$p")"; [[ "${now%% *}" == "$sum" ]] || state=edited
+    fi
+    [[ -n "$state" ]] || continue
+    drifted=$((drifted + 1))
+    flist+="${flist:+,}{\"path\":$(json_str "$p"),\"module\":$(json_str "$mod"),\"state\":\"$state\"}"
+    [[ $JSON -eq 1 ]] || printf '  %-8s %-10s %s\n' "$state" "$mod" "$p"
+  done < <(cat "$manifest" 2>/dev/null)
+  if [[ $JSON -eq 1 ]]; then
+    json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"ok\":$(json_bool "$((drifted == 0 ? 1 : 0))"),\"tracked\":$tracked,\"files\":[$flist]}"
+  elif [[ $tracked -eq 0 ]]; then echo "no managed files recorded yet (they are recorded by real runs from this version on)"
+  elif [[ $drifted -eq 0 ]]; then echo "no drift: all $tracked managed files are as serverforge wrote them"
+  else
+    echo "$drifted of $tracked managed files changed since serverforge wrote them."
+    echo "The next run puts them back (the current ones are backed up in $BACKUP_DIR first)."
+    echo "To keep a change, make it in config.env (or in the files serverforge never rewrites, see AGENTS.md)."
+  fi
+  [[ $drifted -eq 0 ]] && exit 0 || exit 1
 fi
 
 if [[ $LIST_ONLY -eq 1 ]]; then
@@ -343,6 +374,7 @@ if [[ "$DRY_RUN" != "1" ]]; then
     flock -n 9 || die "another serverforge run is in progress"
   fi
   mkdir -p "$STATE_DIR"
+  SF_MANIFEST="$STATE_DIR/managed.tsv"; SF_RUN_ID="$(date +%s).$$"; export SF_MANIFEST SF_RUN_ID
   # the log is root-only: it records what was configured, and nothing in it is meant for other users
   ( umask 077; touch "$LOG_FILE" ); chmod 600 "$LOG_FILE"
   exec > >(tee -a "$LOG_FILE" 3>&-) 2>&1
@@ -365,6 +397,7 @@ for m in "${REQUESTED[@]}"; do
   fi
   took=$((SECONDS - started))
   if [[ $MODULE_RC -eq 0 ]]; then
+    [[ "$DRY_RUN" == 1 ]] || sf_manifest_prune "$m"
     ok "done (${took}s)"
     SUMMARY+=("$(printf '  %-10s ok      %4ss' "$m" "$took")")
     MOD_JSON+="${MOD_JSON:+,}{\"name\":$(json_str "$m"),\"status\":\"ok\",\"seconds\":$took$(json_mod_extra ok)}"

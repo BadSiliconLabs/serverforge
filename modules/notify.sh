@@ -28,6 +28,8 @@ module_notify() {
   cfg NOTIFY_DISK_PCT "90"        # alert when a disk is this full (%)
   cfg NOTIFY_BACKUP_MAX_AGE_H "48"
   cfg NOTIFY_IGNORE_UNITS ""      # services whose failure you do not want to hear about
+  cfg NOTIFY_DRIFT "yes"          # tell me when a file serverforge manages was edited by hand
+  [[ "$NOTIFY_DRIFT" =~ ^(yes|no)$ ]] || die "NOTIFY_DRIFT must be yes or no"
   local R="${NOTIFY_ROOT:-}" etc="${NOTIFY_ROOT:-}/etc/serverforge/notify" sd="${NOTIFY_ROOT:-}/etc/systemd/system"
 
   # ---- check the settings
@@ -108,6 +110,7 @@ HOST_LABEL=$(printf '%q' "$(hostname 2>/dev/null || echo server)")
 DISK_PCT=$NOTIFY_DISK_PCT
 BACKUP_MAX_AGE_H=$NOTIFY_BACKUP_MAX_AGE_H
 HEALTH_IGNORE_UNITS=$(printf '%q' "$NOTIFY_IGNORE_UNITS")
+HEALTH_DRIFT=$NOTIFY_DRIFT
 EOF
   local channels_changed=$FILE_CHANGED
 

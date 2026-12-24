@@ -44,7 +44,8 @@ cp config.example.env config.env && chmod 600 config.env    # then edit it
 sudo ./setup.sh -c config.env -n --json > plan.json
 
 # 3. show the user the plan (modules, and each module's "changes"), point out every hard stop
-#    that applies, and wait for their go
+#    that applies, and wait for their go. On a machine serverforge already set up, also check
+sudo ./setup.sh --drift --json             # managed files edited by hand: the real run puts them back
 
 # 4. the real run, only after the user's go
 sudo ./setup.sh -c config.env -y --json > report.json
@@ -52,6 +53,7 @@ sudo ./setup.sh -c config.env -y --json > report.json
 # 5. tell the user: what ran, what failed (with "output_tail"), the manual steps (verbatim), reboot
 sudo ./setup.sh --steps --json             # the manual steps still waiting, any time
 sudo ./setup.sh --status --json            # health problems, connections, containers, pending steps
+sudo ./setup.sh --drift --json             # managed files changed or removed since serverforge wrote them
 anvil --plain                              # a short status report of the machine
 ```
 
@@ -61,7 +63,7 @@ files that say `managed by serverforge`; the next run rewrites them.
 
 ### Without a shell: the MCP server
 
-`mcp/serverforge-mcp` offers the same through MCP (stdio): `list_modules`, `status`, `pending_steps`,
+`mcp/serverforge-mcp` offers the same through MCP (stdio): `list_modules`, `status`, `pending_steps`, `drift`,
 `dry_run` (returns an `approval_token`) and `apply` (needs that token: same config contents, same
 modules, once, within 30 minutes). Run it on the server as root, e.g. over SSH:
 `claude mcp add serverforge -- ssh -T admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp`.
@@ -96,7 +98,8 @@ for real runs, to `/var/log/serverforge.log`). With `--json`, a run must say `-n
 ```
 
 - The shapes are published as JSON Schema: `schema/report.schema.json` (runs) and
-  `schema/status.schema.json` (`--status`); the tests check real output against them.
+  `schema/status.schema.json` (`--status`) and `schema/drift.schema.json` (`--drift`); the tests check
+  real output against them.
 - `changes` (dry runs only) are the files it would write and the commands it would run.
 - `manual_steps` (real runs only) are what serverforge could not do: give them to the user word for
   word. They are filled in with this server's real address, ports and users.
@@ -121,6 +124,7 @@ Name these to the user before the real run, and go ahead only on their explicit 
 | sets `AUTO_REBOOT="yes"`, or the report says `reboot_required` | The machine goes down | Ask before rebooting. Never reboot on your own. |
 | first runs the baseline on a machine the user already uses | `anvil` renames the OS to "Anvil ..." and gives the admin zsh as login shell; `updates` upgrades every package | Say so; `ANVIL_OS_NAME="no"` / `ANVIL_ZSH_DEFAULT_SHELL="no"` / leaving `updates` out are the user's call. |
 | would remove or overwrite data, users or settings the user did not mention | | Stop and ask. |
+| `--drift` lists files (someone edited a managed file by hand) | The real run puts serverforge's version back (the edited one goes to `/var/backups/serverforge`) | Name the files. Ask whether the edit should become a config setting, move to a file serverforge never rewrites, or be dropped. |
 
 serverforge has its own guards (it refuses to lock you out of SSH, refuses mounted or system disks for
 RAID, validates configs before they replace anything). They are a safety net, not a reason to skip

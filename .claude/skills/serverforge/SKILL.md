@@ -14,7 +14,9 @@ before the first run in a session. In short:
 3. Dry run: `sudo ./setup.sh -c config.env -n --json > plan.json`. Show the user the plan and each
    module's `changes` in plain words, and name every hard stop that applies (RAID erases disks; SSH
    changes on the machine you are connected through; anything published to the LAN or internet;
-   reboots; the Anvil rename and zsh login shell on a machine already in use).
+   reboots; the Anvil rename and zsh login shell on a machine already in use). On a machine serverforge
+   already manages, run `sudo ./setup.sh --drift --json` too: files listed there were edited by hand and
+   the real run would put them back, so name them and ask.
 4. Wait for the user's explicit go for that plan. Then: `sudo ./setup.sh -c config.env -y --json > report.json`.
 5. Report `modules`, `failed` (with `output_tail`), `manual_steps` word for word, and
    `reboot_required`. After SSH changes, prove a fresh SSH login works before you finish.

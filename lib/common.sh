@@ -136,6 +136,7 @@ write_file() {
   if [[ -f "$path" ]] && cmp -s "$tmp" "$path"; then
     rm -f "$tmp"
     FILE_CHANGED=0
+    sf_record "$path"
     return 0
   fi
   FILE_CHANGED=1
@@ -148,7 +149,30 @@ write_file() {
   mkdir -p "$(dirname "$path")"
   install -m "$mode" "$tmp" "$path"
   rm -f "$tmp"
+  sf_record "$path"
   log "wrote $path"
+}
+
+# ---------- the manifest of managed files (setup.sh --drift) ----------
+# A real run under setup.sh (SF_MANIFEST, SF_RUN_ID set) records every file write_file leaves in place:
+# path, sha256, module, run. --drift compares them with what is on disk now. Unit tests that source
+# this file directly have no SF_MANIFEST and record nothing.
+sf_record() {
+  [[ -n "${SF_MANIFEST:-}" && "${DRY_RUN:-0}" != 1 && -f "$1" ]] || return 0
+  local sum
+  sum="$(sha256sum <"$1" 2>/dev/null)" || return 0
+  ( umask 077
+    { awk -F'\t' -v p="$1" '$1 != p' "$SF_MANIFEST" 2>/dev/null || true
+      printf '%s\t%s\t%s\t%s\n' "$1" "${sum%% *}" "${CURRENT_MODULE:-?}" "${SF_RUN_ID:-}"
+    } >"$SF_MANIFEST.tmp" && mv -f "$SF_MANIFEST.tmp" "$SF_MANIFEST" ) || true
+}
+# sf_manifest_prune MODULE : after MODULE succeeded, forget the files it did not write in this run
+# (the config no longer asks for them, e.g. the 2FA drop-in after SSH_2FA=no)
+sf_manifest_prune() {
+  [[ -n "${SF_MANIFEST:-}" && -f "$SF_MANIFEST" && -n "${SF_RUN_ID:-}" ]] || return 0
+  ( umask 077
+    awk -F'\t' -v m="$1" -v r="$SF_RUN_ID" '!($3 == m && $4 != r)' "$SF_MANIFEST" >"$SF_MANIFEST.tmp" \
+      && mv -f "$SF_MANIFEST.tmp" "$SF_MANIFEST" ) || true
 }
 
 # write_file_checked PATH MODE CHECK... < content

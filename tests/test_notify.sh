@@ -76,11 +76,14 @@ stub smartctl "case \"\$1\" in --scan) echo '/dev/sda -d sat # ATA'; echo '/dev/
 stub docker "echo 'media-tunnel-proton-1 Up 3 minutes (unhealthy)'"
 stub timeout 'shift; "$@"'
 stub fail2ban-client "printf 'Status for the jail: sshd\n   |- Total banned:\t7\n'"
+# a managed file edited by hand: one drift problem (it is in the 6)
+mkdir -p "$H/var/lib/serverforge" "$H/etc/ssh"; echo "Port 22" >"$H/etc/ssh/sf.conf"; echo "ok" >"$H/etc/kept.conf"
+printf '/etc/ssh/sf.conf\t%s\tssh\tr1\n/etc/kept.conf\t%s\tbase\tr1\n' "$(sha256sum <<<"Port 2222" | cut -d' ' -f1)" "$(sha256sum <"$H/etc/kept.conf" | cut -d' ' -f1)" >"$H/var/lib/serverforge/managed.tsv"
 health() { SF_HEALTH_ROOT="$H" SF_HEALTH_STATE="$T/state" SF_NOTIFY_ENV="$T/none.env" SF_NOTIFY_BIN="$T/bin/sfn" "$HERE/notify/sf-health" "$@"; }
 health
 a="$(cat "$T/alerts.log" 2>/dev/null)"
-grep -q "TITLE=6 problem(s) PRIO=urgent" <<<"$a" && ok "one alert listing all 6 problems, urgent" || bad "first alert: $a"
-for want in "service nginx.service failed" "disk /srv is 95% full" "RAID array /dev/md0 is degraded \[_U\]" "disk /dev/sda reports a SMART failure" "the last backup failed (exit-code)" "VPN tunnel proton is not healthy"; do
+grep -q "TITLE=7 problem(s) PRIO=urgent" <<<"$a" && ok "one alert listing all 7 problems, urgent" || bad "first alert: $a"
+for want in "service nginx.service failed" "disk /srv is 95% full" "RAID array /dev/md0 is degraded \[_U\]" "disk /dev/sda reports a SMART failure" "the last backup failed (exit-code)" "VPN tunnel proton is not healthy" "1 managed file(s) changed by hand or removed (e.g. /etc/ssh/sf.conf)"; do
   grep -q "$want" <<<"$a" && ok "found: ${want//\\/}" || bad "missing: $want"
 done
 grep -q "md1" <<<"$a" && bad "healthy array reported" || ok "healthy array and disk not reported"
