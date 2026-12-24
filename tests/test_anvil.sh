@@ -48,6 +48,11 @@ ANVIL_ROOT="$D" "$AOS" restore >/dev/null
 expect "restore puts the original link back" "$(readlink "$F")" "../usr/lib/os-release"
 expect "restored name" "$(osval "$F" PRETTY_NAME)" "Debian GNU/Linux 13 (trixie)"
 
+echo "== the anvil drawing in the dashboard is the same as the source drawing"
+d() { python3 -c 'import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.search(r"<path fill=\"#[0-9a-f]+\" d=\"([^\"]+)\"", s).group(1).split()))' "$1"; }
+expect "dashboard/static/anvil.svg path = anvil/art/anvil.svg path" "$(d "$HERE/dashboard/static/anvil.svg")" "$(d "$HERE/anvil/art/anvil.svg")"
+expect "anvil --logo: the logo alone, no blank lines on top" "$("$HERE/anvil/anvil" --logo | head -n 1)" "              _______________________"
+
 echo "== the console banner: getty drop-ins, /etc/issue (a base-files conffile) never touched"
 G="$T/getty"; mkdir -p "$G/etc" "$G/usr/lib" "$G/lib/systemd/system"
 debian12 >"$G/usr/lib/os-release"; ln -s ../usr/lib/os-release "$G/etc/os-release"
@@ -181,6 +186,8 @@ run_anvil >"$T/run1.log" 2>&1 || { bad "module run failed"; tail -20 "$T/run1.lo
 expect "OS renamed" "$(osval "$R/etc/os-release" PRETTY_NAME)" "Anvil Debian GNU/Linux 12 (bookworm)"
 [[ -x "$R/usr/local/bin/anvil" && -x "$R/usr/local/sbin/anvil-os" ]] && ok "anvil and anvil-os installed" || bad "tools missing"
 grep -q "ANVIL_SUPPORT=ops@example.com" "$R/etc/anvil/anvil.conf" && grep -q "ANVIL_SERVERFORGE_VERSION=9.9.9" "$R/etc/anvil/anvil.conf" && ok "screen settings written" || bad "anvil.conf"
+cmp -s "$R/etc/anvil/logo.txt" <("$HERE/anvil/anvil" --logo) && grep -q '"source": "/etc/anvil/logo.txt"' "$R/etc/xdg/fastfetch/config.jsonc" && ok "fastfetch: the anvil logo, system-wide" || bad "fastfetch config"
+python3 -c 'import json,re,sys; json.loads(re.sub(r"^\s*//.*$", "", open(sys.argv[1]).read(), flags=re.M))' "$R/etc/xdg/fastfetch/config.jsonc" && ok "fastfetch config is valid JSON(C)" || bad "fastfetch json"
 [[ -x "$R/etc/update-motd.d/05-anvil" ]] && ok "login screen added to the login message" || bad "no update-motd entry"
 grep -q 'anvil-os apply --quiet' "$R/etc/apt/apt.conf.d/99anvil-os" && ok "apt hook keeps the name after upgrades" || bad "apt hook"
 grep -q 'PathChanged=/usr/lib/os-release' "$R/etc/systemd/system/anvil-os.path" && grep -q "enable --now --quiet anvil-os.path" "$T/calls.log" && ok "path unit installed and enabled" || bad "path unit"
@@ -204,7 +211,9 @@ fi
 echo "== second run: idempotent; an existing ~/.zshrc is never touched"
 printf '# my own\nalias x=y\n' >"$R$MYHOME/.zshrc"
 : >"$T/calls.log"
+printf '{ "logo": "debian" }\n' >"$T/ff-mine"; cp "$T/ff-mine" "$R/etc/xdg/fastfetch/config.jsonc"
 run_anvil >"$T/run2.log" 2>&1 || { bad "second run failed"; tail -20 "$T/run2.log"; }
+cmp -s "$T/ff-mine" "$R/etc/xdg/fastfetch/config.jsonc" && ok "someone else's fastfetch config is left alone" || bad "fastfetch config overwritten"
 expect "own ~/.zshrc kept" "$(cat "$R$MYHOME/.zshrc")" $'# my own\nalias x=y'
 grep -q "already has a ~/.zshrc" "$T/run2.log" && grep -q "source /usr/local/share/anvil/zshrc" "$T/steps/anvil.txt" && ok "told how to add the prompt (warning + manual step)" || bad "no hint for an existing ~/.zshrc"
 ! grep -q "wrote" "$T/run2.log" && ok "nothing rewritten" || { bad "files rewritten: $(grep wrote "$T/run2.log" | tr '\n' ' ')"; }

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- The anvil logo in the dashboard header (and as its tab icon), and in fastfetch: a system-wide
+  `/etc/xdg/fastfetch/config.jsonc` with the anvil (`anvil --logo`), unless one is already there.
 - Dashboard: each VPN tunnel, up or down, and where it comes out (address, city, country), asked from
   inside the tunnel every 5 minutes by the Docker snapshot service. gluetun's control server stays
   unpublished; an auth file opens only its two read routes (it would close them after v3.40).

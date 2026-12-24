@@ -156,6 +156,9 @@ Ubuntu becomes **Anvil Ubuntu**, Rocky becomes **Anvil Rocky Linux**, and its lo
   that shows `/etc/anvil/issue`, whose name comes from os-release; it is rebuilt from the
   distribution's own unit after package upgrades, and removed by `anvil-os restore`. Open consoles
   are not restarted: the new banner shows at the next login prompt.
+- **fastfetch.** Where fastfetch is installed, it shows the anvil too (a system-wide
+  `/etc/xdg/fastfetch/config.jsonc`, written only if there is none of someone else's; your own
+  `~/.config/fastfetch/config.jsonc` still wins).
 - **The screen.** `anvil` prints an anvil logo next to the essentials: OS and the distribution it
   is based on, serverforge version and last run, kernel, machine, uptime, load, CPU, memory, disk,
   address, firewall/fail2ban/SSH state, running containers, anything that needs attention (a reboot,

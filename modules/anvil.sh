@@ -231,6 +231,21 @@ module_anvil() {
 ANVIL_SUPPORT=$(printf '%q' "$ANVIL_SUPPORT")
 ANVIL_SERVERFORGE_VERSION=$(printf '%q' "${SERVERFORGE_VERSION:-}")
 EOF
+  # fastfetch (where installed) shows the anvil too: a system-wide config, unless someone else wrote one
+  write_file "$R/etc/anvil/logo.txt" 0644 < <("$FORGE_DIR/anvil/anvil" --logo)
+  local ff="$R/etc/xdg/fastfetch/config.jsonc"
+  if [[ ! -e "$ff" ]] || grep -q 'managed by serverforge' "$ff"; then
+    write_file "$ff" 0644 <<'EOF'
+// managed by serverforge (anvil): the anvil logo for fastfetch. Your own ~/.config/fastfetch/config.jsonc wins.
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": { "type": "file", "source": "/etc/anvil/logo.txt", "color": { "1": "white" }, "padding": { "right": 2 } },
+  "modules": ["title", "separator", "os", "host", "kernel", "uptime", "packages", "shell", "cpu", "gpu", "memory", "swap", "disk", "localip", "break"]
+}
+EOF
+  else
+    log "fastfetch: $ff is not ours, left alone"
+  fi
 
   if is_true "$ANVIL_OS_NAME"; then _anvil_os_name; else _anvil_os_restore; fi
   if is_true "$ANVIL_MOTD"; then _anvil_motd on; else _anvil_motd off; fi

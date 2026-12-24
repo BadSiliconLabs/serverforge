@@ -151,7 +151,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] The console banner shows the Anvil name (getty drop-ins with `--issue-file`; `/etc/issue`, a
       conffile dpkg cannot divert, is left alone).
 - [x] Backups, tunnels, health and the GPU in the anvil screen.
-- [ ] The anvil logo in the dashboard header, and a fastfetch/neofetch config that uses it.
+- [x] The anvil logo in the dashboard header, and a fastfetch config that uses it (neofetch is unmaintained).
 
 ## Platforms and testing
 
