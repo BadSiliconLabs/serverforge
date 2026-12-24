@@ -72,6 +72,15 @@ module_media() {
   cfg MEDIA_GLUETUN_IMAGE "$MEDIA_GLUETUN_IMAGE_DEFAULT"
 
   _svc_enabled() { [[ ",${MEDIA_SERVICES// /}," == *",$1,"* ]]; }
+  # _img APP DEFAULT : MEDIA_IMAGE_<APP> pins an app to an image/version you trust (e.g. a known-good
+  # qBittorrent), otherwise the default
+  _img() { local v="MEDIA_IMAGE_${1^^}"; v="${!v:-}"; printf '%s' "${v:-$2}"; }
+  # checked here, not in _img: a die inside $(...) would only end that subshell
+  local iv
+  for iv in $(compgen -v MEDIA_IMAGE_ || true); do
+    [[ "$iv" == MEDIA_IMAGE_ ]] && continue
+    [[ -z "${!iv}" || "${!iv}" =~ ^[A-Za-z0-9./:@_-]+$ ]] || die "$iv: '${!iv}' is not an image name"
+  done
 
   local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr navidrome unpackerr audiobookshelf "
   local s d
@@ -191,7 +200,7 @@ services:
 "
   # Ports bind to 127.0.0.1 so Docker cannot bypass the firewall; expose via Caddy, the LAN bind or VPN.
   if _svc_enabled jellyfin; then compose+="  jellyfin:
-    image: lscr.io/linuxserver/jellyfin:latest
+    image: $(_img jellyfin lscr.io/linuxserver/jellyfin:latest)
     <<: *common
 $(_net jellyfin 8096 8096 "$( [[ -z "$JELLYFIN_DOMAIN" ]] && echo "$jf_ip")")
     volumes:
@@ -203,7 +212,7 @@ $(_net jellyfin 8096 8096 "$( [[ -z "$JELLYFIN_DOMAIN" ]] && echo "$jf_ip")")
       - /dev/dri:/dev/dri
 "; fi
   if _svc_enabled sonarr; then compose+="  sonarr:
-    image: lscr.io/linuxserver/sonarr:latest
+    image: $(_img sonarr lscr.io/linuxserver/sonarr:latest)
     <<: *common
 $(_net sonarr 8989 8989)
     volumes:
@@ -212,7 +221,7 @@ $(_net sonarr 8989 8989)
 $hookvol
 "; fi
   if _svc_enabled radarr; then compose+="  radarr:
-    image: lscr.io/linuxserver/radarr:latest
+    image: $(_img radarr lscr.io/linuxserver/radarr:latest)
     <<: *common
 $(_net radarr 7878 7878)
     volumes:
@@ -221,7 +230,7 @@ $(_net radarr 7878 7878)
 $hookvol
 "; fi
   if _svc_enabled lidarr; then compose+="  lidarr:
-    image: lscr.io/linuxserver/lidarr:latest
+    image: $(_img lidarr lscr.io/linuxserver/lidarr:latest)
     <<: *common
 $(_net lidarr 8686 8686)
     volumes:
@@ -230,14 +239,14 @@ $(_net lidarr 8686 8686)
 $hookvol
 "; fi
   if _svc_enabled prowlarr; then compose+="  prowlarr:
-    image: lscr.io/linuxserver/prowlarr:latest
+    image: $(_img prowlarr lscr.io/linuxserver/prowlarr:latest)
     <<: *common
 $(_net prowlarr 9696 9696)
     volumes:
       - $MEDIA_CONFIG_ROOT/prowlarr:/config
 "; fi
   if _svc_enabled bazarr; then compose+="  bazarr:
-    image: lscr.io/linuxserver/bazarr:latest
+    image: $(_img bazarr lscr.io/linuxserver/bazarr:latest)
     <<: *common
 $(_net bazarr 6767 6767)
     volumes:
@@ -245,7 +254,7 @@ $(_net bazarr 6767 6767)
       - $MEDIA_ROOT:/data
 "; fi
   if _svc_enabled qbittorrent; then compose+="  qbittorrent:
-    image: lscr.io/linuxserver/qbittorrent:latest
+    image: $(_img qbittorrent lscr.io/linuxserver/qbittorrent:latest)
     <<: *common
 $(_net qbittorrent 8080 8080)
     environment:
@@ -256,7 +265,7 @@ $(_net qbittorrent 8080 8080)
       - $MEDIA_ROOT/downloads:/data/downloads
 "; fi
   if _svc_enabled sabnzbd; then compose+="  sabnzbd:
-    image: lscr.io/linuxserver/sabnzbd:latest
+    image: $(_img sabnzbd lscr.io/linuxserver/sabnzbd:latest)
     <<: *common
 $(_net sabnzbd 8085 8080)
     volumes:
@@ -264,7 +273,7 @@ $(_net sabnzbd 8085 8080)
       - $MEDIA_ROOT/downloads:/data/downloads
 "; fi
   if _svc_enabled flaresolverr; then compose+="  flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
+    image: $(_img flaresolverr ghcr.io/flaresolverr/flaresolverr:latest)
     restart: unless-stopped
 $(_net flaresolverr 8191 8191)
     environment:
@@ -272,7 +281,7 @@ $(_net flaresolverr 8191 8191)
       TZ: \"$MEDIA_TZ\"
 "; fi
   if _svc_enabled navidrome; then compose+="  navidrome:
-    image: deluan/navidrome:latest
+    image: $(_img navidrome deluan/navidrome:latest)
     restart: unless-stopped
     user: \"$uid:$gid\"
 $(_net navidrome 4533 4533 "$( [[ -z "$NAVIDROME_DOMAIN" ]] && echo "$nd_ip")")
@@ -292,7 +301,7 @@ $(_net navidrome 4533 4533 "$( [[ -z "$NAVIDROME_DOMAIN" ]] && echo "$nd_ip")")
       [[ "$DRY_RUN" == 1 ]] || ( umask 077; : >"$MEDIA_CONFIG_ROOT/unpackerr/unpackerr.env" )
     fi
     compose+="  unpackerr:
-    image: golift/unpackerr:latest
+    image: $(_img unpackerr golift/unpackerr:latest)
     restart: unless-stopped
     user: \"$uid:$gid\"
     env_file: [\"$MEDIA_CONFIG_ROOT/unpackerr/unpackerr.env\"]
@@ -303,7 +312,7 @@ $(_net navidrome 4533 4533 "$( [[ -z "$NAVIDROME_DOMAIN" ]] && echo "$nd_ip")")
 "
   fi
   if _svc_enabled audiobookshelf; then compose+="  audiobookshelf:
-    image: ghcr.io/advplyr/audiobookshelf:latest
+    image: $(_img audiobookshelf ghcr.io/advplyr/audiobookshelf:latest)
     restart: unless-stopped
     user: \"$uid:$gid\"
 $(_net audiobookshelf 13378 80)
@@ -316,7 +325,7 @@ $(_net audiobookshelf 13378 80)
       - $MEDIA_ROOT/podcasts:/podcasts
 "; fi
   if _svc_enabled jellyseerr; then compose+="  jellyseerr:
-    image: fallenbagel/jellyseerr:latest
+    image: $(_img jellyseerr fallenbagel/jellyseerr:latest)
     <<: *common
 $(_net jellyseerr 5055 5055)
     volumes:

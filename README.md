@@ -326,6 +326,9 @@ has a GPU.
   after import. `NAVIDROME_BIND="lan"` / `NAVIDROME_DOMAIN` work like Jellyfin's.
 - **Books and podcasts**: `audiobookshelf` in `MEDIA_SERVICES` (`MEDIA_ROOT/audiobooks`, `/podcasts`).
 - **Archived releases**: `unpackerr` unpacks them for Sonarr/Radarr/Lidarr (`medialink` gives it their keys).
+- **Image versions**: the apps follow `:latest`; `MEDIA_IMAGE_<APP>` pins one to a version you trust.
+  Every week `sf-image-updates` (docker module) downloads newer images for serverforge's apps, restarts
+  nothing, and tells you which apps can be updated (`DOCKER_UPDATE_CHECK`).
 - **Disk-space guard**: below `MEDIA_MIN_FREE_GB` free on `MEDIA_ROOT` (default 20), qBittorrent and
   SABnzbd are paused (and you are told, with `notify`); they resume by themselves above 25% more.
 - **Download schedules and seeding limits**: `QBIT_SLOW_HOURS="08:00-23:00"` with `QBIT_SLOW_DL_KB` /
@@ -648,6 +651,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_ups.sh` | NUT config (localhost, 0640, password kept), primary/master by NUT version, the event spool and its privilege split |
 | `test_gpu.sh` | GPU detection on a fake sysfs, GuC/HuC on and off, the reboot until it takes effect, AMD, failures, dry run; the Arc `vainfo` output comes from a real Intel Arrow Lake iGPU |
 | `test_medialib.sh` | the catalog on real tiny media files made with ffmpeg (codecs, 10-bit, languages, tags, external subtitles), incremental scans, *arr events through the inbox, search, missing subtitles, CSV, the API, the module and the real hook script |
+| `test_image_updates.sh` | the weekly image check: only serverforge's projects pulled, nothing restarted, only apps with a newer image reported |
 | `test_media.sh` | the media compose file: Jellyfin on the LAN or through Caddy, apps routed through VPN tunnels, refusing to start an app whose tunnel is missing, a stable file whatever the order of the routes |
 | `test_medialink.sh` | the whole media wiring, twice, against mocks of every API, plus the live steps |
 | `test_wizard.sh` | the interactive setup with scripted answers: validation, added dependencies, the saved file, the chained dry run, editing an existing file |

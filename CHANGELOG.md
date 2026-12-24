@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- `MEDIA_IMAGE_<APP>` pins a media app to an image version; `sf-image-updates` (weekly, docker module)
+  downloads newer images, restarts nothing and tells you which apps can be updated.
 - JSON Schemas for the `--json` reports (`schema/`), checked against real output in the tests.
 - `mcp/serverforge-mcp`: serverforge as an MCP server (list_modules, status, pending_steps, dry_run,
   apply). apply needs the token of a dry run of the same config contents and modules (once, 30 min).

@@ -89,7 +89,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] Library numbers in the dashboard.
 - [ ] A library search page in the dashboard (search, missing subtitles).
 - [x] Navidrome (music server for `MEDIA_ROOT/music`, Subsonic apps), wired like Jellyfin.
-- [ ] Pin the media images (today `:latest`) with a tested set per release, plus an update check.
+- [x] Pin media images per app (`MEDIA_IMAGE_<APP>`), plus a weekly update check that restarts nothing.
+- [ ] A tested set of image versions per release (needs CI runs against the real images).
 - [x] Disk-space guard: pause downloads when the disk is nearly full.
 - [ ] Optional cleanup of old watched media (Maintainerr / Janitorr).
 - [x] Download schedules (bandwidth by time of day) and seeding ratio/time limits.
@@ -115,7 +116,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [ ] SSH 2FA (TOTP), with the same lockout guards.
 - [ ] CrowdSec as an alternative to fail2ban (shared blocklists, Caddy logs).
 - [ ] A Docker socket proxy for anything that needs the socket (Portainer today).
-- [ ] Unattended container updates with rollback, or a weekly digest of available updates.
+- [x] A weekly digest of available container updates (sf-image-updates).
+- [ ] Unattended container updates with rollback.
 
 ## Operations
 

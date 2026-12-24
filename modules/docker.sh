@@ -106,5 +106,40 @@ EOF
       run usermod -aG docker "$u"
     fi
   done
+
+  # weekly: download newer images for serverforge's apps, restart nothing, tell you (DOCKER_UPDATE_CHECK)
+  cfg DOCKER_UPDATE_CHECK "yes"
+  local sd="${DOCKER_UNITS:-/etc/systemd/system}"
+  if is_true "$DOCKER_UPDATE_CHECK"; then
+    write_file "${DOCKER_SBIN:-/usr/local/sbin}/sf-image-updates" 0755 <"$FORGE_DIR/docker/sf-image-updates"
+    write_file "$sd/sf-image-updates.service" 0644 <<'EOF'
+# managed by serverforge (docker)
+[Unit]
+Description=serverforge: download newer app images (nothing is restarted) and report them
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sf-image-updates
+Nice=10
+EOF
+    write_file "$sd/sf-image-updates.timer" 0644 <<'EOF'
+# managed by serverforge (docker)
+[Unit]
+Description=serverforge: weekly check for newer app images
+
+[Timer]
+OnCalendar=Sun *-*-* 04:40
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+    if [[ -z "${DOCKER_UNITS:-}" ]] && have systemctl; then run systemctl daemon-reload; run systemctl enable --now --quiet sf-image-updates.timer; fi
+  else
+    if [[ -z "${DOCKER_UNITS:-}" ]] && have systemctl && [[ -f "$sd/sf-image-updates.timer" ]]; then run systemctl disable --now --quiet sf-image-updates.timer || true; fi
+    run rm -f "$sd/sf-image-updates.timer" "$sd/sf-image-updates.service"
+  fi
   return 0
 }

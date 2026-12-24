@@ -94,6 +94,12 @@ echo "== a routed Jellyfin keeps its LAN address (published by the tunnel)"
 run_media MEDIA_ROUTES="jellyfin=proton" JELLYFIN_BIND=192.168.1.20 >/dev/null 2>&1 || bad "routed jellyfin run failed"
 grep -q 'ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc tunnel-proton)" && ok "tunnel publishes both addresses" || bad "routed jellyfin ports: $(svc tunnel-proton | grep ports)"
 
+echo "== pinning an app's image"
+run_media MEDIA_IMAGE_QBITTORRENT="lscr.io/linuxserver/qbittorrent:4.6.7" >/dev/null 2>&1 || bad "pinned run failed"
+grep -q 'image: lscr.io/linuxserver/qbittorrent:4.6.7' <<<"$(svc qbittorrent)" && grep -q 'image: lscr.io/linuxserver/sonarr:latest' <<<"$(svc sonarr)" && ok "MEDIA_IMAGE_QBITTORRENT pins qBittorrent, the rest unchanged" || bad "pin: $(svc qbittorrent | grep image)"
+set +e; run_media MEDIA_IMAGE_SONARR='x; rm -rf /' >/dev/null 2>&1; rc=$?; set -e
+[[ $rc -ne 0 ]] && ok "a malformed image name is refused" || bad "malformed image accepted"
+
 echo "== Navidrome (music for phones)"
 run_media MEDIA_SERVICES="jellyfin,lidarr,navidrome" NAVIDROME_BIND=192.168.1.20 >"$T/nd.log" 2>&1 || { bad "navidrome run failed"; tail "$T/nd.log"; }
 n="$(svc navidrome)"
