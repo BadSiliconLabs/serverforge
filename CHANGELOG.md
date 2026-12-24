@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0: hardware transcoding, alerts, library catalog, Navidrome, connections, home DNS, agents
 
 ### New: media extras
 - Disk-space guard (`MEDIA_MIN_FREE_GB`): pauses qBittorrent and SABnzbd before the media disk fills

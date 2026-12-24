@@ -20,7 +20,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## Release
 
-- [ ] Release 1.5.0: agent support (`--json`, AGENTS.md, skill), Jellyfin on the LAN, VPN tunnels per
+- [x] Release 1.5.0: agent support (`--json`, AGENTS.md, skill), Jellyfin on the LAN, VPN tunnels per
       app, the medialink fixes, and what is done from this list by then.
 - [ ] Decide the CI trigger policy (today: every push and PR). Options: PRs + tags + manual only.
 

@@ -33,10 +33,10 @@ run_test() { # name script [system]
 
 echo "=== lint"
 start=$SECONDS lint_ok=1
-for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links; do bash -n "$f" || lint_ok=0; done
+for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard; do bash -n "$f" || lint_ok=0; done
 if command -v zsh >/dev/null; then zsh -n anvil/anvil.zsh-theme || lint_ok=0; fi
 if command -v shellcheck >/dev/null; then
-  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links || lint_ok=0
+  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard || lint_ok=0
 else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
