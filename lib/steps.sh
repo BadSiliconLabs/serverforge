@@ -189,6 +189,14 @@ steps_links() {
   _s_emit "Connections" "$body"
 }
 
+steps_crowdsec() {
+  _s_emit "CrowdSec" "  - Who is banned now and why:  sudo cscli decisions list      What it sees:  sudo cscli metrics
+  - Banned yourself by mistake:  sudo cscli decisions delete --ip <your address>   (and add it to CROWDSEC_WHITELIST)
+  - Optional: a free account at app.crowdsec.net shows your alerts on a web console; enroll with the key it gives you:
+      sudo cscli console enroll <key>     then accept the machine there and:  sudo systemctl restart crowdsec
+"
+}
+
 steps_ddns() {
   local st
   st="$(sf-ddns --status 2>/dev/null)" || st=""

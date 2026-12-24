@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### New
+- `crowdsec` module: CrowdSec from its own signed repository with the firewall bouncer, SSH read from
+  the journal, `CROWDSEC_WHITELIST`, Docker's published ports guarded too (DOCKER-USER), its API moved
+  off qBittorrent's port. Replacing fail2ban: take it out of MODULES and this module switches it off.
+  Bans show in the daily digest and on the anvil screen.
+
 ## 1.7.1: qBittorrent follows the VPN's forwarded port; routed Jellyfin fixed
 
 ### New

@@ -142,6 +142,11 @@ if [[ "$MODE" == digest ]]; then
       banned="$(fail2ban-client status sshd 2>/dev/null | sed -n 's/.*Total banned:[[:space:]]*//p')"
       [[ -n "$banned" && "$banned" != 0 ]] && lines+=("fail2ban: $banned address(es) banned so far for SSH brute force")
     fi
+    if have cscli; then
+      # bans from attacks seen here (the community blocklist is counted apart: it is large, and not news)
+      local_bans="$(cscli decisions list -o json 2>/dev/null | jq '[.[]? | .decisions[]? | select(.origin == "crowdsec")] | length' 2>/dev/null)"
+      [[ -n "$local_bans" && "$local_bans" != 0 ]] && lines+=("crowdsec: $local_bans address(es) banned now for attacking this server")
+    fi
     [[ ${#PROB[@]} -gt 0 ]] && lines+=("still open: ${#PROB[@]} problem(s) (sudo sf-health --status)")
     if [[ ${#lines[@]} -gt 0 ]]; then printf '%s\n' "${lines[@]}" | "$NOTIFY" -t "daily digest" -p low -T newspaper; fi
     printf '%s\n' "$today" >"$STATE/digest-day"

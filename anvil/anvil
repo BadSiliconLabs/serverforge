@@ -140,6 +140,7 @@ f_security() {
   # ufw.service only shows active after a boot; ufw.conf says whether it is enforcing
   if grep -qs '^ENABLED=yes' "$R/etc/ufw/ufw.conf" || active firewalld; then parts+=("firewall on"); else parts+=("firewall off"); fi
   if active fail2ban; then parts+=("fail2ban on"); fi
+  if active crowdsec; then parts+=("crowdsec on"); fi
   if [[ -r "$R/etc/ssh/sshd_config.d/00-serverforge.conf" ]]; then parts+=("ssh hardened"); fi
   local IFS=,; printf '%s' "${parts[*]}" | sed "s/,/ ${SEP} /g"
 }

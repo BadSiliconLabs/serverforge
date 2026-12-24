@@ -58,6 +58,7 @@ run_test "backup (restic)"      tests/test_backup.sh
 run_test "dockerui (portainer)" tests/test_dockerui.sh
 run_test "drift"                tests/test_drift.sh
 run_test "ddns"                 tests/test_ddns.sh
+run_test "crowdsec"             tests/test_crowdsec.sh
 run_test "jellyfin discovery"   tests/test_jf_discovery.sh
 run_test "links (connections)"  tests/test_links.sh
 run_test "dns (adguard)"        tests/test_dns.sh
