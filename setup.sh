@@ -222,13 +222,30 @@ if [[ $SHOW_STATUS -eq 1 ]]; then
   health="" health_rc=0 links_out="" containers="" pending=()
   if have sf-health; then health="$(sf-health --status 2>/dev/null)"; health_rc=$?; fi
   if have sf-links && [[ -r /etc/serverforge/links/links.env ]]; then links_out="$(sf-links status 2>/dev/null)"; fi
-  if have docker; then containers="$(timeout 10 docker ps -a --format '{{.Names}}\t{{.Status}}' 2>/dev/null | sort)"; fi
+  # containers: name, status, version (the image's OCI label, else its tag), and whether a newer image
+  # for the same tag is already downloaded (sf-image-updates pulls them weekly; nothing is fetched here)
+  if have docker; then
+    declare -A img_id=()
+    while IFS=$'\t' read -r cn cs; do
+      [[ -n "$cn" ]] || continue
+      IFS=$'\t' read -r ref running ver < <(timeout 10 docker inspect -f '{{.Config.Image}}{{"\t"}}{{.Image}}{{"\t"}}{{index .Config.Labels "org.opencontainers.image.version"}}' "$cn" 2>/dev/null) || true
+      [[ -n "${ver:-}" ]] || { ver="${ref##*/}"; [[ "$ver" == *:* ]] && ver="${ver##*:}" || ver="latest"; }
+      upd=0
+      if [[ -n "${ref:-}" ]]; then
+        [[ -n "${img_id[$ref]+x}" ]] || img_id[$ref]="$(timeout 10 docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)"
+        [[ -n "${img_id[$ref]}" && -n "${running:-}" && "${img_id[$ref]}" != "$running" ]] && upd=1
+      fi
+      containers+="$cn"$'\t'"$cs"$'\t'"$ver"$'\t'"$upd"$'\t'"${ref:-}"$'\n'
+      ref="" running="" ver=""
+    done < <(timeout 10 docker ps -a --format '{{.Names}}\t{{.Status}}' 2>/dev/null | sort)
+    containers="${containers%$'\n'}"
+  fi
   for m in "${ALL_MODULES[@]}"; do [[ -s "$STEPS_DIR/$m.txt" ]] && pending+=("$m"); done
   last_run="$(stat -c %y /var/log/serverforge.log 2>/dev/null | cut -c1-16)" || last_run=""
   if [[ $JSON -eq 1 ]]; then
     problems=(); if [[ $health_rc -ne 0 ]]; then mapfile -t problems <<<"$health"; fi
     clist=""
-    while IFS=$'\t' read -r cn cs; do [[ -n "$cn" ]] && clist+="${clist:+,}{\"name\":$(json_str "$cn"),\"status\":$(json_str "$cs"),\"healthy\":$(json_bool "$([[ "$cs" == Up* && "$cs" != *unhealthy* ]] && echo 1)")}"; done <<<"$containers"
+    while IFS=$'\t' read -r cn cs cv cu cr; do [[ -n "$cn" ]] && clist+="${clist:+,}{\"name\":$(json_str "$cn"),\"status\":$(json_str "$cs"),\"healthy\":$(json_bool "$([[ "$cs" == Up* && "$cs" != *unhealthy* ]] && echo 1)"),\"image\":$(json_str "$cr"),\"version\":$(json_str "$cv"),\"update_ready\":$(json_bool "$cu")}"; done <<<"$containers"
     json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"host\":$(json_str "$host"),\"os\":$(json_str "$os"),\
 \"health\":{\"checked\":$(json_bool "$(have sf-health && echo 1)"),\"ok\":$(json_bool "$((health_rc == 0 ? 1 : 0))"),\"problems\":$(json_list "${problems[@]}")},\
 \"links\":$(json_str "$links_out"),\"containers\":[$clist],\"pending_steps\":$(json_list "${pending[@]}"),\
@@ -240,7 +257,13 @@ if [[ $SHOW_STATUS -eq 1 ]]; then
   echo; echo "== Health"
   if have sf-health; then [[ $health_rc -eq 0 ]] && echo "all good" || printf '%s\n' "$health"; else echo "(add the notify module for health checks)"; fi
   if [[ -n "$links_out" ]]; then echo; echo "== Connections"; printf '%s\n' "$links_out"; fi
-  if [[ -n "$containers" ]]; then echo; echo "== Containers"; printf '%s\n' "$containers" | column -t -s $'\t' 2>/dev/null || printf '%s\n' "$containers"; fi
+  if [[ -n "$containers" ]]; then
+    echo; echo "== Containers"
+    rows="$(while IFS=$'\t' read -r cn cs cv cu _; do printf '%s\t%s\t%s\t%s\n' "$cn" "$cs" "$cv" "$([[ "$cu" == 1 ]] && echo "update ready")"; done <<<"$containers")"
+    printf '%s\n' "$rows" | column -t -s $'\t' 2>/dev/null || printf '%s\n' "$rows"
+    n_upd="$(grep -c $'\t1\t' <<<"$containers" || true)"
+    [[ "$n_upd" -eq 0 ]] || echo "($n_upd newer image(s) already downloaded: re-run the app's module, e.g. sudo $0 -m media, to switch)"
+  fi
   echo; echo "== Manual steps"
   if [[ ${#pending[@]} -gt 0 ]]; then echo "pending for: ${pending[*]}  (sudo $0 --steps)"; else echo "none pending"; fi
   exit 0

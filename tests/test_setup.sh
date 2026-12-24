@@ -108,6 +108,24 @@ if command -v jq >/dev/null; then
   sc() { python3 "$HERE/schema/check.py" "$HERE/schema/$1.schema.json"; }
   sc report <"$T/dry.json" && sc report <"$T/fail.json" && sc report <"$T/refuse.json" && sc report <"$T/err.json" && ok "run reports match schema/report.schema.json" || bad "a run report does not match its schema"
   "$HERE/setup.sh" --status --json 2>/dev/null | sc status && ok "--status --json matches schema/status.schema.json" || bad "status does not match its schema"
+  # versions, and an update already downloaded (a stub docker: jellyfin runs an older image than its tag has now)
+  mkdir -p "$T/dk"; cat >"$T/dk/docker" <<'EOS'
+#!/bin/sh
+case "$*" in
+  "ps -a --format"*) printf 'media-jellyfin-1\tUp 2 hours\nmedia-sonarr-1\tUp 2 hours (healthy)\n' ;;
+  "inspect -f"*media-jellyfin-1) printf 'lscr.io/linuxserver/jellyfin:latest\tsha256:old\t10.10.7\n' ;;
+  "inspect -f"*media-sonarr-1) printf 'lscr.io/linuxserver/sonarr:4.0\tsha256:s1\t\n' ;;
+  *"image inspect"*jellyfin*) echo sha256:new ;;
+  *"image inspect"*sonarr*) echo sha256:s1 ;;
+esac
+EOS
+  chmod +x "$T/dk/docker"
+  PATH="$T/dk:$PATH" "$HERE/setup.sh" --status --json 2>/dev/null >"$T/st.json"
+  jq -e '(.containers | map({name, version, update_ready})) == [{"name":"media-jellyfin-1","version":"10.10.7","update_ready":true},{"name":"media-sonarr-1","version":"4.0","update_ready":false}]' "$T/st.json" >/dev/null \
+    && ok "--status: each app's version (label, else tag) and a newer image already downloaded" || bad "versions: $(jq -c .containers "$T/st.json")"
+  sc status <"$T/st.json" && ok "with versions, still matches the schema" || bad "status schema (versions)"
+  PATH="$T/dk:$PATH" "$HERE/setup.sh" --status 2>/dev/null >"$T/st.txt"
+  grep -q 'media-jellyfin-1 .*10.10.7 .*update ready' "$T/st.txt" && grep -q '1 newer image(s) already downloaded' "$T/st.txt" && ok "--status text: version column, update ready" || bad "status text: $(cat "$T/st.txt")"
   printf '%s' '{"serverforge":"1","ok":"yes","exit_code":0}' | sc report 2>/dev/null && bad "the checker accepts a wrong type" || ok "(the checker rejects a wrong type)"
   "$HERE/setup.sh" -V --json | jq -e '.serverforge | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' >/dev/null && ok "--version --json" || bad "--version --json"
 else

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- `--status` shows each app's version and marks the ones whose newer image is already downloaded
+  (`--json`: `image`, `version`, `update_ready` per container). Nothing is fetched to find out.
 - `media`: with `JELLYFIN_BIND="lan"`, the Jellyfin apps at home find the server by themselves: a
   small host service answers their udp/7359 broadcast (Docker does not pass broadcasts to a container)
   with Jellyfin's id and the LAN address; the port is open to that LAN only. Jellyfin is also named

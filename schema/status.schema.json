@@ -12,7 +12,10 @@
                "properties": {"checked": {"type": "boolean"}, "ok": {"type": "boolean"}, "problems": {"type": "array", "items": {"type": "string"}}}},
     "links": {"type": "string"},
     "containers": {"type": "array", "items": {"type": "object", "required": ["name", "status", "healthy"],
-                   "properties": {"name": {"type": "string"}, "status": {"type": "string"}, "healthy": {"type": "boolean"}}}},
+                   "properties": {"name": {"type": "string"}, "status": {"type": "string"}, "healthy": {"type": "boolean"},
+                                  "image": {"type": "string", "description": "the image reference it was started from"},
+                                  "version": {"type": "string", "description": "the image's OCI version label, else its tag"},
+                                  "update_ready": {"type": "boolean", "description": "a newer image for the same tag is already downloaded"}}}},
     "pending_steps": {"type": "array", "items": {"type": "string"}},
     "last_run": {"type": ["string", "null"]}
   }
