@@ -29,6 +29,27 @@ _dns_apps() {
   return 0
 }
 
+# _dns_cookie_ok DOMAIN : browsers accept a session cookie for it (not a public suffix, not one label).
+# home.arpa is on the public suffix list, so a login there could never be shared between the apps.
+_dns_cookie_ok() {
+  [[ "$1" == *.* ]] || return 1
+  case "${1,,}" in home.arpa|arpa|*.in-addr.arpa|*.ip6.arpa|co.uk|com|net|org|local) return 1 ;; esac
+  return 0
+}
+
+# _dns_sso_protect : the local names that get the single sign-on login (sso module): SSO_PROTECT, or
+# the browser-only admin pages this config runs. Empty when sso is not part of the config.
+_dns_sso_protect() {
+  local cm="${SF_CONFIG_MODULES:-}" mm="${MODULES:-}" a out="" apps=" "
+  [[ ",${cm// /},${mm// /}," == *",sso,"* ]] || return 0
+  if [[ -n "${SSO_PROTECT:-}" ]]; then printf '%s' "$SSO_PROTECT"; return 0; fi
+  while read -r a _; do apps+="$a "; done < <(_dns_apps)
+  for a in sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd dns portainer; do
+    if [[ "$apps" == *" $a "* ]]; then out+="${out:+ }$a"; fi
+  done
+  printf '%s' "$out"
+}
+
 module_dns() {
   cfg MEDIA_CONFIG_ROOT "/srv/appdata"
   cfg DNS_DIR "$MEDIA_CONFIG_ROOT/adguard"
@@ -39,6 +60,9 @@ module_dns() {
   cfg LOCAL_HTTPS "no"
   local docker="${DNS_DOCKER:-docker}" etc="${DNS_ETC:-/etc/serverforge/dns}"
   valid_hostname "$DNS_DOMAIN" || die "DNS_DOMAIN '$DNS_DOMAIN' is not a valid domain"
+  if [[ -n "$(_dns_sso_protect)" ]] && ! _dns_cookie_ok "$DNS_DOMAIN"; then
+    die "the sso module needs a home domain browsers accept cookies for; '$DNS_DOMAIN' is not one. Set DNS_DOMAIN to e.g. \"home.lan\" or \"$(hostname -s 2>/dev/null || echo myhouse).home.arpa\""
+  fi
   [[ "$DNS_UI_PORT" =~ ^[0-9]+$ ]] || die "DNS_UI_PORT must be a number"
 
   # where to answer: the LAN address, plus the VPN's
@@ -98,10 +122,10 @@ EOF
   http_req POST "$api/control/dns_config" "$hdr" "$(jq -nc --argjson u "$up" '{upstream_dns: $u, bootstrap_dns: ["9.9.9.9", "1.1.1.1"]}')" >/dev/null \
     || { warn "AdGuard Home: could not set the upstream servers (log in with the password in $etc/admin-password?)"; rm -f "$hdr"; return 1; }
   # ---- local names: <app>.<domain> -> this server (ours are rewritten every run, others are kept)
-  local have want name port fails=0
+  local have want name port fails=0 wanted=()
   have="$(http_req GET "$api/control/rewrite/list" "$hdr")" || { rm -f "$hdr"; return 1; }
   while read -r name port; do
-    want="$name.$DNS_DOMAIN"
+    want="$name.$DNS_DOMAIN"; wanted+=("$want")
     if ! jq -e --arg d "$want" --arg a "$lan" 'any(.[]; .domain == $d and .answer == $a)' <<<"$have" >/dev/null; then
       # an old answer for the same name (the address changed) goes first
       jq -c --arg d "$want" '.[] | select(.domain == $d)' <<<"$have" | while read -r old; do
@@ -110,22 +134,49 @@ EOF
       http_req POST "$api/control/rewrite/add" "$hdr" "$(jq -nc --arg d "$want" --arg a "$lan" '{domain: $d, answer: $a}')" >/dev/null \
         && log "local name: $want -> $lan" || fails=$((fails + 1))
     fi
-  done < <(_dns_apps; [[ "$LOCAL_HTTPS" == yes ]] && echo "ca 0")
+  done < <(_dns_apps; [[ "$LOCAL_HTTPS" == yes ]] && echo "ca 0"; [[ -n "$(_dns_sso_protect)" ]] && echo "auth 9091")
+  # names this module made earlier and no longer wants (an app removed, DNS_DOMAIN changed) go away;
+  # rewrites you made yourself are never in this list
+  local old_name
+  if [[ -f "$etc/names" ]]; then
+    while read -r old_name; do
+      [[ -n "$old_name" && " ${wanted[*]} " != *" $old_name "* ]] || continue
+      jq -c --arg d "$old_name" '.[] | select(.domain == $d)' <<<"$have" | while read -r old; do
+        http_req POST "$api/control/rewrite/delete" "$hdr" "$old" >/dev/null && log "local name removed: $old_name"
+      done
+    done <"$etc/names"
+  fi
+  printf '%s\n' "${wanted[@]}" >"$etc/names"
   rm -f "$hdr"
 
   # ---- HTTPS at home: Caddy, certificates from its local authority
   if [[ "$LOCAL_HTTPS" == yes ]]; then
     have caddy || [[ -n "${CADDY_DIR:-}" ]] || { warn "LOCAL_HTTPS needs the caddy module"; return 1; }
     local sites="# managed by serverforge (dns): HTTPS for the local names, certificates from Caddy's own authority
-"
+" protect auth=""
+    protect=" $(_dns_sso_protect) "
     while read -r name port; do
+      # pages behind the single sign-on ask Authelia first (sso module)
+      [[ "$protect" == *" $name "* ]] && auth="
+	forward_auth 127.0.0.1:9091 {
+		uri /api/authz/forward-auth
+		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+	}" || auth=""
       sites+="
 $name.$DNS_DOMAIN {
-	tls internal
+	tls internal$auth
 	reverse_proxy 127.0.0.1:$port
 }
 "
     done < <(_dns_apps)
+    if [[ "$protect" != "  " ]]; then
+      sites+="
+auth.$DNS_DOMAIN {
+	tls internal
+	reverse_proxy 127.0.0.1:9091
+}
+"
+    fi
     # the root certificate, for installing on your devices (it is public; plain HTTP on purpose)
     sites+="
 http://ca.$DNS_DOMAIN {

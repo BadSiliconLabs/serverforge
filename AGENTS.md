@@ -128,6 +128,7 @@ asking.
   `/etc/serverforge/dockerui/credentials.env`, `/etc/restic/password`.
 - WireGuard client configs (`/etc/wireguard/clients/*.conf`) are private keys: hand them over only
   the way the user asks.
+- Single sign-on accounts: `/etc/serverforge/sso/passwords.env`; AdGuard's admin: `/etc/serverforge/dns/admin-password`.
 - Alert channels (`NOTIFY_*`: ntfy token, Telegram bot token, SMTP password) live in `config.env`
   and end up in `/etc/serverforge/notify/notify.env` and `/etc/msmtprc` (root-only).
 - VPN provider credentials for `MEDIA_ROUTES` go in `/etc/serverforge/tunnels/<name>.env` (root-only).

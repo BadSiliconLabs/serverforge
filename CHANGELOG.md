@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### New
+- `sso` module: one Authelia login in front of the browser-only admin pages at their local names
+  (Caddy forward_auth), accounts with generated passwords, optional TOTP. Verified on the VM: redirect
+  to the portal, login, the page behind it; Jellyfin left open for its apps.
+- `dns`: names it made and no longer needs (an app removed, `DNS_DOMAIN` changed) are removed.
 - `setup.sh --status` (and `--status --json`): one look at the server: system summary, open health
   problems, connections, containers and their health, pending manual steps.
 

@@ -100,4 +100,14 @@ grep -q '^http://ca.home {' "$f" && grep -q 'rewrite \* /root.crt' "$f" && ok "r
 run_dns >/dev/null 2>&1
 [[ ! -e "$f" ]] && ok "LOCAL_HTTPS off again: the sites are removed" || bad "sites kept"
 
+echo "== with single sign-on (sso module)"
+run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home.lan SF_CONFIG_MODULES="base,media,photos,sso,dns" >"$T/r5.log" 2>&1 || { bad "sso run failed"; tail "$T/r5.log"; }
+sonarr_site="$(sed -n '/^sonarr.home.lan {/,/^}/p' "$f")"; jf_site="$(sed -n '/^jellyfin.home.lan {/,/^}/p' "$f")"
+grep -q 'forward_auth 127.0.0.1:9091' <<<"$sonarr_site" && grep -q 'uri /api/authz/forward-auth' <<<"$sonarr_site" && ok "sonarr asks Authelia first" || bad "sonarr site: $sonarr_site"
+! grep -q forward_auth <<<"$jf_site" && ok "jellyfin does not (its apps)" || bad "jellyfin behind sso"
+grep -q '^auth.home.lan {' "$f" && [[ "$(st '[.rewrites[] | select(.domain == "auth.home.lan")] | length')" == 1 ]] && ok "login portal auth.home.lan, with its name" || bad "auth site/name"
+[[ "$(st '[.rewrites[] | select(.domain | endswith(".home"))] | length')" == 0 ]] && ok "names under the old domain removed (DNS_DOMAIN changed)" || bad "stale names: $(st '[.rewrites[].domain]')"
+set +e; run_dns LOCAL_HTTPS=yes SF_CONFIG_MODULES="media,sso,dns" >"$T/r6.log" 2>&1; rc=$?; set -e
+[[ $rc -ne 0 ]] && grep -q "browsers accept cookies for" "$T/r6.log" && ok "sso with home.arpa refused up front" || bad "home.arpa + sso accepted"
+
 [[ $fail -eq 0 ]] && echo "DNS TESTS PASSED" || { echo "DNS TESTS FAILED"; exit 1; }

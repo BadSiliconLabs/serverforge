@@ -120,6 +120,15 @@ steps_anvil() {
   _s_emit "Anvil" "$body"
 }
 
+steps_sso() {
+  local d="${SSO_DOMAIN:-${DNS_DOMAIN:-home.arpa}}"
+  _s_emit "Single sign-on" "  - One login for the admin pages: https://auth.$d . Your accounts and passwords:  sudo cat /etc/serverforge/sso/passwords.env
+    (the *arr apps then show their own login too: their generated login is in /etc/serverforge/media/credentials.env)
+$( [[ "${SSO_2FA:-no}" == yes ]] && echo "  - Two factors: the first login asks you to register a TOTP app; the link is written to
+    ${SSO_DIR:-/srv/appdata/authelia}/config/notification.txt (sudo cat it), as there is no mail server.")
+"
+}
+
 steps_dns() {
   local ip d="${DNS_DOMAIN:-home.arpa}" body
   ip="$(server_ip)"
