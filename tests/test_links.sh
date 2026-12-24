@@ -92,7 +92,7 @@ run_links() (
   . "$HERE/modules/links.sh"
   module_links
 )
-run_links NET_LINKS="lan=wlan0 wan=eth0" EXPOSE_jellyfin="lan wan" EXPOSE_navidrome="lan" >"$T/m1.log" 2>&1 || { bad "module run failed"; tail "$T/m1.log"; }
+set +e; run_links NET_LINKS="lan=wlan0 wan=eth0" EXPOSE_jellyfin="lan wan" EXPOSE_navidrome="lan" >"$T/m1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "module run failed"; tail "$T/m1.log"; }
 # shellcheck disable=SC1091
 ( . "$R/etc/serverforge/links/links.env"; [[ "$LINKS" == "lan=wlan0 wan=eth0" && " $EXPOSE " == *" jellyfin=8096:lan,wan "* && " $EXPOSE " == *" navidrome=4533:lan "* ]] ) && ok "links.env: links and exposed apps" || bad "links.env: $(cat "$R/etc/serverforge/links/links.env")"
 grep -qx 'Before=docker.service' "$R/etc/systemd/system/sf-links.service" && grep -q 'ExecStart=/usr/local/sbin/sf-links watch' "$R/etc/systemd/system/sf-links.service" && ok "service starts before Docker" || bad "unit"
@@ -121,7 +121,7 @@ run_media() (
   . "$HERE/modules/media.sh"
   module_media
 )
-run_media MEDIA_SERVICES="jellyfin,sonarr,navidrome" EXPOSE_jellyfin="lan wan" >"$T/med.log" 2>&1 || { bad "media run failed"; tail "$T/med.log"; }
+set +e; run_media MEDIA_SERVICES="jellyfin,sonarr,navidrome" EXPOSE_jellyfin="lan wan" >"$T/med.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "media run failed"; tail "$T/med.log"; }
 C="$T/appdata/stack/compose.yaml"
 grep -q 'ports: \["0.0.0.0:8096:8096"\]' <<<"$(grep -A4 '^  jellyfin:' "$C")" && ok "Jellyfin on every IPv4 address (filtered per link), not on IPv6" || bad "jellyfin ports: $(grep -A4 '^  jellyfin:' "$C")"
 grep -q 'ports: \["127.0.0.1:8989:8989"\]' <<<"$(grep -A4 '^  sonarr:' "$C")" && ok "apps that are not exposed stay on localhost" || bad "sonarr exposed"
@@ -130,7 +130,7 @@ set +e; run_media MEDIA_SERVICES="jellyfin" EXPOSE_jellyfin="lan" MEDIA_LINKS_EN
 [[ $rc -ne 0 ]] && grep -q "has not set up its filter" "$T/med2.log" && ok "no filter for it: refused instead of opening the port" || bad "opened without the filter (rc=$rc)"
 mkdir -p "$T/tunnels"; printf 'VPN_SERVICE_PROVIDER=custom\n' >"$T/tunnels/home.env"
 printf 'LINKS="lan=wlan0"\nEXPOSE="sabnzbd=8085:lan"\n' >"$T/sab.env"
-run_media MEDIA_SERVICES="sabnzbd" MEDIA_ROUTES="sabnzbd=home" EXPOSE_sabnzbd="lan" MEDIA_LINKS_ENV="$T/sab.env" >/dev/null 2>&1 || bad "routed+exposed run failed"
+set +e; run_media MEDIA_SERVICES="sabnzbd" MEDIA_ROUTES="sabnzbd=home" EXPOSE_sabnzbd="lan" MEDIA_LINKS_ENV="$T/sab.env" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "routed+exposed run failed"
 grep -q 'ports: \["0.0.0.0:8085:8080"\]' <<<"$(grep -A12 '^  tunnel-home:' "$C")" && ok "a routed app is exposed through its tunnel, port mapping kept" || bad "tunnel ports: $(grep -A12 '^  tunnel-home:' "$C" | grep ports)"
 
 [[ $fail -eq 0 ]] && echo "LINKS TESTS PASSED" || { echo "LINKS TESTS FAILED"; exit 1; }

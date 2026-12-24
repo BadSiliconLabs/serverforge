@@ -118,7 +118,7 @@ run_notify() (
   . "$HERE/modules/notify.sh"
   module_notify
 )
-run_notify >"$T/m1.log" 2>&1 || { bad "module run failed"; tail "$T/m1.log"; }
+set +e; run_notify >"$T/m1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "module run failed"; tail "$T/m1.log"; }
 [[ -x "$R/usr/local/sbin/sf-notify" && -x "$R/usr/local/sbin/sf-health" ]] && ok "sf-notify and sf-health installed" || bad "scripts missing"
 [[ "$(stat -c %a "$R/etc/serverforge/notify/notify.env")" == 600 && "$(stat -c %a "$R/etc/serverforge/notify")" == 700 ]] && ok "channels file root-only" || bad "notify.env permissions"
 [[ "$(stat -c %a "$R/etc/msmtprc")" == 600 ]] && grep -qx 'host smtp.example.com' "$R/etc/msmtprc" && grep -qx 'tls_starttls on' "$R/etc/msmtprc" \

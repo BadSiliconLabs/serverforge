@@ -24,7 +24,7 @@ run_ups() (
   . "$HERE/modules/ups.sh"
   module_ups
 )
-run_ups >"$T/r1.log" 2>&1 || { bad "run failed"; tail "$T/r1.log"; }
+set +e; run_ups >"$T/r1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "run failed"; tail "$T/r1.log"; }
 grep -qx 'MODE=standalone' "$T/nut/nut.conf" && grep -qx 'LISTEN 127.0.0.1 3493' "$T/nut/upsd.conf" && ok "standalone, upsd on localhost only" || bad "nut.conf/upsd.conf"
 grep -qx '  driver = usbhid-ups' "$T/nut/ups.conf" && grep -qx '  port = auto' "$T/nut/ups.conf" && ok "usbhid-ups on auto (most USB UPSes)" || bad "ups.conf"
 for f in upsd.users upsmon.conf; do [[ "$(stat -c %a "$T/nut/$f")" == 640 ]] || bad "$f mode"; done; ok "password files 0640"

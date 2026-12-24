@@ -62,7 +62,7 @@ set +e; run_pool POOL_DISKS="$T/dev/sdb" >"$T/r3.log" 2>&1; rc=$?; set -e
 rm -f "$T/sdb-mounted"
 
 echo "== a pool of a disk with data, a blank disk, and parity"
-run_pool POOL_DISKS="$T/dev/sdb $T/dev/sdc" POOL_PARITY="$T/dev/sdd" POOL_FORMAT=yes >"$T/r4.log" 2>&1 || { bad "pool run failed"; tail "$T/r4.log"; }
+set +e; run_pool POOL_DISKS="$T/dev/sdb $T/dev/sdc" POOL_PARITY="$T/dev/sdd" POOL_FORMAT=yes >"$T/r4.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "pool run failed"; tail "$T/r4.log"; }
 grep -q "sdb already has a ext4 filesystem: used as it is" "$T/r4.log" && ! grep -q "mkfs.ext4.*sdb" "$T/calls.log" && ok "the disk with data is kept as it is" || bad "data disk formatted?"
 grep -q "mkfs.ext4 -q -m 0 -L sf-data2 $T/dev/sdc" "$T/calls.log" && grep -q "mkfs.ext4 -q -m 0 -L sf-parity1 $T/dev/sdd" "$T/calls.log" && ok "blank disks formatted (POOL_FORMAT=yes), labelled" || bad "mkfs calls: $(cat "$T/calls.log")"
 grep -qx 'UUID=uuid-sdb /mnt/sf-data1 ext4 defaults,nofail,noatime 0 2' "$T/fstab" && grep -qx 'UUID=uuid-sdd /mnt/sf-parity1 ext4 defaults,nofail,noatime 0 2' "$T/fstab" \

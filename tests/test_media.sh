@@ -44,14 +44,14 @@ validate() {
 }
 
 echo "== default: everything on localhost, nothing routed"
-run_media >"$T/run1.log" 2>&1 || { bad "default run failed"; tail "$T/run1.log"; }
+set +e; run_media >"$T/run1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "default run failed"; tail "$T/run1.log"; }
 grep -qx "    hostname: $(hostname -s)" <<<"$(svc jellyfin)" && ok "Jellyfin named after the server (what the apps show)" || bad "jellyfin hostname"
 grep -qx '    ports: \["127.0.0.1:8096:8096"\]' <<<"$(svc jellyfin)" && ok "Jellyfin on 127.0.0.1 only" || bad "jellyfin ports: $(svc jellyfin | grep ports)"
 ! grep -q 'tunnel-\|network_mode' "$C" && ok "no tunnels" || bad "tunnel without a route"
 validate "default"
 
 echo "== JELLYFIN_BIND: TVs and phones on the LAN"
-run_media JELLYFIN_BIND=192.168.1.20 >"$T/run2.log" 2>&1 || { bad "LAN run failed"; tail "$T/run2.log"; }
+set +e; run_media JELLYFIN_BIND=192.168.1.20 >"$T/run2.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "LAN run failed"; tail "$T/run2.log"; }
 grep -qx '    ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc jellyfin)" && ok "Jellyfin on localhost and the LAN address" || bad "jellyfin ports: $(svc jellyfin | grep ports)"
 grep -qx '    ports: \["127.0.0.1:8989:8989"\]' <<<"$(svc sonarr)" && ok "the other apps stay on localhost" || bad "sonarr ports"
 grep -q "Jellyfin also at http://192.168.1.20:8096" "$T/run2.log" && ok "says where to find it" || bad "no address in the log"
@@ -74,7 +74,7 @@ set +e; run_media JELLYFIN_BIND=0.0.0.0 >"$T/run3.log" 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && grep -q "internet" "$T/run3.log" && ok "0.0.0.0 refused (Docker would bypass the firewall)" || bad "0.0.0.0 accepted"
 
 echo "== JELLYFIN_DOMAIN: HTTPS through Caddy"
-run_media JELLYFIN_DOMAIN=watch.example.com >"$T/run4.log" 2>&1 || { bad "domain run failed"; tail "$T/run4.log"; }
+set +e; run_media JELLYFIN_DOMAIN=watch.example.com >"$T/run4.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "domain run failed"; tail "$T/run4.log"; }
 grep -q 'reverse_proxy 127.0.0.1:8096' "$T/caddy/conf.d/jellyfin.caddy" 2>/dev/null && grep -q '^watch.example.com {' "$T/caddy/conf.d/jellyfin.caddy" && ok "Caddy site for the domain" || bad "no Caddy site"
 run_media >"$T/run5.log" 2>&1 || true
 [[ ! -e "$T/caddy/conf.d/jellyfin.caddy" ]] && ok "site removed again when the domain is unset" || bad "stale Caddy site"
@@ -89,7 +89,7 @@ cmp -s "$C" "$T/before.yaml" && ! grep -q "up -d" "$T/docker.log" && ok "compose
 echo "== routes: qbittorrent through 'proton', sonarr through 'home'"
 printf 'VPN_SERVICE_PROVIDER=protonvpn\nVPN_TYPE=wireguard\nWIREGUARD_PRIVATE_KEY=x\n' >"$T/tunnels/proton.env"
 printf 'VPN_SERVICE_PROVIDER=custom\nVPN_TYPE=wireguard\n' >"$T/tunnels/home.env"
-run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home prowlarr=direct" >"$T/run7.log" 2>&1 || { bad "routed run failed"; tail "$T/run7.log"; }
+set +e; run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home prowlarr=direct" >"$T/run7.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "routed run failed"; tail "$T/run7.log"; }
 q="$(svc qbittorrent)"
 grep -q 'network_mode: "service:tunnel-proton"' <<<"$q" && ! grep -q 'ports:' <<<"$q" && ok "qbittorrent shares the tunnel's network, no ports of its own" || bad "qbittorrent: $q"
 grep -q 'condition: service_healthy' <<<"$q" && grep -q 'restart: true' <<<"$q" && ok "starts after the tunnel is up, restarts with it" || bad "depends_on"
@@ -100,7 +100,7 @@ grep -q "$A:/gluetun/auth/config.toml:ro" <<<"$p" && grep -qx 'routes = \["GET /
 grep -q 'image: qmcgaw/gluetun:v' <<<"$p" && grep -q 'cap_add: \[NET_ADMIN\]' <<<"$p" && grep -q "env_file: \[\"$T/tunnels/proton.env\"\]" <<<"$p" && ok "tunnel: pinned gluetun, NET_ADMIN, its settings file" || bad "tunnel-proton: $p"
 ! grep -q 'VPN_PORT_FORWARDING_UP_COMMAND' "$C" && ok "no port forwarding asked: no port command" || bad "port command without forwarding"
 printf 'VPN_SERVICE_PROVIDER=protonvpn\nVPN_TYPE=wireguard\nWIREGUARD_PRIVATE_KEY=x\nVPN_PORT_FORWARDING=on\n' >"$T/tunnels/proton.env"
-run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home" >/dev/null 2>&1 || bad "port forwarding run failed"
+set +e; run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "port forwarding run failed"
 pp="$(svc tunnel-proton)"; ph="$(svc tunnel-home)"
 grep -q 'VPN_PORT_FORWARDING_UP_COMMAND: "/bin/sh /gluetun/sf-qbit-port.sh up {{PORT}} {{VPN_INTERFACE}}"' <<<"$pp" && grep -q 'VPN_PORT_FORWARDING_DOWN_COMMAND: "/bin/sh /gluetun/sf-qbit-port.sh down"' <<<"$pp" && grep -q "$T/appdata/stack/qbit-port.sh:/gluetun/sf-qbit-port.sh:ro" <<<"$pp" \
   && ! grep -q PORT_FORWARDING_UP <<<"$ph" && ok "forwarded port: the tunnel qBittorrent uses sets its listening port (only that one)" || bad "pf: $pp"
@@ -112,7 +112,7 @@ PATH="$T/pfbin:$PATH" sh "$T/appdata/stack/qbit-port.sh" down >/dev/null
 grep -q 'listen_port":0,"current_network_interface":"lo"' "$T/wget.log" && ok "down: port reset (qBittorrent takes it again after a reconnect)" || bad "down: $(tail -1 "$T/wget.log")"
 set +e; sh "$T/appdata/stack/qbit-port.sh" up "" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -ne 0 ]] && ok "no port: refused" || bad "empty port accepted"
 printf 'VPN_SERVICE_PROVIDER=protonvpn\nVPN_TYPE=wireguard\nWIREGUARD_PRIVATE_KEY=x\n' >"$T/tunnels/proton.env"
-run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home" >"$T/pf-off.log" 2>&1 || { bad "run after port forwarding off failed"; tail -5 "$T/pf-off.log"; }
+set +e; run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home" >"$T/pf-off.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "run after port forwarding off failed"; tail -5 "$T/pf-off.log"; }
 grep -q 'ports: \["127.0.0.1:8080:8080"\]' <<<"$p" && grep -q 'aliases: \[qbittorrent\]' <<<"$p" && grep -q 'FIREWALL_INPUT_PORTS: "8080"' <<<"$p" \
   && ok "tunnel publishes qBittorrent's UI and answers to its name (the *arrs still reach qbittorrent:8080)" || bad "tunnel ports/alias: $p"
 grep -q 'network_mode: "service:tunnel-home"' <<<"$(svc sonarr)" && grep -q 'aliases: \[sonarr\]' <<<"$(svc tunnel-home)" && ok "a second tunnel for another app" || bad "tunnel-home"
@@ -121,7 +121,7 @@ grep -q "qbittorrent goes out through tunnel 'proton'" "$T/run7.log" && ok "the 
 grep -q "up -d --remove-orphans" "$T/docker.log" && ok "old containers removed when routes change" || bad "no --remove-orphans"
 validate "routed"
 cp "$C" "$T/routed.yaml"
-run_media MEDIA_ROUTES="sonarr=home qbittorrent=proton" >"$T/order.log" 2>&1 || { bad "reordered routes run failed"; tail -5 "$T/order.log"; }
+set +e; run_media MEDIA_ROUTES="sonarr=home qbittorrent=proton" >"$T/order.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "reordered routes run failed"; tail -5 "$T/order.log"; }
 cmp -s "$C" "$T/routed.yaml" && ok "same routes in another order: same file (no needless restarts)" || bad "file changed with the order"
 
 echo "== a routed Jellyfin keeps its LAN address (published by the tunnel)"
@@ -131,13 +131,13 @@ set +e; run_media MEDIA_ROUTES="jellyfin=proton" JELLYFIN_BIND=192.168.1.20 >"$T
 grep -q 'ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc tunnel-proton)" && ok "tunnel publishes both addresses" || bad "routed jellyfin ports: $(svc tunnel-proton | grep ports)"
 
 echo "== pinning an app's image"
-run_media MEDIA_IMAGE_QBITTORRENT="lscr.io/linuxserver/qbittorrent:4.6.7" >/dev/null 2>&1 || bad "pinned run failed"
+set +e; run_media MEDIA_IMAGE_QBITTORRENT="lscr.io/linuxserver/qbittorrent:4.6.7" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "pinned run failed"
 grep -q 'image: lscr.io/linuxserver/qbittorrent:4.6.7' <<<"$(svc qbittorrent)" && grep -q 'image: lscr.io/linuxserver/sonarr:latest' <<<"$(svc sonarr)" && ok "MEDIA_IMAGE_QBITTORRENT pins qBittorrent, the rest unchanged" || bad "pin: $(svc qbittorrent | grep image)"
 set +e; run_media MEDIA_IMAGE_SONARR='x; rm -rf /' >/dev/null 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && ok "a malformed image name is refused" || bad "malformed image accepted"
 
 echo "== Navidrome (music for phones)"
-run_media MEDIA_SERVICES="jellyfin,lidarr,navidrome" NAVIDROME_BIND=192.168.1.20 >"$T/nd.log" 2>&1 || { bad "navidrome run failed"; tail "$T/nd.log"; }
+set +e; run_media MEDIA_SERVICES="jellyfin,lidarr,navidrome" NAVIDROME_BIND=192.168.1.20 >"$T/nd.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "navidrome run failed"; tail "$T/nd.log"; }
 n="$(svc navidrome)"
 grep -q "user: \"$(id -u):$(id -g)\"" <<<"$n" && grep -q "      - $T/media/music:/music:ro" <<<"$n" && ok "runs as the media user, music read-only" || bad "navidrome: $n"
 grep -q 'ports: \["127.0.0.1:4533:4533", "192.168.1.20:4533:4533"\]' <<<"$n" && ok "on localhost and the LAN address" || bad "navidrome ports"
@@ -149,18 +149,18 @@ run_media >/dev/null 2>&1
 [[ ! -e "$T/caddy/conf.d/navidrome.caddy" ]] && ok "site removed with Navidrome" || bad "stale navidrome site"
 
 echo "== Unpackerr and Audiobookshelf"
-run_media MEDIA_SERVICES="jellyfin,sonarr,unpackerr,audiobookshelf" >"$T/ua.log" 2>&1 || { bad "run failed"; tail "$T/ua.log"; }
+set +e; run_media MEDIA_SERVICES="jellyfin,sonarr,unpackerr,audiobookshelf" >"$T/ua.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "run failed"; tail "$T/ua.log"; }
 [[ "$(stat -c %a "$T/appdata/unpackerr/unpackerr.env" 2>/dev/null)" == 600 ]] && grep -q "env_file: \[\"$T/appdata/unpackerr/unpackerr.env\"\]" <<<"$(svc unpackerr)" \
   && ok "unpackerr: a root-only settings file for its keys (medialink fills it in)" || bad "unpackerr: $(svc unpackerr)"
 grep -q 'ports: \["127.0.0.1:13378:80"\]' <<<"$(svc audiobookshelf)" && grep -q "      - $T/media/audiobooks:/audiobooks" <<<"$(svc audiobookshelf)" && [[ -d "$T/media/podcasts" ]] \
   && ok "audiobookshelf: localhost port, audiobooks and podcasts folders" || bad "audiobookshelf: $(svc audiobookshelf)"
 validate "with Unpackerr and Audiobookshelf"
-run_media MEDIA_SERVICES="jellyfin,audiobookshelf" MEDIA_ROUTES="audiobookshelf=proton" >/dev/null 2>&1 || bad "routed audiobookshelf run failed"
+set +e; run_media MEDIA_SERVICES="jellyfin,audiobookshelf" MEDIA_ROUTES="audiobookshelf=proton" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "routed audiobookshelf run failed"
 grep -q 'ports: \["127.0.0.1:13378:80"\]' <<<"$(svc tunnel-proton)" && ok "a routed audiobookshelf keeps its 13378:80 mapping" || bad "routed abs ports: $(svc tunnel-proton | grep ports)"
 
 echo "== medialib installed: the *arr apps get its hook"
 mkdir -p "$T/appdata/medialib" && printf '#!/bin/sh\n' >"$T/appdata/medialib/hook.sh"
-run_media >/dev/null 2>&1 || bad "run with medialib failed"
+set +e; run_media >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "run with medialib failed"
 grep -q "      - $T/appdata/medialib/hook.sh:/medialib-hook.sh:ro" <<<"$(svc sonarr)" && ok "hook mounted into Sonarr" || bad "no hook in sonarr"
 ! grep -q "medialib-hook" <<<"$(svc jellyfin)$(svc qbittorrent)" && ok "only the *arr apps get it" || bad "hook mounted elsewhere"
 validate "with the medialib hook"

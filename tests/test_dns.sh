@@ -67,7 +67,7 @@ run_dns() (
 )
 
 echo "== first run"
-run_dns >"$T/r1.log" 2>&1 || { bad "first run failed"; tail "$T/r1.log"; }
+set +e; run_dns >"$T/r1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "first run failed"; tail "$T/r1.log"; }
 [[ "$(st .configured)" == true && "$(st .user)" == admin && "$(st .pw)" == "$(cat "$T/etc/admin-password")" ]] && ok "admin created with a generated password (root-only file)" || bad "setup: $(cat "$T/state.json")"
 [[ "$(stat -c %a "$T/etc/admin-password")" == 600 ]] && ok "password file 0600" || bad "password mode"
 [[ "$(st '.dns.upstream_dns | join(" ")')" == "https://dns.quad9.net/dns-query https://cloudflare-dns.com/dns-query" ]] && ok "encrypted upstreams (DNS-over-HTTPS)" || bad "upstreams: $(st .dns)"
@@ -80,7 +80,7 @@ done
 [[ "$(st '[.rewrites[] | select(.domain == "nas.example")] | length')" == 1 ]] && ok "your own rewrites are kept" || bad "own rewrite lost"
 grep -q 'ports: \["192.168.1.20:53:53/udp", "192.168.1.20:53:53/tcp", "127.0.0.1:3000:3000"\]' "$T/adguard/compose.yaml" && ok "DNS on the LAN address only, admin UI on localhost" || bad "compose ports: $(grep ports "$T/adguard/compose.yaml")"
 adds="$(st .adds)"
-run_dns >/dev/null 2>&1 || bad "second run failed"
+set +e; run_dns >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "second run failed"
 [[ "$(st .adds)" == "$adds" ]] && ok "second run: nothing added again" || bad "names added twice"
 LANIP=192.168.1.77 run_dns >/dev/null 2>&1 || bad "new address run failed"
 [[ "$(st '[.rewrites[] | select(.domain == "jellyfin.home.arpa")] | map(.answer)')" == '[
@@ -88,16 +88,16 @@ LANIP=192.168.1.77 run_dns >/dev/null 2>&1 || bad "new address run failed"
 ]' ]] && ok "a new server address moves the names (old answers removed)" || bad "names after move: $(st '.rewrites')"
 
 echo "== names follow the config, also when -m runs only dns"
-run_dns MODULES="dns" SF_CONFIG_MODULES="base,media,dns" MEDIA_SERVICES="jellyfin,radarr" >/dev/null 2>&1 || bad "-m dns run failed"
+set +e; run_dns MODULES="dns" SF_CONFIG_MODULES="base,media,dns" MEDIA_SERVICES="jellyfin,radarr" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "-m dns run failed"
 [[ "$(st '[.rewrites[] | select(.domain == "radarr.home.arpa")] | length')" == 1 ]] && ok "radarr named from the config's modules" || bad "-m dns lost the media apps"
 
 echo "== HTTPS at home"
-run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home >"$T/r4.log" 2>&1 || { bad "LOCAL_HTTPS run failed"; tail "$T/r4.log"; }
+set +e; run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home >"$T/r4.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "LOCAL_HTTPS run failed"; tail "$T/r4.log"; }
 f="$T/caddy/conf.d/local-names.caddy"
 grep -q '^jellyfin.home {' "$f" && grep -q 'tls internal' "$f" && grep -q 'reverse_proxy 127.0.0.1:8096' "$f" && ok "Caddy: jellyfin.home over HTTPS, local certificate" || bad "caddy site: $(cat "$f" 2>/dev/null)"
 grep -q '^http://ca.home {' "$f" && grep -q 'rewrite \* /root.crt' "$f" && ok "root certificate offered at http://ca.home" || bad "ca site"
 [[ "$(st '[.rewrites[] | select(.domain == "ca.home")] | length')" == 1 ]] && ok "ca.home resolves" || bad "no ca name"
-run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home SF_CONFIG_MODULES="base,media,dashboard,dns" DNS_DASH_SECRET="$T/dash/proxy_secret" >"$T/r4d.log" 2>&1 || { bad "dashboard name run failed"; tail "$T/r4d.log"; }
+set +e; run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home SF_CONFIG_MODULES="base,media,dashboard,dns" DNS_DASH_SECRET="$T/dash/proxy_secret" >"$T/r4d.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "dashboard name run failed"; tail "$T/r4d.log"; }
 dsite="$(sed -n '/^dashboard.home {/,/^}/p' "$f")"
 grep -q 'reverse_proxy 127.0.0.1:8880 {' <<<"$dsite" && grep -q "header_up X-Serverforge-Proxy \"$(cat "$T/dash/proxy_secret")\"" <<<"$dsite" \
   && [[ "$(stat -c %a "$T/dash/proxy_secret")" == 600 && "$(stat -c %a "$f")" == 640 ]] && [[ "$(st '[.rewrites[] | select(.domain == "dashboard.home")] | length')" == 1 ]] \
@@ -106,7 +106,7 @@ run_dns >/dev/null 2>&1
 [[ ! -e "$f" ]] && ok "LOCAL_HTTPS off again: the sites are removed" || bad "sites kept"
 
 echo "== with single sign-on (sso module)"
-run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home.lan SF_CONFIG_MODULES="base,media,photos,sso,dns" >"$T/r5.log" 2>&1 || { bad "sso run failed"; tail "$T/r5.log"; }
+set +e; run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home.lan SF_CONFIG_MODULES="base,media,photos,sso,dns" >"$T/r5.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "sso run failed"; tail "$T/r5.log"; }
 sonarr_site="$(sed -n '/^sonarr.home.lan {/,/^}/p' "$f")"; jf_site="$(sed -n '/^jellyfin.home.lan {/,/^}/p' "$f")"
 grep -q 'forward_auth 127.0.0.1:9091' <<<"$sonarr_site" && grep -q 'uri /api/authz/forward-auth' <<<"$sonarr_site" && ok "sonarr asks Authelia first" || bad "sonarr site: $sonarr_site"
 ! grep -q forward_auth <<<"$jf_site" && ok "jellyfin does not (its apps)" || bad "jellyfin behind sso"

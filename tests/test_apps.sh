@@ -31,7 +31,7 @@ run_apps() (
 )
 C="$T/apps/compose.yaml"
 svc() { awk -v s="  $1:" '$0 == s { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$C"; }
-run_apps APPS="vaultwarden syncthing paperless" DNS_DOMAIN=home.lan LOCAL_HTTPS=yes >"$T/r1.log" 2>&1 || { bad "run failed"; tail "$T/r1.log"; }
+set +e; run_apps APPS="vaultwarden syncthing paperless" DNS_DOMAIN=home.lan LOCAL_HTTPS=yes >"$T/r1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "run failed"; tail "$T/r1.log"; }
 v="$(svc vaultwarden)"
 grep -q 'ports: \["127.0.0.1:8222:80"\]' <<<"$v" && grep -q 'SIGNUPS_ALLOWED: "false"' <<<"$v" && grep -q 'DOMAIN: "https://vaultwarden.home.lan"' <<<"$v" && ok "vaultwarden: localhost, sign-ups off, its HTTPS address" || bad "vaultwarden: $v"
 tok="$(cat "$T/etc/vaultwarden-admin-token")"
@@ -56,7 +56,7 @@ case "\$*" in *"admin user create"*) echo "generated random password is 'Fj3-ran
 exit 0
 EOS
 chmod +x "$T/bin/docker"
-run_apps APPS="forgejo" DNS_DOMAIN=home.lan LOCAL_HTTPS=yes APPS_SLEEP=0 >"$T/rf.log" 2>&1 || { bad "forgejo run failed"; tail "$T/rf.log"; }
+set +e; run_apps APPS="forgejo" DNS_DOMAIN=home.lan LOCAL_HTTPS=yes APPS_SLEEP=0 >"$T/rf.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "forgejo run failed"; tail "$T/rf.log"; }
 fj="$(svc forgejo)"
 grep -q 'image: codeberg.org/forgejo/forgejo:9' <<<"$fj" && grep -q 'FORGEJO__service__DISABLE_REGISTRATION: "true"' <<<"$fj" && grep -q 'FORGEJO__security__INSTALL_LOCK: "true"' <<<"$fj" \
   && grep -q '"127.0.0.1:3001:3000", "192.168.1.20:2223:22"' <<<"$fj" && grep -q 'ROOT_URL: "https://forgejo.home.lan/"' <<<"$fj" && grep -q 'SSH_DOMAIN: "forgejo.home.lan"' <<<"$fj" && ok "forgejo: pinned, no installer, sign-ups closed, git SSH on the LAN at 2223" || bad "forgejo: $fj"

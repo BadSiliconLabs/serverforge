@@ -42,7 +42,7 @@ run_sso() (
 )
 
 echo "== accounts and configuration"
-run_sso >"$T/r1.log" 2>&1 || { bad "run failed"; tail "$T/r1.log"; }
+set +e; run_sso >"$T/r1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "run failed"; tail "$T/r1.log"; }
 U="$T/authelia/config/users_database.yml" C="$T/authelia/config/configuration.yml"
 grep -q "alice:" "$U" && grep -q "bob:" "$U" && grep -q 'groups: \[admins\]' <<<"$(sed -n '/alice:/,/groups/p' "$U")" && grep -q 'groups: \[users\]' <<<"$(sed -n '/bob:/,/groups/p' "$U")" \
   && ok "one account each, the first is admin" || bad "users: $(cat "$U")"

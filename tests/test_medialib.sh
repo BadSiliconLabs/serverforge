@@ -114,7 +114,7 @@ run_module() (
   . "$HERE/modules/medialib.sh"
   module_medialib
 )
-run_module >"$T/mod.log" 2>&1 || { bad "module run failed"; tail "$T/mod.log"; }
+set +e; run_module >"$T/mod.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "module run failed"; tail "$T/mod.log"; }
 [[ -x "$R/usr/local/bin/medialib" && -x "$T/appdata2/medialib/hook.sh" ]] && ok "medialib and its hook installed" || bad "files missing"
 [[ "$(stat -c %a "$T/lib2/.medialib/inbox")" == 770 ]] && ok "inbox writable by the media apps' user" || bad "inbox mode"
 grep -q "DirectoryNotEmpty=$T/lib2/.medialib/inbox" "$R/etc/systemd/system/medialib-ingest.path" && grep -q "OnCalendar=hourly" "$R/etc/systemd/system/medialib-scan.timer" \

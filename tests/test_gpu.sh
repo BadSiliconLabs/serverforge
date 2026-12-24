@@ -62,7 +62,7 @@ echo "== Intel Arc iGPU (real vainfo output) next to an NVIDIA card"
 fake_gpu renderD128 0x8086 0x7d67 i915 0000:00:02.0
 fake_gpu renderD129 0x10de 0x2c59 nvidia 0000:02:00.0
 huc renderD128 running
-run_gpu VAINFO_FIXTURE="$FX/vainfo-intel-arc.txt" >"$T/run1.log" 2>&1 || { bad "Arc run failed"; tail "$T/run1.log"; }
+set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-intel-arc.txt" >"$T/run1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "Arc run failed"; tail "$T/run1.log"; }
 jqok "Intel picked, QuickSync, its render node" '.vendor == "intel" and .method == "qsv" and .device == "/dev/dri/renderD128" and .kernel_driver == "i915"'
 jqok "model from lspci" '.model == "Intel Corporation Arrow Lake-S [Intel Graphics]"'
 jqok "decodes AV1, HEVC 10-bit, VP9 10-bit" '(.decode | index("av1")) and (.decode | index("hevc10")) and (.decode | index("vp9_10"))'
@@ -78,7 +78,7 @@ echo "== Intel Gen9-11 with the HuC off: GuC/HuC on, one reboot"
 rm -rf "${T:?}/sys" "${T:?}/devices" "${T:?}/debug"; : >"$T/calls.log"
 fake_gpu renderD128 0x8086 0x9a49 i915 0000:00:03.0
 huc renderD128 "firmware not loaded"
-run_gpu VAINFO_FIXTURE="$FX/vainfo-intel-irisxe.txt" >"$T/run2.log" 2>&1 || { bad "HuC-off run failed"; tail "$T/run2.log"; }
+set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-intel-irisxe.txt" >"$T/run2.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "HuC-off run failed"; tail "$T/run2.log"; }
 grep -qx 'options i915 enable_guc=2' "$T/modprobe.d/serverforge-i915.conf" 2>/dev/null && ok "i915 enable_guc=2 written" || bad "no GuC option"
 grep -q "update-initramfs -u" "$T/calls.log" && [[ -e "$T/reboot-required" ]] && ok "initramfs rebuilt, reboot flagged" || bad "initramfs/reboot"
 jqok "recorded: HuC off, reboot pending, low-power encoders" '.huc == "off" and .reboot_pending and (.lowpower | index("hevc"))'
@@ -96,7 +96,7 @@ run_gpu VAINFO_FIXTURE="$FX/vainfo-intel-irisxe.txt" GPU_INTEL_GUC=no >/dev/null
 echo "== AMD"
 rm -rf "${T:?}/sys" "${T:?}/devices" "${T:?}/debug"
 fake_gpu renderD128 0x1002 0x1636 amdgpu 0000:05:00.0
-run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" >"$T/run3.log" 2>&1 || { bad "AMD run failed"; tail "$T/run3.log"; }
+set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" >"$T/run3.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "AMD run failed"; tail "$T/run3.log"; }
 jqok "AMD: VA-API, HEVC 10-bit encode, no VP9 encode" '.vendor == "amd" and .method == "vaapi" and .huc == "n/a" and (.encode | index("hevc10")) and ((.encode | index("vp9")) | not)'
 
 echo "== failures and choices"
@@ -106,7 +106,7 @@ fake_gpu renderD129 0x10de 0x2c59 nvidia 0000:02:00.0
 set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" GPU_DEVICE=renderD129 >"$T/run5.log" 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && grep -q "GPU_DEVICE 'renderD129' is not a render node of an Intel or AMD GPU" "$T/run5.log" && ok "GPU_DEVICE on the NVIDIA card is refused" || bad "GPU_DEVICE check"
 rm -rf "${T:?}/sys" "${T:?}/devices"
-run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" >"$T/run6.log" 2>&1 || bad "no-GPU run failed"
+set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" >"$T/run6.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "no-GPU run failed"
 [[ ! -e "$J" ]] && grep -q "no Intel or AMD GPU" "$T/run6.log" && ok "no GPU: says so, gpu.json removed" || bad "no-GPU case"
 
 echo "== dry run"

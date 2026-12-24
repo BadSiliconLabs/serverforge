@@ -184,7 +184,7 @@ run_anvil() (
   . "$HERE/lib/steps.sh"; STEPS_DIR="$T/steps"; steps_anvil
 )
 
-run_anvil >"$T/run1.log" 2>&1 || { bad "module run failed"; tail -20 "$T/run1.log"; }
+set +e; run_anvil >"$T/run1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "module run failed"; tail -20 "$T/run1.log"; }
 expect "OS renamed" "$(osval "$R/etc/os-release" PRETTY_NAME)" "Anvil Debian GNU/Linux 12 (bookworm)"
 [[ -x "$R/usr/local/bin/anvil" && -x "$R/usr/local/sbin/anvil-os" ]] && ok "anvil and anvil-os installed" || bad "tools missing"
 grep -q "ANVIL_SUPPORT=ops@example.com" "$R/etc/anvil/anvil.conf" && grep -q "ANVIL_SERVERFORGE_VERSION=9.9.9" "$R/etc/anvil/anvil.conf" && ok "screen settings written" || bad "anvil.conf"
@@ -214,7 +214,7 @@ echo "== second run: idempotent; an existing ~/.zshrc is never touched"
 printf '# my own\nalias x=y\n' >"$R$MYHOME/.zshrc"
 : >"$T/calls.log"
 printf '{ "logo": "debian" }\n' >"$T/ff-mine"; cp "$T/ff-mine" "$R/etc/xdg/fastfetch/config.jsonc"
-run_anvil >"$T/run2.log" 2>&1 || { bad "second run failed"; tail -20 "$T/run2.log"; }
+set +e; run_anvil >"$T/run2.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "second run failed"; tail -20 "$T/run2.log"; }
 cmp -s "$T/ff-mine" "$R/etc/xdg/fastfetch/config.jsonc" && ok "someone else's fastfetch config is left alone" || bad "fastfetch config overwritten"
 expect "own ~/.zshrc kept" "$(cat "$R$MYHOME/.zshrc")" $'# my own\nalias x=y'
 grep -q "already has a ~/.zshrc" "$T/run2.log" && grep -q "source /usr/local/share/anvil/zshrc" "$T/steps/anvil.txt" && ok "told how to add the prompt (warning + manual step)" || bad "no hint for an existing ~/.zshrc"
@@ -223,14 +223,14 @@ grep -q "already has a ~/.zshrc" "$T/run2.log" && grep -q "source /usr/local/sha
 
 echo "== turning things off"
 : >"$T/calls.log"
-run_anvil ANVIL_OS_NAME=no ANVIL_MOTD=no >"$T/run3.log" 2>&1 || { bad "off run failed"; tail -20 "$T/run3.log"; }
+set +e; run_anvil ANVIL_OS_NAME=no ANVIL_MOTD=no >"$T/run3.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "off run failed"; tail -20 "$T/run3.log"; }
 expect "original name back (link restored)" "$(readlink "$R/etc/os-release") | $(osval "$R/etc/os-release" PRETTY_NAME)" "../usr/lib/os-release | Debian GNU/Linux 12 (bookworm)"
 [[ ! -e "$R/etc/apt/apt.conf.d/99anvil-os" && ! -e "$R/etc/systemd/system/anvil-os.path" && ! -e "$R/etc/update-motd.d/05-anvil" ]] && ok "hook, units and login screen removed" || bad "leftovers"
 grep -q "disable --now --quiet anvil-os.path anvil-os.service" "$T/calls.log" && ok "units disabled" || bad "units not disabled"
 
 echo "== login screen where there is no update-motd.d"
 rm -rf "$R/etc/update-motd.d"
-run_anvil >"$T/run4.log" 2>&1 || { bad "run 4 failed"; tail -20 "$T/run4.log"; }
+set +e; run_anvil >"$T/run4.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "run 4 failed"; tail -20 "$T/run4.log"; }
 grep -q 'anvil --motd' "$R/etc/profile.d/anvil-motd.sh" && ok "shown from /etc/profile.d instead" || bad "no profile.d fallback"
 
 echo "== dry run changes nothing"

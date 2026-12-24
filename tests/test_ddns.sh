@@ -99,7 +99,7 @@ run_ddns() (
   module_ddns
 )
 # the module runs the installed script, which reads the URLs from the env file: point them at the mock
-run_ddns DDNS_PROVIDER=duckdns DDNS_DOMAINS=myhome DDNS_TOKEN=duck-tok-123 >"$T/m1" 2>&1 || bad "module run failed: $(tail -3 "$T/m1")"
+set +e; run_ddns DDNS_PROVIDER=duckdns DDNS_DOMAINS=myhome DDNS_TOKEN=duck-tok-123 >"$T/m1" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "module run failed: $(tail -3 "$T/m1")"
 [[ "$(stat -c %a "$R/etc/serverforge/ddns/ddns.env")" == 600 ]] && grep -q '^DDNS_TOKEN=duck-tok-123$' "$R/etc/serverforge/ddns/ddns.env" && ok "token kept root-only (0600)" || bad "env file"
 grep -q 'OnUnitActiveSec=5min' "$R/etc/systemd/system/sf-ddns.timer" && [[ -x "$R/usr/local/sbin/sf-ddns" ]] && ok "script and 5-minute timer installed" || bad "timer/script"
 set +e; run_ddns DDNS_PROVIDER=noip DDNS_DOMAINS=x DDNS_TOKEN=t >/dev/null 2>&1; rc=$?; set -e; [[ $rc -ne 0 ]] && ok "unknown provider refused" || bad "noip accepted"
