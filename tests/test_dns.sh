@@ -97,6 +97,11 @@ f="$T/caddy/conf.d/local-names.caddy"
 grep -q '^jellyfin.home {' "$f" && grep -q 'tls internal' "$f" && grep -q 'reverse_proxy 127.0.0.1:8096' "$f" && ok "Caddy: jellyfin.home over HTTPS, local certificate" || bad "caddy site: $(cat "$f" 2>/dev/null)"
 grep -q '^http://ca.home {' "$f" && grep -q 'rewrite \* /root.crt' "$f" && ok "root certificate offered at http://ca.home" || bad "ca site"
 [[ "$(st '[.rewrites[] | select(.domain == "ca.home")] | length')" == 1 ]] && ok "ca.home resolves" || bad "no ca name"
+run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home SF_CONFIG_MODULES="base,media,dashboard,dns" DNS_DASH_SECRET="$T/dash/proxy_secret" >"$T/r4d.log" 2>&1 || { bad "dashboard name run failed"; tail "$T/r4d.log"; }
+dsite="$(sed -n '/^dashboard.home {/,/^}/p' "$f")"
+grep -q 'reverse_proxy 127.0.0.1:8880 {' <<<"$dsite" && grep -q "header_up X-Serverforge-Proxy \"$(cat "$T/dash/proxy_secret")\"" <<<"$dsite" \
+  && [[ "$(stat -c %a "$T/dash/proxy_secret")" == 600 && "$(stat -c %a "$f")" == 640 ]] && [[ "$(st '[.rewrites[] | select(.domain == "dashboard.home")] | length')" == 1 ]] \
+  && ok "dashboard.home: its name, and Caddy proves itself with the dashboard's secret (site file 0640)" || bad "dashboard site: $dsite"
 run_dns >/dev/null 2>&1
 [[ ! -e "$f" ]] && ok "LOCAL_HTTPS off again: the sites are removed" || bad "sites kept"
 

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- The dashboard has a local name too: `https://dashboard.<DNS_DOMAIN>` with `LOCAL_HTTPS` (dns module). It
+  is in the dashboard's allowed hosts, and Caddy proves itself with the dashboard's proxy secret.
 - Wizard: two more media questions: Jellyfin for the TVs and phones at home (`JELLYFIN_BIND="lan"`), and
   torrents through a VPN (`MEDIA_ROUTES="qbittorrent=vpn"`, with where the provider's details go).
 - `medialink`: Bazarr is wired up: connected to Sonarr and Radarr, and (the first time) a languages

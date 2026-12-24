@@ -31,6 +31,7 @@ _dns_apps() {
     [[ " ${APPS:-} " == *" paperless "* ]] && echo "paperless 8010"
     [[ " ${APPS:-} " == *" forgejo "* ]] && echo "forgejo 3001"
   fi
+  [[ "$m" == *",dashboard,"* ]] && echo "dashboard ${DASH_PORT:-8880}"
   echo "dns ${DNS_UI_PORT:-3000}"
   return 0
 }
@@ -168,6 +169,20 @@ EOF
 		uri /api/authz/forward-auth
 		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
 	}" || auth=""
+      if [[ "$name" == dashboard ]]; then
+        # the dashboard believes the client address only from a proxy that knows its secret
+        local dsec="${DNS_DASH_SECRET:-/etc/serverforge/dashboard/proxy_secret}"
+        [[ -s "$dsec" ]] || { install -d -m 0750 "${dsec%/*}"; ( umask 077; gen_secret 24 >"$dsec" ); }
+        sites+="
+$name.$DNS_DOMAIN {
+	tls internal$auth
+	reverse_proxy 127.0.0.1:$port {
+		header_up X-Serverforge-Proxy \"$(cat "$dsec")\"
+	}
+}
+"
+        continue
+      fi
       sites+="
 $name.$DNS_DOMAIN {
 	tls internal$auth
@@ -193,7 +208,8 @@ http://ca.$DNS_DOMAIN {
 	file_server
 }
 "
-    caddy_site local-names <<<"$sites" || fails=$((fails + 1))
+    # 0640 (root:caddy): it can hold the dashboard's proxy secret
+    caddy_site local-names 0640 <<<"$sites" || fails=$((fails + 1))
   else
     caddy_site_remove local-names
   fi

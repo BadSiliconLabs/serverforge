@@ -131,11 +131,17 @@ UNIT
     run systemctl daemon-reload
   fi
 
+  # --- its local name at home: https://dashboard.<DNS_DOMAIN> (dns module with LOCAL_HTTPS; Caddy there
+  #     sends the same proxy secret as for DASH_DOMAIN)
+  local local_name=""
+  [[ ",${SF_CONFIG_MODULES:-${MODULES:-}}," == *",dns,"* && -n "${DNS_DOMAIN:-}" && "${LOCAL_HTTPS:-no}" == yes ]] && local_name="dashboard.${DNS_DOMAIN,,}"
+
   # --- where the page may be opened from (DNS-rebinding guard when it only listens on localhost)
   local hosts=() h
   if _dash_is_local "$DASH_BIND"; then
     hosts=(localhost 127.0.0.1 ::1)
     [[ -n "$DASH_DOMAIN" ]] && hosts+=("${DASH_DOMAIN,,}")
+    [[ -n "$local_name" ]] && hosts+=("$local_name")
     for h in $DASH_ALLOWED_HOSTS; do hosts+=("${h,,}"); done
   fi
 
@@ -149,7 +155,7 @@ UNIT
       done < <(tr ';' '\n' <<<"$DASH_LINKS") | jq -sc '.')"
   fi
   local trust=false proxy_secret=""
-  if [[ -n "$DASH_DOMAIN" ]]; then
+  if [[ -n "$DASH_DOMAIN" || -n "$local_name" ]]; then
     trust=true
     if [[ "$DRY_RUN" != "1" ]]; then
       [[ -s "$conf/proxy_secret" ]] || ( umask 077; gen_secret 24 >"$conf/proxy_secret" )

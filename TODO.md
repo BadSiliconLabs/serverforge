@@ -72,7 +72,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] HTTPS inside the LAN with Caddy's internal CA (`https://jellyfin.home`, no public domain needed).
 - [x] Single sign-on (Authelia) in front of Caddy: the *arr UIs without SSH tunnels.
 - [ ] With SSO, switch the *arr apps to trust it (one login instead of SSO + their own).
-- [ ] A local name for the dashboard (its Host check and proxy secret need the local domain).
+- [x] A local name for the dashboard (allowed host + the proxy secret on the dns module's Caddy site).
 - [ ] Publishing without port forwarding (Cloudflare Tunnel / Tailscale Funnel), for CGNAT lines.
 - [ ] Dynamic DNS for home connections whose public address changes.
 - [ ] Full IPv6 in the firewall and the VPN.
