@@ -88,7 +88,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
   - a CLI (`medialib search`, `stats`, `missing-subs`), a JSON API on localhost, CSV export; backed
     up with the rest.
 - [x] Library numbers in the dashboard.
-- [ ] A library search page in the dashboard (search, missing subtitles).
+- [x] A library search page in the dashboard (the Media panel's Library tab).
 - [x] The wanted list: add a title to the catalog and it gets downloaded (medialib `want`, dashboard box).
 - [x] Navidrome (music server for `MEDIA_ROOT/music`, Subsonic apps), wired like Jellyfin.
 - [x] Pin media images per app (`MEDIA_IMAGE_<APP>`), plus a weekly update check that restarts nothing.
@@ -111,27 +111,27 @@ them in; done items are ticked here and described in CHANGELOG.md.
 The catalog grows from "the files you have" into "the titles you care about", connected with
 Jellyseerr both ways. In this order:
 
-- [ ] Titles with a status: **have it** (the file is here), **wanted** (asked for, being searched or
+- [x] Titles with a status: **have it** (the file is here), **wanted** (asked for, being searched or
       downloaded), **known** (it exists and is recorded, but you chose not to download it), **unavailable**
       (wanted, but no release was found). Library files link to their title.
-- [ ] `medialib know TITLE`: record a title without downloading it; `medialib want ID` turns a known title
+- [x] `medialib know TITLE`: record a title without downloading it; `medialib want ID` turns a known title
       into a wanted one (and back).
-- [ ] Film series filled in by themselves: for every movie you have, the rest of its collection (TMDB
+- [x] Film series filled in by themselves: for every movie you have, the rest of its collection (TMDB
       collections with `MEDIALIB_TMDB_KEY`, else Radarr's collections) as "known".
       `medialib related TITLE`: prequels and sequels, with what you have. Shows: the seasons you miss.
-- [ ] Jellyseerr → catalog: medialink sets up Jellyseerr's webhook; every request (movie or show, and who
+- [x] Jellyseerr → catalog: every request (read from Jellyseerr's API at each sync, no webhook to set up) (movie or show, and who
       asked) lands on the wanted list. Jellyseerr sends it to Radarr/Sonarr itself: the catalog only records
       it, and ticks it off when the file arrives.
-- [ ] Catalog → Jellyseerr: with Jellyseerr installed, a movie or show you want becomes a Jellyseerr request
+- [x] Catalog → Jellyseerr: with Jellyseerr installed, a movie or show you want becomes a Jellyseerr request
       (one list for the family, its approvals if used). Albums go to Lidarr directly (Jellyseerr has no music).
-- [ ] Franchises: type a name ("MCU", "Star Wars", "Dune") and get every film and show in it, in release
+- [x] Franchises: type a name ("MCU", "Star Wars", "Dune") and get every film and show in it, in release
       order, each marked have it / wanted / known; tick the ones you want and they are requested. From TMDB:
       its collections (one film series), keywords (a whole universe: films AND shows, e.g. the MCU) and
       production companies; needs `MEDIALIB_TMDB_KEY`. CLI (`medialib franchise NAME`) and dashboard.
-- [ ] The dashboard view of all this: search your library, find new titles (posters), the wanted list,
+- [x] The dashboard view of all this: search your library, find new titles (posters), the wanted list,
       related titles and franchises, with checkboxes to request. (Search, posters through the dashboard and
       the library search are started.)
-- [ ] MCP tools for the catalog (search, want, franchise), so an agent can do it for the user.
+- [x] MCP tools for the catalog (search, want, franchise), so an agent can do it for the user.
 
 
 

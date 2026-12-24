@@ -170,36 +170,121 @@ function renderSlow(d) {
   }
 }
 
-// ---------------------------------------------------------------- the wanted list (medialib)
-function renderWanted(list) {
-  const w = $("wanted"); clear(w);
-  if (!Array.isArray(list)) return;
-  if (!list.length) { w.append(el("div", "muted small", "Nothing wanted yet: type a title above.")); return; }
-  list.slice(0, 50).forEach((x) => {
-    const r = el("div", "wrow"), cls = { have: "have", added: "added", "not found": "nf", error: "error" }[x.status] || "";
-    const label = { have: "have it", added: "searching", "not found": "not found", pending: "waiting", error: "problem" }[x.status] || x.status;
-    r.append(el("span", "st " + cls, label), el("span", "", (x.title || x.query) + (x.year ? " (" + x.year + ")" : "")), el("span", "note", x.note || ""));
-    w.append(r);
-  });
+// ---------------------------------------------------------------- media: find, library, list, franchise (medialib)
+let mTab = "find";
+const mStatus = { have: ["have it", "have"], wanted: ["wanted", "added"], pending: ["wanted", "added"], added: ["wanted", "added"],
+  known: ["known", "nf"], unavailable: ["unavailable", "error"], "not found": ["not found", "error"], error: ["problem", "error"] };
+function badge(st) { const [t, c] = mStatus[st] || [st || "", ""]; return st ? el("span", "st " + c, t) : el("span"); }
+function yr(x) { return x.year ? " (" + x.year + ")" : ""; }
+function btn(text, fn, ghost = true) { const b = el("button", ghost ? "ghost" : "", text); b.type = "button"; b.addEventListener("click", fn); return b; }
+async function mPost(path, body) {
+  const r = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (r.status === 401) { location.href = "/login"; throw new Error("signed out"); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Something went wrong.");
+  return d;
 }
-async function tickWanted() { try { renderWanted(await get("/api/wanted")); } catch (e) { /* medialib not answering */ } }
-$("want-kind").addEventListener("change", (e) => { $("want-artist").hidden = e.target.value !== "album"; $("want-year").hidden = e.target.value === "album"; });
-$("want-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const kind = $("want-kind").value, msg = $("want-msg");
-  const body = { query: $("want-q").value.trim(), kind };
-  if ($("want-year").value.trim() && kind !== "album") body.year = Number($("want-year").value.trim());
-  if (kind === "album") body.artist = $("want-artist").value.trim();
-  msg.textContent = "Asking " + ({ movie: "Radarr", show: "Sonarr", album: "Lidarr" }[kind]) + "…";
+function say(t) { $("m-msg").textContent = t || ""; }
+async function act(fn, done) { try { say("…"); const d = await fn(); say(done(d)); } catch (e) { say(e.message); } }
+
+function card(x, kind) {
+  const r = el("div", "mrow");
+  if (x.poster) { const i = el("img", "poster"); i.src = x.poster; i.alt = ""; i.loading = "lazy"; r.append(i); } else r.append(el("div", "poster none"));
+  const body = el("div", "mbody");
+  const head = el("div", "mhead"); head.append(el("strong", "", (x.artist ? x.artist + " - " : "") + x.title + yr(x)), badge(x.status));
+  body.append(head);
+  if (x.overview) body.append(el("div", "note", x.overview));
+  const acts = el("div", "actions");
+  if (!x.status || ["known", "unavailable", "not found"].includes(x.status)) {
+    acts.append(btn("Get it", () => act(() => mPost("/api/titles", { query: x.want, kind }), (d) => (d.wanted && d.wanted.note) || "On the list."), false));
+  }
+  if (!x.status) acts.append(btn("Know it", () => act(() => mPost("/api/titles", { query: x.want, kind, status: "known" }), () => "Recorded, not downloaded.")));
+  if (kind === "movie" && x.tmdb) acts.append(btn("Series", () => showRelated("tmdb:" + x.tmdb)));
+  body.append(acts); r.append(body);
+  return r;
+}
+async function showRelated(q) {
+  const out = $("m-out"); clear(out); say("Looking up the series…");
   try {
-    const r = await fetch("/api/wanted", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const d = await r.json();
-    if (r.status === 401) { location.href = "/login"; return; }
-    msg.textContent = r.ok ? ((d.wanted && d.wanted.note) || "On the list.") : (d.error || "Something went wrong.");
-    if (r.ok) { $("want-q").value = ""; $("want-year").value = ""; }
-  } catch (err) { msg.textContent = "The server did not answer."; }
-  tickWanted();
-});
+    const d = await get("/api/related?" + new URLSearchParams({ q, kind: "movie" }));
+    if (d.error) { say(d.error); return; }
+    if (!d.collection) { say("Not part of a series."); return; }
+    say(""); out.append(el("h3", "", d.collection));
+    (d.items || []).forEach((x) => out.append(card(x, "movie")));
+  } catch (e) { say("The catalog did not answer."); }
+}
+async function mRun() {
+  const out = $("m-out"), kind = $("m-kind").value, q = $("m-q").value.trim();
+  clear(out); say("…");
+  try {
+    if (mTab === "find") {
+      const d = await get("/api/lookup?" + new URLSearchParams({ q, kind }));
+      if (d.error) { say(d.error); return; }
+      say(d.length ? "" : "Nothing found."); d.forEach((x) => out.append(card(x, kind)));
+    } else if (mTab === "library") {
+      const d = await get("/api/library?" + new URLSearchParams({ q, kind }));
+      if (d.error) { say(d.error); return; }
+      say(d.length ? d.length + " file(s)" : "Not in the library.");
+      d.slice(0, 200).forEach((x) => {
+        const r = el("div", "wrow"), what = x.kind === "episode" ? x.show + " S" + String(x.season || 0).padStart(2, "0") + "E" + String(x.episode || 0).padStart(2, "0") + " " + (x.title || "")
+          : x.kind === "track" ? (x.artist || "?") + " - " + (x.album || "?") + " - " + (x.title || "") : x.title + yr(x);
+        r.append(el("span", "st have", x.height ? x.height + "p" : x.kind), el("span", "", what), el("span", "note", [x.alangs && "audio " + x.alangs, (x.slangs || x.ext_subs) && "subs " + [x.slangs, x.ext_subs].filter(Boolean).join(",")].filter(Boolean).join(" · ")));
+        out.append(r);
+      });
+    } else if (mTab === "list") {
+      const d = await get("/api/titles?" + new URLSearchParams({ status: $("m-status").value }));
+      say(d.length ? "" : "Nothing here yet.");
+      d.forEach((x) => {
+        const r = el("div", "wrow"), acts = el("span", "actions");
+        if (["known", "unavailable", "not found", "error"].includes(x.status)) acts.append(btn("Get", () => act(() => mPost("/api/titles/" + x.id, { status: "wanted" }), () => "Wanted.").then(mRun)));
+        if (["pending", "added"].includes(x.status)) acts.append(btn("Known", () => act(() => mPost("/api/titles/" + x.id, { status: "known" }), (d2) => (d2.title && d2.title.note) || "Known.").then(mRun)));
+        acts.append(btn("Forget", () => act(() => mPost("/api/titles/" + x.id + "/forget", {}), () => "Forgotten.").then(mRun)));
+        r.append(badge(x.status), el("span", "", (x.title || x.query) + yr(x) + (x.kind !== "movie" ? "  " + x.kind : "")),
+          el("span", "note", [x.collection_name, x.requested_by && "asked by " + x.requested_by, x.note].filter(Boolean).join(" · ")), acts);
+        out.append(r);
+      });
+    } else {
+      await showFranchise(q, "");
+    }
+  } catch (e) { say("The catalog did not answer."); }
+}
+async function showFranchise(q, source) {
+  const out = $("m-out"); clear(out); say("Looking it up…");
+  const d = await get("/api/franchise?" + new URLSearchParams(source ? { q, source } : { q }));
+  if (d.error) { say(d.error); return; }
+  say(""); out.append(el("h3", "", d.name + " · " + (d.items || []).length + " titles"));
+  if ((d.alternatives || []).length) {
+    const alt = el("div", "note"); alt.append("Not this one? ");
+    d.alternatives.slice(0, 5).forEach((a) => { const b = btn(a.name, () => showFranchise(q, a.source)); alt.append(b, " "); });
+    out.append(alt);
+  }
+  const boxes = [];
+  (d.items || []).forEach((x) => {
+    const r = el("label", "wrow"), cb = el("input"); cb.type = "checkbox"; cb.disabled = ["have", "wanted"].includes(x.status);
+    boxes.push([cb, x]);
+    r.append(cb, badge(x.status), el("span", "", x.title + yr(x) + (x.kind === "show" ? "  show" : "")));
+    out.append(r);
+  });
+  const go = btn("Get selected", () => {
+    const items = boxes.filter(([cb]) => cb.checked).map(([, x]) => ({ kind: x.kind, tmdb: x.tmdb, title: x.title, year: x.year }));
+    if (!items.length) { say("Tick the ones you want."); return; }
+    act(() => mPost("/api/franchise", { items }), (r) => (r.wanted || []).length + " title(s) on the wanted list.").then(() => showFranchise(q, d.source));
+  }, false);
+  const all = btn("Tick everything missing", () => boxes.forEach(([cb, x]) => { if (!cb.disabled && !x.status) cb.checked = true; }));
+  const bar = el("div", "actions"); bar.append(go, all); out.append(bar);
+}
+document.querySelectorAll("#media-panel [data-tab]").forEach((b) => b.addEventListener("click", () => {
+  mTab = b.dataset.tab;
+  document.querySelectorAll("#media-panel [data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+  const list = mTab === "list";
+  $("m-q").hidden = list; $("m-q").required = !list; $("m-status").hidden = !list;
+  $("m-kind").hidden = list || mTab === "franchise"; $("m-year").hidden = true; $("m-artist").hidden = true;
+  $("m-q").placeholder = { find: "A title", library: "Search your library", franchise: "A franchise: MCU, Star Wars, Dune…" }[mTab] || "";
+  $("m-go").textContent = list ? "Show" : "Search";
+  clear($("m-out")); say("");
+  if (list) mRun();
+}));
+$("m-form").addEventListener("submit", (e) => { e.preventDefault(); mRun(); });
 
 // ---------------------------------------------------------------- polling
 async function get(path) {
@@ -212,9 +297,8 @@ async function tickLive() { if (document.hidden) return; try { live = await get(
 async function tickSlow() {
   if (document.hidden) return;
   try { slow = await get("/api/slow"); renderSlow(slow); } catch (e) { return; /* retry next tick */ }
-  // the wanted list lives in the library catalog: shown where there is one
-  $("wanted-panel").hidden = !slow.library;
-  if (slow.library) tickWanted();
+  // the media catalog: shown where there is one
+  $("media-panel").hidden = !slow.library;
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickLive(); tickSlow(); } });
 

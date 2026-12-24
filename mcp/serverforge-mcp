@@ -10,6 +10,16 @@ Tools:
   apply(config, modules?, approval_token)  the real run; only with a token from a dry run of the
                           very same config file contents and modules, at most 30 minutes old, used once
 
+The media catalog (medialib, when installed): what you have, want and know about.
+  media_search(query, kind?, where?)   new titles (TMDB / Jellyseerr / the *arr apps) or your library
+  media_titles(status?)                the list: wanted, known, unavailable, have
+  media_related(title, kind?)          a movie's film series with what you have; a show's seasons
+  media_franchise(name, source?)       every film and show of a franchise ("MCU"), have it / wanted / known
+  media_want(query, kind?, year?, artist?) / media_want_many(items)   request downloads
+  media_know(query, ...)               record a title without downloading it
+  media_set_status(entry, status)      wanted <-> known
+Downloads use bandwidth and disk: tell the user exactly which titles will be requested first.
+
 The token is how "dry run first, show the user, then apply" is enforced by the tool itself: an
 agent cannot apply a plan it has not produced, and a config edited after the dry run needs a new
 one. Show the user the plan (and every hard stop in AGENTS.md) before calling apply.
@@ -70,6 +80,50 @@ def args_for(config, modules):
     return a
 
 
+def medialib_url():
+    """medialib's API on this server: SF_MCP_MEDIALIB_URL, else its port from its settings"""
+    if os.environ.get("SF_MCP_MEDIALIB_URL"):
+        return os.environ["SF_MCP_MEDIALIB_URL"].rstrip("/")
+    port = "8787"
+    try:
+        for line in open("/etc/serverforge/medialib/medialib.env", encoding="utf-8"):
+            if line.startswith("MEDIALIB_PORT="):
+                port = line.split("=", 1)[1].strip() or port
+    except OSError:
+        pass
+    return f"http://127.0.0.1:{port}"
+
+
+def medialib(method, path, query=None, body=None):
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    url = medialib_url() + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.loads(r.read().decode() or "null")
+    except urllib.error.HTTPError as e:
+        try:
+            d = json.loads(e.read().decode() or "{}")
+        except ValueError:
+            d = {}
+        return {"ok": False, "error": d.get("error") or f"medialib answered HTTP {e.code}"}
+    except OSError as e:
+        return {"ok": False, "error": f"the media catalog (medialib) is not answering: {e}"}
+
+
+def media_tool(fn):
+    def run(a):
+        out = fn(a)
+        return out if isinstance(out, dict) else {"ok": True, "result": out}
+    return run
+
+
+KIND = {"type": "string", "enum": ["movie", "show", "album"], "description": "default movie"}
+
+
 def check_config(config):
     if not isinstance(config, str) or not config.startswith("/"):
         raise ValueError("config must be the absolute path of a config.env on the server")
@@ -112,6 +166,59 @@ def tool_apply(a):
     return doc
 
 
+MEDIA_TOOLS = {
+    "media_search": {
+        "description": "Search titles: where=new (default) finds movies/shows/albums that exist (with year, ids, and whether they are here already); where=library searches the files on this server.",
+        "inputSchema": {"type": "object", "required": ["query"], "additionalProperties": False, "properties": {
+            "query": {"type": "string"}, "kind": KIND, "where": {"type": "string", "enum": ["new", "library"]}}},
+        "run": media_tool(lambda a: medialib("GET", "/api/items", {"q": a["query"], "kind": {"movie": "movie", "show": "episode", "album": "track"}[a.get("kind", "movie")], "limit": 100})
+                          if a.get("where") == "library" else medialib("GET", "/api/lookup", {"q": a["query"], "kind": a.get("kind", "movie")})),
+    },
+    "media_titles": {
+        "description": "The catalog's titles: what is wanted (being searched/downloaded), known (recorded, not downloaded), unavailable, have; each with who asked and notes.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+            "status": {"type": "string", "enum": ["wanted", "known", "unavailable", "have", "not found"]}}},
+        "run": media_tool(lambda a: medialib("GET", "/api/titles", {"status": a["status"]} if a.get("status") else None)),
+    },
+    "media_related": {
+        "description": "A movie's film series (prequels, sequels) in order, marked have it / wanted / known; for kind=show, its seasons and the episodes here.",
+        "inputSchema": {"type": "object", "required": ["title"], "additionalProperties": False, "properties": {
+            "title": {"type": "string", "description": "a title, or tmdb:ID"}, "kind": {"type": "string", "enum": ["movie", "show"]}}},
+        "run": media_tool(lambda a: medialib("GET", "/api/related", {"q": a["title"], "kind": a.get("kind", "movie")})),
+    },
+    "media_franchise": {
+        "description": "Every film and show of a franchise (e.g. 'MCU', 'Star Wars') in release order, marked have it / wanted / known, plus alternative sources (collection/keyword/company) to choose from. Then media_want_many with the ones the user picks.",
+        "inputSchema": {"type": "object", "required": ["name"], "additionalProperties": False, "properties": {
+            "name": {"type": "string"}, "source": {"type": "string", "description": "e.g. keyword:180547, from a previous answer's alternatives"}}},
+        "run": media_tool(lambda a: medialib("GET", "/api/franchise", {"q": a["name"], **({"source": a["source"]} if a.get("source") else {})})),
+    },
+    "media_want": {
+        "description": "Request a download (through Jellyseerr when installed, else Radarr/Sonarr/Lidarr). Use an id from media_search (tmdb:ID, tvdb:ID, an album's MusicBrainz id) when you have one; a plain title is only taken when unambiguous. Confirm the title with the user first.",
+        "inputSchema": {"type": "object", "required": ["query"], "additionalProperties": False, "properties": {
+            "query": {"type": "string"}, "kind": KIND, "year": {"type": "integer"}, "artist": {"type": "string"}}},
+        "run": media_tool(lambda a: medialib("POST", "/api/titles", body={k: v for k, v in a.items() if k in ("query", "kind", "year", "artist")})),
+    },
+    "media_know": {
+        "description": "Record a title in the catalog WITHOUT downloading it (it exists, the user does not need it now).",
+        "inputSchema": {"type": "object", "required": ["query"], "additionalProperties": False, "properties": {
+            "query": {"type": "string"}, "kind": KIND, "year": {"type": "integer"}, "artist": {"type": "string"}}},
+        "run": media_tool(lambda a: medialib("POST", "/api/titles", body=dict({k: v for k, v in a.items() if k in ("query", "kind", "year", "artist")}, status="known"))),
+    },
+    "media_set_status": {
+        "description": "Change a catalog entry (its id from media_titles): wanted (download it after all) or known (do not download; if it was already requested, the answer says where to cancel it).",
+        "inputSchema": {"type": "object", "required": ["entry", "status"], "additionalProperties": False, "properties": {
+            "entry": {"type": "integer"}, "status": {"type": "string", "enum": ["wanted", "known"]}}},
+        "run": media_tool(lambda a: medialib("POST", f"/api/titles/{int(a['entry'])}", body={"status": a["status"]})),
+    },
+    "media_want_many": {
+        "description": "Request several movies/shows at once by TMDB id (e.g. the ones the user picked from media_franchise or media_related). Confirm the list with the user first.",
+        "inputSchema": {"type": "object", "required": ["items"], "additionalProperties": False, "properties": {
+            "items": {"type": "array", "maxItems": 100, "items": {"type": "object", "required": ["kind", "tmdb"], "properties": {
+                "kind": {"type": "string", "enum": ["movie", "show"]}, "tmdb": {"type": "string"}, "title": {"type": "string"}, "year": {"type": "integer"}}}}}},
+        "run": media_tool(lambda a: medialib("POST", "/api/franchise", body={"items": a["items"]})),
+    },
+}
+
 TOOLS = {
     "list_modules": {
         "description": "Every serverforge module: what it does, whether it is in the baseline or destructive, and the settings it reads with their defaults.",
@@ -149,6 +256,9 @@ TOOLS = {
         "run": tool_apply,
     },
 }
+
+
+TOOLS.update(MEDIA_TOOLS)
 
 
 def reply(mid, result=None, error=None):

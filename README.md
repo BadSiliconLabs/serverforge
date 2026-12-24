@@ -419,22 +419,39 @@ $ medialib export --csv library.csv
 - **Reading it**: the `medialib` command, a JSON API on `127.0.0.1:8787`
   (`/api/stats`, `/api/items?q=&kind=`, `/api/missing-subs?lang=`, `/api/item/<id>`), CSV export.
   The database (`$MEDIA_CONFIG_ROOT/medialib/library.db`) is backed up with the rest.
-- **The other way round: the wanted list.** Put a title on it and Radarr, Sonarr or Lidarr find and
-  download it; it is ticked off when the file arrives.
+- **The catalog: what you have, what you want, what exists.** Besides your files, medialib keeps the
+  titles you care about, each with a status: **have it**, **wanted** (asked for: being searched and
+  downloaded), **known** (it exists and is recorded, you chose not to download it), **unavailable**
+  (wanted, nothing arrived for 30 days; still monitored).
 
   ```bash
-  sudo medialib want "Dune" --year 2021                 # a movie (Radarr)
-  sudo medialib want Severance --kind show               # a show, every episode (Sonarr)
-  sudo medialib want "OK Computer" --kind album --artist Radiohead   # an album (Lidarr)
-  sudo medialib want tmdb:438631                         # by id: tmdb:, tvdb:, or a MusicBrainz id
-  sudo medialib wanted                                   # the list and where each title is
+  sudo medialib want "Dune" --year 2021          # download it (a show: --kind show; an album: --kind album --artist ...)
+  sudo medialib know "Dune: Part Three"          # record it, don't download it
+  sudo medialib want --entry 12                  # a known title: download it after all
+  sudo medialib titles --status known            # the list (wanted, known, unavailable, have)
+  sudo medialib related "Dune"                   # the film series, in order, with what you have
+  sudo medialib franchise MCU                    # every MCU film and show, have it / wanted / known
+  sudo medialib franchise MCU --source keyword:180547 --want missing   # ... and get the rest
   ```
 
-  The dashboard has the same as a box ("Wanted"). A title is only added when it is unambiguous: "Dune"
-  alone matches several films, so it comes back as *not found* with the candidates (add the year or
-  the id). It goes in with the app's first quality profile (`MEDIALIB_QUALITY` picks another by name)
-  and root folder, monitored, with a search started. Every 15 minutes the list is synced; what is
-  already in the app is not added twice.
+  - **With Jellyseerr** (installed with the media stack): every request made there lands on the list
+    (with who asked), and the movies and shows you want here become Jellyseerr requests, so the whole
+    family sees one list. Albums go to Lidarr (Jellyseerr has no music). Without Jellyseerr, movies and
+    shows go straight to Radarr/Sonarr (`MEDIALIB_QUALITY` picks the quality profile by name).
+  - **Film series fill themselves in**: once a day, for the movies you have, the rest of their series
+    is recorded as known, so `related` (and the dashboard) can tell you a prequel exists that you never
+    downloaded.
+  - **Franchises**: a name ("MCU", "Star Wars") finds TMDB's collection (one film series), keyword (a whole
+    universe, films and shows) or studio; you pick what you want from the list.
+  - **Only exact matches**: a plain title is only taken when it is unambiguous ("Dune" alone is several
+    films: you get the candidates, then use the year or the id). Lists work by id, so nothing is guessed.
+  - **Where the data comes from**: TMDB with your free key (`MEDIALIB_TMDB_KEY`), else Jellyseerr (which
+    serves TMDB's data without a key), else Radarr/Sonarr/Lidarr. Franchises by keyword need TMDB or
+    Jellyseerr.
+  - **The dashboard** has it all under "Media": find (posters), your library, the list, franchises with
+    checkboxes. Posters come through the dashboard, so the page loads nothing from other sites.
+  - **AI agents**: the MCP server has `media_search`, `media_titles`, `media_related`, `media_franchise`,
+    `media_want`, `media_want_many`, `media_know`, `media_set_status`.
 
 ## Media stack wiring (`medialink`)
 

@@ -62,17 +62,25 @@
 
   <section class="grid2">
     <div class="panel" id="server-panel" hidden><div class="panel-head"><h2>This server</h2></div><div id="server"></div></div>
-    <div class="panel" id="wanted-panel" hidden>
-      <div class="panel-head"><h2>Wanted</h2><span class="muted small">Radarr, Sonarr or Lidarr find and download it</span></div>
-      <form id="want-form" class="want">
-        <input id="want-q" placeholder="Title, or tmdb:ID / tvdb:ID" required maxlength="200" autocomplete="off">
-        <input id="want-year" placeholder="Year" inputmode="numeric" maxlength="4" size="5">
-        <select id="want-kind"><option value="movie">Movie</option><option value="show">Show</option><option value="album">Album</option></select>
-        <input id="want-artist" placeholder="Artist" hidden maxlength="200">
-        <button type="submit">Get it</button>
+    <div class="panel" id="media-panel" hidden>
+      <div class="panel-head"><h2>Media</h2>
+        <div class="actions" role="tablist">
+          <button class="ghost on" data-tab="find" type="button">Find</button>
+          <button class="ghost" data-tab="library" type="button">Library</button>
+          <button class="ghost" data-tab="list" type="button">List</button>
+          <button class="ghost" data-tab="franchise" type="button">Franchise</button>
+        </div>
+      </div>
+      <form id="m-form" class="want">
+        <input id="m-q" placeholder="A title" maxlength="200" autocomplete="off" required>
+        <input id="m-year" placeholder="Year" inputmode="numeric" maxlength="4" size="5">
+        <select id="m-kind"><option value="movie">Movies</option><option value="show">Shows</option><option value="album">Albums</option></select>
+        <input id="m-artist" placeholder="Artist" maxlength="200" hidden>
+        <select id="m-status" hidden><option value="">Everything</option><option value="wanted">Wanted</option><option value="known">Known</option><option value="unavailable">Unavailable</option><option value="have">Have</option><option value="not found">Not found</option></select>
+        <button type="submit" id="m-go">Search</button>
       </form>
-      <div id="want-msg" class="muted small"></div>
-      <div id="wanted"></div>
+      <div id="m-msg" class="muted small"></div>
+      <div id="m-out"></div>
     </div>
     <div class="panel"><div class="panel-head"><h2>Disks</h2></div><div id="disks"></div><div id="raid"></div><div id="temps" class="temps"></div></div>
     <div class="panel"><div class="panel-head"><h2>Docker</h2><span id="docker-sum" class="muted"></span></div><div id="docker"></div></div>

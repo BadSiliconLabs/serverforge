@@ -29,6 +29,7 @@ class H(http.server.BaseHTTPRequestHandler):
         b=json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         if self.path == "/api/wanted": return self.out(200, W)
+        if self.path.startswith("/api/franchise"): return self.out(200, {"name": "MCU", "items": [{"title": "Iron Man", "poster": "https://image.tmdb.org/t/p/w185/im.jpg"}]})
         self.out(200, {"total":12,"by_kind":{"movie":2,"episode":10},"shows":1,"size_bytes":5e9,"hours":9.5,"hdr":1})
     def do_POST(self):
         d=json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -68,6 +69,12 @@ expect "wanted: a form post -> 415 (what another site could send)" "$(code -b "$
 r="$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"query":"Dune","year":2021,"kind":"movie","evil":"x"}' "$U/api/wanted")"
 jq -e '.wanted.query == "Dune" and .wanted.year == 2021 and (.wanted | has("evil") | not)' <<<"$r" >/dev/null && ok "wanted: passed on to medialib (only query/kind/year/artist)" || bad "wanted post: $r"
 [[ "$(curl -s -b "$JAR" "$U/api/wanted" | jq 'length')" == 1 ]] && ok "wanted: the list through the dashboard" || bad "wanted list"
+p="$(curl -s -b "$JAR" "$U/api/franchise?q=MCU" | jq -r '.items[0].poster')"
+[[ "$p" == "/api/poster?u=https%3A%2F%2Fimage.tmdb.org%2Ft%2Fp%2Fw185%2Fim.jpg" ]] && ok "catalog posters served through the dashboard (the page loads nothing from elsewhere)" || bad "poster rewrite: $p"
+expect "poster: a host not on the list -> 404" "$(code -b "$JAR" "$U/api/poster?u=https%3A%2F%2Fevil.example%2Fx.jpg")" 404
+expect "poster: plain http -> 404" "$(code -b "$JAR" "$U/api/poster?u=http%3A%2F%2Fimage.tmdb.org%2Fx.jpg")" 404
+expect "catalog routes need a login" "$(code "$U/api/franchise?q=MCU")" 401
+expect "only the catalog's own routes are passed on" "$(code -b "$JAR" -H 'Content-Type: application/json' -d '{}' "$U/api/titles/1/../../stats")" 404
 expect "index loads with session"                "$(code -b "$JAR" "$U/")" 200
 expect "app.js loads with session"               "$(code -b "$JAR" "$U/static/app.js")" 200
 expect "path traversal blocked"                  "$(code -b "$JAR" --path-as-is "$U/static/../app.py")" 404

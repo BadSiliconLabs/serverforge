@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### New
+- The catalog (medialib): titles with a status (**have it**, **wanted**, **known**: recorded but not
+  downloaded, **unavailable**), `know`, `want --entry`, `titles`.
+  - **Film series** fill themselves in (the rest of each series you own, as known); `medialib related`
+    shows a movie's prequels and sequels with what you have (a show: its seasons).
+  - **Franchises**: `medialib franchise MCU` lists every film and show (TMDB collection, keyword or
+    studio) in release order, marked have it / wanted / known; `--want missing` or a pick requests them.
+  - **Jellyseerr both ways**: its requests come onto the list (with who asked); the movies and shows you
+    want become Jellyseerr requests (albums still go to Lidarr).
+  - Metadata from TMDB with `MEDIALIB_TMDB_KEY`, else Jellyseerr (no key needed), else the *arr apps.
+  - Dashboard: a "Media" panel (find with posters, your library, the list, franchises with checkboxes);
+    posters are fetched through the dashboard.
+  - MCP: eight `media_*` tools for agents.
+  - The catalog code moved to `medialib/catalog.py`.
 - The wanted list (medialib, the other way round): `medialib want "Dune" --year 2021` (or a show, an
   album, or by id) and Radarr/Sonarr/Lidarr find and download it; it is ticked off when the file
   arrives. Only unambiguous matches are added (otherwise: the candidates). Also as a "Wanted" box on the

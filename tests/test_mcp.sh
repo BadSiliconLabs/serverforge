@@ -30,7 +30,7 @@ iserr() { jq -r "select(.id == $1) | .result.isError" <<<"$2"; }
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 [[ "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$out")" == serverforge && "$(jq -r 'select(.id == 1) | .result.capabilities | has("tools")' <<<"$out")" == true ]] && ok "initialize: server info, tools capability" || bad "initialize: $out"
 [[ "$(wc -l <<<"$out")" -eq 2 ]] && ok "no answer to the notification" || bad "answered a notification"
-[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,drift,dry_run,list_modules,pending_steps,status" ]] && ok "six tools" || bad "tools: $out"
+[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,drift,dry_run,list_modules,media_franchise,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,status" ]] && ok "six setup tools, eight for the media catalog" || bad "tools: $out"
 
 C="$T/config.env"
 out="$(mcp "$(call 3 apply "{\"config\":\"$C\",\"approval_token\":\"made-up\"}")")"
@@ -75,4 +75,36 @@ printf 'MODULES="base,anvil"\n' >"$T/real.env"
 out="$(SETUP="$HERE/setup.sh" mcp "$(call 20 dry_run "{\"config\":\"$T/real.env\"}")" "$(call 21 list_modules '{}')")"
 jq -e '.ok and .dry_run and .plan == ["base","anvil"] and (.approval_token | length) == 32' <<<"$(text 20 "$out")" >/dev/null && ok "real dry run through MCP: plan + token" || bad "real dry run: $(text 20 "$out" | head -c 300)"
 [[ "$(text 21 "$out" | jq '.modules | length')" -ge 20 ]] && ok "real list_modules" || bad "real list"
+echo "== the media catalog tools (against a fake medialib)"
+MLP="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+python3 - "$MLP" "$T/ml.log" <<'PY' &
+import http.server, json, sys
+log = open(sys.argv[2], "a")
+class H(http.server.BaseHTTPRequestHandler):
+    def reply(self, obj, code=200):
+        b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        log.write("GET " + self.path + "\n"); log.flush()
+        self.reply({"name": "MCU", "items": [{"title": "Iron Man", "status": "have"}]})
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        log.write("POST " + self.path + " " + body + "\n"); log.flush()
+        if self.path == "/api/titles/999": return self.reply({"error": "no such entry"}, 400)
+        self.reply({"wanted": {"id": 7}}, 201)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+MLPID=$!
+for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$MLP/x" >/dev/null 2>&1 && break; sleep 0.1; done
+out="$(SF_MCP_MEDIALIB_URL="http://127.0.0.1:$MLP" mcp "$(call 40 media_franchise '{"name":"MCU"}')" "$(call 41 media_want_many '{"items":[{"kind":"movie","tmdb":"10138","title":"Iron Man 2"}]}')" \
+  "$(call 42 media_know '{"query":"Dune","year":1984}')" "$(call 43 media_search '{"query":"Dune","where":"library"}')" "$(call 44 media_set_status '{"entry":999,"status":"wanted"}')")"
+grep -q '^GET /api/franchise?q=MCU$' "$T/ml.log" && [[ "$(iserr 40 "$out")" == false ]] && grep -q "Iron Man" <<<"$(text 40 "$out")" && ok "media_franchise asks medialib" || bad "franchise: $out $(cat "$T/ml.log")"
+grep -q '^POST /api/franchise {"items": \[{"kind": "movie", "tmdb": "10138"' "$T/ml.log" && ok "media_want_many posts the picked ids" || bad "want_many: $(cat "$T/ml.log")"
+grep -q '^POST /api/titles .*"status": "known"' "$T/ml.log" && ok "media_know: recorded as known, not downloaded" || bad "know: $(cat "$T/ml.log")"
+grep -q '^GET /api/items?q=Dune&kind=movie' "$T/ml.log" && ok "media_search where=library: your files" || bad "library search: $(cat "$T/ml.log")"
+[[ "$(iserr 44 "$out")" == true ]] && grep -q "no such entry" <<<"$(text 44 "$out")" && ok "an error from medialib comes back as an error" || bad "error: $out"
+kill "$MLPID" 2>/dev/null || true
+out="$(SF_MCP_MEDIALIB_URL="http://127.0.0.1:1" mcp "$(call 45 media_titles '{}')")"
+[[ "$(iserr 45 "$out")" == true ]] && grep -q "not answering" <<<"$(text 45 "$out")" && ok "medialib not running: says so" || bad "down: $out"
+
 [[ $fail -eq 0 ]] && echo "MCP TESTS PASSED" || { echo "MCP TESTS FAILED"; exit 1; }

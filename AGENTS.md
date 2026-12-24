@@ -65,7 +65,10 @@ files that say `managed by serverforge`; the next run rewrites them.
 
 `mcp/serverforge-mcp` offers the same through MCP (stdio): `list_modules`, `status`, `pending_steps`, `drift`,
 `dry_run` (returns an `approval_token`) and `apply` (needs that token: same config contents, same
-modules, once, within 30 minutes). Run it on the server as root, e.g. over SSH:
+modules, once, within 30 minutes). With the media catalog (medialib) installed it also has
+`media_search`, `media_titles`, `media_related`, `media_franchise`, `media_want`, `media_want_many`,
+`media_know` and `media_set_status`: requesting downloads uses the user's bandwidth and disk, so name the
+exact titles (and that they go to Jellyseerr/Radarr/Sonarr/Lidarr) and wait for their yes. Run it on the server as root, e.g. over SSH:
 `claude mcp add serverforge -- ssh -T admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp`.
 The token proves a dry run happened; showing its plan to the user and getting their go is still yours.
 

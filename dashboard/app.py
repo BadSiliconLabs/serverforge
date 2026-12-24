@@ -33,6 +33,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -342,21 +343,74 @@ def library_stats(url):
         return None
 
 
-def medialib_call(stats_url, method="GET", body=None):
-    """the wanted list on medialib's API (same host as its stats): GET the list, POST an entry"""
+# the media catalog (medialib's API on localhost) through the dashboard: only these routes. Reads
+# and writes need a signed-in user; writes are JSON only (see do_POST).
+ML_GET = re.compile(r"/api/(wanted|titles|lookup|related|franchise|items)")
+ML_POST = re.compile(r"/api/(wanted|titles|titles/\d+|titles/\d+/forget|franchise)")
+ML_FIELDS = {"query", "kind", "year", "artist", "status", "items"}
+
+
+def medialib_proxy(stats_url, method, path, query="", body=None):
     base = stats_url.rsplit("/api/", 1)[0]
-    req = urllib.request.Request(base + "/api/wanted", method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(base + path + ("?" + query if query else ""), method=method,
+                                 data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=90) as r:
-            return r.status, json.loads(r.read().decode() or "null")
+        with urllib.request.urlopen(req, timeout=120) as r:
+            code, data = r.status, json.loads(r.read().decode() or "null")
     except urllib.error.HTTPError as e:
         try:
-            return e.code, json.loads(e.read().decode() or "null")
+            code, data = e.code, json.loads(e.read().decode() or "null")
         except ValueError:
-            return e.code, {"error": "medialib answered %d" % e.code}
+            code, data = e.code, {"error": "medialib answered %d" % e.code}
     except (OSError, ValueError):
-        return 503, {"error": "the library catalog (medialib) is not answering"}
+        return 503, {"error": "the media catalog (medialib) is not answering"}
+
+    def posters(x):   # posters through /api/poster (see poster_fetch)
+        if isinstance(x, dict):
+            if isinstance(x.get("poster"), str) and x["poster"].startswith("https://"):
+                x["poster"] = "/api/poster?u=" + quote(x["poster"], safe="")
+            for v in x.values():
+                posters(v)
+        elif isinstance(x, list):
+            for v in x:
+                posters(v)
+    posters(data)
+    return code, data
+
+
+# posters for the search results: fetched here, so the page needs no outside image hosts (its CSP stays
+# 'self') and the browser talks to nobody else. Only these hosts, only images, at most 2 MB, cached.
+POSTER_HOSTS = {"image.tmdb.org", "artworks.thetvdb.com", "thetvdb.com", "coverartarchive.org", "archive.org",
+                "assets.fanart.tv", "imagecache.lidarr.audio", "imagecache.radarr.video", "imagecache.sonarr.tv"}
+POSTER_CACHE = {}
+POSTER_LOCK = threading.Lock()
+
+
+def poster_fetch(url):
+    u = urlparse(url)
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not (host in POSTER_HOSTS or any(host.endswith("." + h) for h in ("archive.org",))):
+        return None
+    # TMDB serves smaller sizes: ask for w185 instead of the original
+    if host == "image.tmdb.org":
+        url = re.sub(r"/t/p/[^/]+/", "/t/p/w185/", url)
+    with POSTER_LOCK:
+        if url in POSTER_CACHE:
+            return POSTER_CACHE[url]
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "serverforge-dashboard"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            ctype = r.headers.get("Content-Type", "").split(";")[0]
+            data = r.read(2 * 1024 * 1024 + 1)
+        if not ctype.startswith("image/") or len(data) > 2 * 1024 * 1024:
+            return None
+    except (OSError, ValueError):
+        return None
+    with POSTER_LOCK:
+        if len(POSTER_CACHE) > 300:
+            POSTER_CACHE.clear()
+        POSTER_CACHE[url] = (ctype, data)
+    return ctype, data
 
 
 def health_problems(directory):
@@ -922,9 +976,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(data)
         if path == "/api/me":
             return self.send_json({"user": State.auth.get("user"), "title": State.cfg.get("title", "Server")})
-        if path == "/api/wanted":
-            code, data = medialib_call(State.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats"))
+        if path == "/api/library":   # your files (medialib's /api/items), by kind
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            kind = {"movie": "movie", "show": "episode", "album": "track"}.get(q.get("kind", ""), "")
+            code, data = medialib_proxy(State.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats"), "GET", "/api/items",
+                                        urllib.parse.urlencode({"q": q.get("q", "")[:200], "kind": kind, "limit": 200}))
             return self.send_json(data, code)
+        if ML_GET.fullmatch(path):
+            code, data = medialib_proxy(State.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats"), "GET", path, urlparse(self.path).query[:1000])
+            return self.send_json(data, code)
+        if path == "/api/poster":
+            got = poster_fetch(parse_qs(urlparse(self.path).query).get("u", [""])[0])
+            if not got:
+                return self.send_bytes(404, b"no such poster", "text/plain")
+            return self.send_bytes(200, got[1], got[0], cache="private, max-age=86400")
         return self.send_bytes(404, b"not found", "text/plain")
 
     def do_POST(self):
@@ -935,7 +1000,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if length < 0 or length > 4096:
+        if length < 0 or length > (65536 if ML_POST.fullmatch(path) else 4096):
             self.close_connection = True
             return self.send_bytes(413, b"bad or too large request body", "text/plain")
         body = self.rfile.read(length).decode("utf-8", "replace")
@@ -945,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
                 with State.lock:
                     State.sessions.pop(c["sfd_session"].value, None)
             return self.redirect("/login", [self.cookie("", 0)])
-        if path == "/api/wanted":
+        if ML_POST.fullmatch(path):
             # signed in, and JSON only: a page on another site can neither send the session cookie
             # (SameSite=Strict) nor a JSON request without the browser asking this server first
             if not self.session_user():
@@ -954,10 +1019,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "JSON only"}, 415)
             try:
                 d = json.loads(body or "{}")
-                entry = {k: d.get(k) for k in ("query", "kind", "year", "artist") if d.get(k) not in (None, "")}
+                entry = {k: v for k, v in d.items() if k in ML_FIELDS and v not in (None, "")}
             except (ValueError, AttributeError):
                 return self.send_json({"error": "bad JSON"}, 400)
-            code, data = medialib_call(State.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats"), "POST", entry)
+            code, data = medialib_proxy(State.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats"), "POST", path, body=entry)
             return self.send_json(data, code)
         if path != "/login":
             return self.send_bytes(404, b"not found", "text/plain")
