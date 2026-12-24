@@ -116,6 +116,8 @@ run_module() (
 )
 set +e; run_module >"$T/mod.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "module run failed"; tail "$T/mod.log"; }
 [[ -x "$R/usr/local/bin/medialib" && -x "$T/appdata2/medialib/hook.sh" ]] && ok "medialib and its hook installed" || bad "files missing"
+[[ -f "$R/usr/local/lib/medialib/catalog.py" && "$(stat -c %a "$R/etc/serverforge/medialib/medialib.env")" == 600 ]] && ok "its catalog installed; settings root-only (they can hold a TMDB key)" || bad "catalog / env mode"
+MEDIALIB_LIB="$R/usr/local/lib/medialib" MEDIALIB_DB="$T/inst.db" MEDIALIB_ENV="$T/none.env" python3 "$R/usr/local/bin/medialib" titles >/dev/null 2>&1 && ok "the installed medialib finds its catalog" || bad "installed medialib cannot import catalog"
 [[ "$(stat -c %a "$T/lib2/.medialib/inbox")" == 770 ]] && ok "inbox writable by the media apps' user" || bad "inbox mode"
 grep -q "DirectoryNotEmpty=$T/lib2/.medialib/inbox" "$R/etc/systemd/system/medialib-ingest.path" && grep -q "OnCalendar=hourly" "$R/etc/systemd/system/medialib-scan.timer" \
   && grep -q "enable --now --quiet medialib-ingest.path medialib-scan.timer medialib-sync.timer medialib-api.service" "$T/calls.log" && ok "inbox watcher, hourly scan, wanted-list sync and API enabled" || bad "units"

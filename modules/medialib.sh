@@ -19,6 +19,14 @@ module_medialib() {
   cfg MEDIALIB_DIR "$MEDIA_CONFIG_ROOT/medialib"
   cfg MEDIALIB_PROBE "yes"       # read codecs, resolution and languages with ffprobe (installs ffmpeg)
   cfg MEDIALIB_PORT "8787"
+  cfg MEDIALIB_TMDB_KEY ""        # optional: your TMDB key (v3 key or v4 read token) for search, series, franchises
+  cfg MEDIALIB_TMDB_LANG "en-US"
+  cfg MEDIALIB_JELLYSEERR "yes"   # with Jellyseerr installed: its requests on the list, yours as its requests
+  cfg MEDIALIB_QUALITY ""         # quality profile by name for titles added straight to Radarr/Sonarr (default: the first)
+  cfg MEDIALIB_UNAVAILABLE_DAYS "30"
+  [[ "$MEDIALIB_JELLYSEERR" =~ ^(yes|no)$ ]] || die "MEDIALIB_JELLYSEERR must be yes or no"
+  [[ "$MEDIALIB_UNAVAILABLE_DAYS" =~ ^[0-9]+$ ]] || die "MEDIALIB_UNAVAILABLE_DAYS must be a number of days"
+  [[ -z "$MEDIALIB_TMDB_KEY" || "$MEDIALIB_TMDB_KEY" =~ ^[A-Za-z0-9._-]+$ ]] || die "MEDIALIB_TMDB_KEY does not look like a TMDB key"
   local R="${MEDIALIB_ROOT:-}" etc="${MEDIALIB_ROOT:-}/etc/serverforge/medialib" sd="${MEDIALIB_ROOT:-}/etc/systemd/system"
   local inbox="$MEDIA_ROOT/.medialib/inbox"
   [[ "$MEDIALIB_PORT" =~ ^[0-9]+$ ]] || die "MEDIALIB_PORT must be a number"
@@ -28,7 +36,10 @@ module_medialib() {
   pkg_install "${pkgs[@]}" || warn "could not install ${pkgs[*]}"
 
   write_file "$R/usr/local/bin/medialib" 0755 <"$FORGE_DIR/medialib/medialib"
-  write_file "$etc/medialib.env" 0644 <<EOF
+  run install -d -m 0755 "$R/usr/local/lib/medialib"
+  write_file "$R/usr/local/lib/medialib/catalog.py" 0644 <"$FORGE_DIR/medialib/catalog.py"
+  # root-only: it can hold your TMDB key
+  write_file "$etc/medialib.env" 0600 <<EOF
 # managed by serverforge (medialib): rewritten on every run
 MEDIA_ROOT=$(printf '%q' "$MEDIA_ROOT")
 MEDIALIB_DB=$(printf '%q' "$MEDIALIB_DIR/library.db")
@@ -36,6 +47,11 @@ MEDIALIB_INBOX=$(printf '%q' "$inbox")
 MEDIALIB_PROBE=$(is_true "$MEDIALIB_PROBE" && echo yes || echo no)
 MEDIALIB_PORT=$MEDIALIB_PORT
 MEDIA_CONFIG_ROOT=$(printf '%q' "${MEDIA_CONFIG_ROOT:-/srv/appdata}")
+MEDIALIB_TMDB_KEY=$(printf '%q' "$MEDIALIB_TMDB_KEY")
+MEDIALIB_TMDB_LANG=$(printf '%q' "$MEDIALIB_TMDB_LANG")
+MEDIALIB_JELLYSEERR=$MEDIALIB_JELLYSEERR
+MEDIALIB_QUALITY=$(printf '%q' "$MEDIALIB_QUALITY")
+MEDIALIB_UNAVAILABLE_DAYS=$MEDIALIB_UNAVAILABLE_DAYS
 EOF
 
   # the inbox: written by the *arr apps (they run as the media user), read by root

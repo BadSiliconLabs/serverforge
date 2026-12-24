@@ -8,17 +8,32 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 STATE_FILE = sys.argv[1]
 LOCK = threading.Lock()
 PORTS = {"sonarr": 18989, "radarr": 17878, "lidarr": 18686, "prowlarr": 19696,
-         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533, "bazarr": 16767}
+         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533, "bazarr": 16767, "tmdb": 13333}
 KEYS = {"sonarr": "sonarrkey", "radarr": "radarrkey", "lidarr": "lidarrkey", "prowlarr": "prowlarrkey"}
 SABKEY = "sabkey123"
 # what the *arr lookups find (the wanted list): two films with the same title, a series, an album
 LOOKUP = {
-    "radarr": [{"title": "Dune", "year": 2021, "tmdbId": 438631}, {"title": "Dune", "year": 1984, "tmdbId": 841},
+    "radarr": [{"title": "Dune", "year": 2021, "tmdbId": 438631, "overview": "Paul Atreides...",
+                "images": [{"coverType": "poster", "remoteUrl": "https://image.tmdb.org/t/p/original/dune.jpg"}]},
+               {"title": "Dune", "year": 1984, "tmdbId": 841},
                {"title": "Dune: Part Two", "year": 2024, "tmdbId": 693134}],
     "sonarr": [{"title": "Severance", "year": 2022, "tvdbId": 371980}],
     "lidarr": [{"title": "OK Computer", "foreignAlbumId": "0b6b4ba0-d36f-47bd-b4ea-6a5b91842d29",
                 "artist": {"artistName": "Radiohead", "foreignArtistId": "a74b1b7f-71a5-4011-9441-d0b5e4122711"}}],
 }
+# Jellyseerr's TMDB data (the catalog without a TMDB key) and its requests
+SEERR_MOVIES = {
+    438631: {"id": 438631, "title": "Dune", "releaseDate": "2021-09-15", "posterPath": "/dune.jpg", "collection": {"id": 726871, "name": "Dune Collection"}},
+    693134: {"id": 693134, "title": "Dune: Part Two", "releaseDate": "2024-02-27", "posterPath": "/dune2.jpg", "collection": {"id": 726871, "name": "Dune Collection"}},
+    1170608: {"id": 1170608, "title": "Dune: Part Three", "releaseDate": "2026-12-16", "posterPath": None, "collection": {"id": 726871, "name": "Dune Collection"}},
+    841: {"id": 841, "title": "Dune", "releaseDate": "1984-12-14", "posterPath": None},
+    1726: {"id": 1726, "title": "Iron Man", "releaseDate": "2008-04-30", "posterPath": "/im.jpg"},
+    1724: {"id": 1724, "title": "The Incredible Hulk", "releaseDate": "2008-06-12", "posterPath": None},
+    10138: {"id": 10138, "title": "Iron Man 2", "releaseDate": "2010-04-28", "posterPath": None},
+}
+SEERR_TV = {95396: {"id": 95396, "name": "Severance", "firstAirDate": "2022-02-17", "externalIds": {"tvdbId": 371980},
+                    "seasons": [{"seasonNumber": 0}, {"seasonNumber": 1}, {"seasonNumber": 2}]},
+            85271: {"id": 85271, "name": "WandaVision", "firstAirDate": "2021-01-15", "externalIds": {"tvdbId": 362392}, "seasons": [{"seasonNumber": 1}]}}
 COLL = {"radarr": ("movie", "tmdbId"), "sonarr": ("series", "tvdbId"), "lidarr": ("album", "foreignAlbumId")}
 
 
@@ -68,6 +83,8 @@ S = {
     "hostcfg": {a: {"id": 1, "authenticationMethod": "none", "authenticationRequired": "disabledForLocalAddresses", "username": "", "password": ""} for a in ("sonarr", "radarr", "lidarr", "prowlarr")},
     "portainer": {"admin": None, "init_calls": 0, "fail_first": True, "setup_token": "5e7up70k3n"},
     "nd": {"users": [], "creates": 0},
+    "seerr": {"requests": [{"id": 1, "status": 2, "type": "movie", "media": {"tmdbId": 1726}, "requestedBy": {"displayName": "maria"}},
+                           {"id": 2, "status": 3, "type": "movie", "media": {"tmdbId": 1724}, "requestedBy": {"displayName": "luca"}}]},
     "bz": {"settings": {"general": {"use_sonarr": False, "use_radarr": False}, "sonarr": {"ip": "127.0.0.1", "port": 8989, "apikey": ""},
                         "radarr": {"ip": "127.0.0.1", "port": 7878, "apikey": ""}}, "profiles": [], "languages": [], "posts": 0},
     "immich": {"users": [], "sessions": 0, "logouts": 0, "config": {
@@ -234,6 +251,44 @@ class H(BaseHTTPRequestHandler):
                 js["logged"] = True
                 return self.send(200, {"id": 1}, headers={"Set-Cookie": "connect.sid=abc; Path=/"})
             return self.send(401, {})
+        if self.headers.get("X-Api-Key"):   # the catalog (medialib) talks to it with the API key
+            if self.headers.get("X-Api-Key") != "seerrkey":
+                return self.send(401, {"message": "bad key"})
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            sr = S["seerr"]
+            mm = re.fullmatch(r"/api/v1/(movie|tv|collection)/(\d+)", path)
+            if mm:
+                i = int(mm.group(2))
+                if mm.group(1) == "movie" and i in SEERR_MOVIES:
+                    return self.send(200, SEERR_MOVIES[i])
+                if mm.group(1) == "tv" and i in SEERR_TV:
+                    return self.send(200, SEERR_TV[i])
+                if mm.group(1) == "collection" and i == 726871:
+                    return self.send(200, {"id": i, "name": "Dune Collection", "parts": [dict(SEERR_MOVIES[x], mediaType="movie") for x in (438631, 693134, 1170608)]})
+                return self.send(404, {})
+            if path == "/api/v1/search":
+                t = q.get("query", "").lower()
+                res = [dict(v, mediaType="movie") for v in SEERR_MOVIES.values() if t in v["title"].lower()]
+                res += [dict(v, mediaType="tv") for v in SEERR_TV.values() if t in v["name"].lower()]
+                return self.send(200, {"results": res})
+            if path == "/api/v1/search/keyword":
+                return self.send(200, {"results": [{"id": 180547, "name": "marvel cinematic universe (mcu)"}] if "mcu" in q.get("query", "").lower() else []})
+            if path == "/api/v1/search/company":
+                return self.send(200, {"results": [{"id": 420, "name": "Marvel Studios"}] if "m" in q.get("query", "").lower() else []})
+            if path == "/api/v1/discover/movies" and q.get("keywords") == "180547":
+                return self.send(200, {"totalPages": 1, "results": [dict(SEERR_MOVIES[x], mediaType="movie") for x in (10138, 1726, 1724)]})
+            if path == "/api/v1/discover/tv" and q.get("keywords") == "180547":
+                return self.send(200, {"totalPages": 1, "results": [dict(SEERR_TV[85271], mediaType="tv")]})
+            if path == "/api/v1/request" and m == "GET":
+                return self.send(200, {"pageInfo": {"pages": 1}, "results": sr["requests"]})
+            if path == "/api/v1/request" and m == "POST":
+                if any(r["media"]["tmdbId"] == data.get("mediaId") and r["status"] != 3 for r in sr["requests"]):
+                    return self.send(409, {"message": "Request for this media already exists."})
+                r = {"id": len(sr["requests"]) + 1, "status": 2, "type": data["mediaType"], "media": {"tmdbId": data["mediaId"]},
+                     "requestedBy": {"displayName": "serverforge"}, "body": data}
+                sr["requests"].append(r)
+                return self.send(201, r)
+            return self.send(404, {})
         if self.headers.get("Cookie", "").find("connect.sid=abc") < 0:
             return self.send(403, {})
         if path == "/api/v1/settings/jellyfin/library":
@@ -321,6 +376,22 @@ class H(BaseHTTPRequestHandler):
                 return self.send(400, {"message": "password too short"})
             pt["admin"] = {"user": data["Username"], "pass": data["Password"]}
             return self.send(200, {"Id": 1, "Username": data["Username"]})
+        return self.send(404, {})
+
+    # ---------------- TMDB (the wanted list's search with MEDIALIB_TMDB_KEY)
+    def h_tmdb(self, m):
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if self.headers.get("Authorization") != "Bearer " + "t" * 50 and q.get("api_key") != "v3key":
+            return self.send(401, {"status_message": "Invalid API key"})
+        if u.path == "/3/search/movie":
+            res = [{"id": 438631, "title": "Dune", "release_date": "2021-09-15", "overview": "Paul...", "poster_path": "/d5NXSklXo0qyIYkgV94XAgMIckC.jpg"},
+                   {"id": 841, "title": "Dune", "release_date": "1984-12-14", "overview": "", "poster_path": None}]
+            return self.send(200, {"results": [r for r in res if q.get("query", "").lower() in r["title"].lower()]})
+        if u.path == "/3/search/tv":
+            return self.send(200, {"results": [{"id": 95396, "name": "Severance", "first_air_date": "2022-02-17", "overview": "", "poster_path": "/sev.jpg"}]})
+        if u.path == "/3/tv/95396/external_ids":
+            return self.send(200, {"tvdb_id": 371980})
         return self.send(404, {})
 
     # ---------------- bazarr (form-encoded settings, like its web UI: settings-<section>-<key>)

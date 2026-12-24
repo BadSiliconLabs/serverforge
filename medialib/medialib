@@ -11,12 +11,22 @@
   medialib serve [--port 8787]    JSON API on 127.0.0.1: /api/items?q=&kind=, /api/stats,
                                   /api/missing-subs?lang=, /api/item/<id>, /api/wanted (GET, and POST to add)
 
-The wanted list: the other way round. Put a title on it, and serverforge has Radarr/Sonarr/Lidarr
-find and download it; it is ticked off when the file lands in the library.
+The titles (catalog.py): what you have, want, know about. Movies and shows go through Jellyseerr
+when it is installed (and its requests come onto this list), else to Radarr/Sonarr; albums to Lidarr.
   medialib want TITLE [--year Y] [--kind movie|show|album] [--artist A]   (or tmdb:ID / tvdb:ID / mbid)
-  medialib wanted [--json]        the list: pending, added (searching), have, not found (with candidates)
-  medialib unwant ID              off the list (what the *arr app already added stays there)
-  medialib sync                   hand the pending titles over (also run every 15 minutes, and by want)
+  medialib want --entry ID        a known title: download it after all
+  medialib know TITLE [--year Y]  record it without downloading (or: know --entry ID)
+  medialib titles [--status wanted|have|known|unavailable] [--json]   (also: wanted)
+  medialib unwant ID              off the catalog (what Jellyseerr/the *arr app has stays there)
+  medialib lookup TEXT [--kind ...] [--json]     search before wanting: year, ids, have it / on the list
+  medialib related TITLE [--kind show]           the film series it belongs to, with what you have
+                                                 (a show: its seasons and the episodes you have)
+  medialib franchise NAME [--source s:ID] [--want 2,5|missing]   every film and show of a franchise
+                                                 ("MCU", "Star Wars"), have it / wanted / known, pick some
+  medialib collections [--all]    fill in the rest of each film series you own, as known (daily by itself)
+  medialib sync                   Jellyseerr's requests in, pending titles out, arrivals ticked off
+                                  (every 15 minutes, and after want)
+Metadata from TMDB with MEDIALIB_TMDB_KEY, else from Jellyseerr (TMDB's data, no key), else the *arr apps.
 
 Settings (environment, or /etc/serverforge/medialib/medialib.env):
   MEDIA_ROOT (/srv/media), MEDIALIB_DB (/srv/appdata/medialib/library.db),
@@ -77,6 +87,12 @@ INBOX = os.environ.get("MEDIALIB_INBOX", os.path.join(ROOT, ".medialib", "inbox"
 PROBE = os.environ.get("MEDIALIB_PROBE", "yes").lower() in ("1", "yes", "true", "on")
 CONTAINER_ROOT = "/data"   # where the *arr containers see MEDIA_ROOT
 
+# the catalog (titles, the wanted list, Jellyseerr, franchises) lives next to this file
+sys.path.insert(0, os.environ.get("MEDIALIB_LIB", "/usr/local/lib/medialib"))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import catalog  # noqa: E402
+from catalog import lookup, sync, want  # noqa: E402
+
 COLS = ["path", "kind", "title", "year", "show", "season", "episode", "artist", "album", "track",
         "size", "mtime", "duration", "width", "height", "vcodec", "bitdepth", "hdr", "acodecs", "alangs",
         "slangs", "ext_subs", "tmdb", "imdb", "tvdb", "mbid", "added", "updated"]
@@ -98,6 +114,7 @@ def db():
         id INTEGER PRIMARY KEY, kind TEXT NOT NULL, query TEXT NOT NULL, year INTEGER, artist TEXT,
         status TEXT NOT NULL DEFAULT 'pending', title TEXT, tmdb TEXT, tvdb TEXT, mbid TEXT,
         arr_id INTEGER, note TEXT, added REAL, updated REAL)""")
+    catalog.migrate(c)
     c.execute("""CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY, at REAL, app TEXT, type TEXT, path TEXT, detail TEXT)""")
     c.execute("CREATE INDEX IF NOT EXISTS items_kind ON items(kind)")
@@ -521,213 +538,6 @@ def cmd_export(args):
     return 0
 
 
-# ---------------------------------------------------------------- the wanted list (the other way round)
-
-APPS = {"movie": ("radarr", 7878, "/api/v3", "movie"), "show": ("sonarr", 8989, "/api/v3", "series"),
-        "album": ("lidarr", 8686, "/api/v1", "album")}
-
-
-def arr_conn(app, port, base):
-    """URL and API key of an *arr app: MEDIALIB_<APP>_URL/_KEY, else 127.0.0.1 and its own config.xml"""
-    url = os.environ.get(f"MEDIALIB_{app.upper()}_URL", f"http://127.0.0.1:{port}").rstrip("/") + base
-    key = os.environ.get(f"MEDIALIB_{app.upper()}_KEY", "")
-    if not key:
-        cfg = os.path.join(os.environ.get("MEDIA_CONFIG_ROOT", "/srv/appdata"), app, "config.xml")
-        try:
-            m = re.search(r"<ApiKey>([^<]+)</ApiKey>", open(cfg, encoding="utf-8").read())
-            key = m.group(1) if m else ""
-        except OSError:
-            pass
-    return url, key
-
-
-def arr_call(url, key, method, path, body=None):
-    req = urllib.request.Request(url + path, method=method, headers={"X-Api-Key": key, "Content-Type": "application/json"},
-                                 data=json.dumps(body).encode() if body is not None else None)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        raw = r.read()
-    return json.loads(raw) if raw else None
-
-
-def norm(s):
-    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower().replace("&", "and")).strip()
-
-
-def pick(kind, w, results):
-    """the lookup result that IS the wanted title, or None (with a guess nobody asked for, we would
-    download the wrong thing): an id query, or the same title (and year, when one was given)"""
-    q = w["query"].strip()
-    if re.fullmatch(r"(tmdb|tvdb):\d+|lidarr:[0-9a-f-]{36}|[0-9a-f-]{36}", q) and results:
-        return results[0]
-    want_t, want_y, want_a = norm(q), w["year"], norm(w["artist"])
-    hits = []
-    for r in results:
-        t = norm(r.get("title"))
-        if kind == "album":
-            a = norm((r.get("artist") or {}).get("artistName") or r.get("artistName"))
-            if t == want_t and (not want_a or a == want_a):
-                hits.append(r)
-        elif t == want_t and (not want_y or r.get("year") == want_y):
-            hits.append(r)
-    # exactly one: that is it. Several (two films called "Dune"): a year or the id must say which
-    return hits[0] if len(hits) == 1 else None
-
-
-def describe(r):
-    if "artist" in r and isinstance(r["artist"], dict):
-        return f"{r['artist'].get('artistName', '?')} - {r.get('title')}"
-    return f"{r.get('title')} ({r.get('year') or '?'})"
-
-
-def sync_one(c, w):
-    kind = w["kind"]
-    app, port, base, coll = APPS[kind]
-    url, key = arr_conn(app, port, base)
-    if not key:
-        return "error", f"{app} is not set up here (no API key)"
-    term = w["query"] if kind != "album" or not w["artist"] else f"{w['artist']} {w['query']}"
-    if kind == "album" and re.fullmatch(r"[0-9a-f-]{36}", term):
-        term = "lidarr:" + term
-    results = arr_call(url, key, "GET", f"/{coll}/lookup?term=" + urllib.parse.quote(term)) or []
-    r = pick(kind, w, results)
-    if not r:
-        cands = "; ".join(describe(x) for x in results[:3])
-        return "not found", ("did you mean: " + cands + " (add it again with --year, or by id)") if cands else f"{app} found nothing for it"
-    ids = {"title": r.get("title"), "tmdb": str(r.get("tmdbId") or "") or None, "tvdb": str(r.get("tvdbId") or "") or None,
-           "mbid": r.get("foreignAlbumId") or None}
-    if r.get("id"):   # already in the *arr app: nothing to add (it monitors it already, or you chose not to)
-        c.execute("UPDATE wanted SET title=?, tmdb=?, tvdb=?, mbid=?, arr_id=? WHERE id=?",
-                  (ids["title"], ids["tmdb"], ids["tvdb"], ids["mbid"], r["id"], w["id"]))
-        return "added", f"already in {app}"
-    profiles = arr_call(url, key, "GET", "/qualityprofile") or []
-    roots = arr_call(url, key, "GET", "/rootfolder") or []
-    if not profiles or not roots:
-        return "error", f"{app} has no quality profile or root folder yet"
-    want_p = os.environ.get("MEDIALIB_QUALITY", "")
-    prof = next((p for p in profiles if p.get("name") == want_p), profiles[0])
-    body = dict(r, qualityProfileId=prof["id"], rootFolderPath=roots[0]["path"], monitored=True)
-    if kind == "movie":
-        body.update(minimumAvailability="released", addOptions={"searchForMovie": True})
-    elif kind == "show":
-        body.update(seasonFolder=True, addOptions={"monitor": "all", "searchForMissingEpisodes": True})
-    else:
-        meta = arr_call(url, key, "GET", "/metadataprofile") or [{"id": 1}]
-        artist = dict(r.get("artist") or {}, qualityProfileId=prof["id"], metadataProfileId=meta[0]["id"],
-                      rootFolderPath=roots[0]["path"], monitored=True, addOptions={"monitor": "none"})
-        body.update(artist=artist, addOptions={"searchForNewAlbum": True})
-    added = arr_call(url, key, "POST", f"/{coll}", body) or {}
-    c.execute("UPDATE wanted SET title=?, tmdb=?, tvdb=?, mbid=?, arr_id=? WHERE id=?",
-              (ids["title"], ids["tmdb"], ids["tvdb"], ids["mbid"], added.get("id"), w["id"]))
-    return "added", f"{app} is searching for {describe(r)}"
-
-
-def have_it(c, w):
-    """the library holds it: by the ids the *arr events and scans recorded"""
-    col, val = {"movie": ("tmdb", w["tmdb"]), "show": ("tvdb", w["tvdb"]), "album": ("mbid", w["mbid"])}[w["kind"]]
-    if not val:
-        return 0
-    return c.execute(f"SELECT COUNT(*) FROM items WHERE {col} = ?", (val,)).fetchone()[0]
-
-
-def sync(c):
-    out = []
-    for w in [dict(r) for r in c.execute("SELECT * FROM wanted WHERE status IN ('pending', 'error')")]:
-        try:
-            status, note = sync_one(c, w)
-        except Exception as e:  # one title must not stop the others
-            status, note = "error", f"{type(e).__name__}: {e}"
-        c.execute("UPDATE wanted SET status=?, note=?, updated=? WHERE id=?", (status, note, time.time(), w["id"]))
-        out.append(f"{w['query']}: {status} ({note})")
-    for w in [dict(r) for r in c.execute("SELECT * FROM wanted WHERE status = 'added'")]:
-        n = have_it(c, w)
-        if n:
-            c.execute("UPDATE wanted SET status='have', note=?, updated=? WHERE id=?",
-                      (f"in the library ({n} file{'s' if n > 1 else ''})", time.time(), w["id"]))
-            out.append(f"{w['title'] or w['query']}: have")
-    c.commit()
-    return out
-
-
-def want(c, query, kind="movie", year=None, artist=None):
-    if kind not in APPS:
-        raise ValueError("kind: movie, show or album")
-    query = (query or "").strip()
-    if not query or len(query) > 200:
-        raise ValueError("a title (or tmdb:ID, tvdb:ID, an album's MusicBrainz id)")
-    if kind == "album" and not artist and not re.fullmatch(r"(lidarr:)?[0-9a-f-]{36}", query):
-        raise ValueError("an album needs --artist (or its MusicBrainz id)")
-    dup = c.execute("SELECT id FROM wanted WHERE kind=? AND lower(query)=lower(?) AND COALESCE(year,0)=COALESCE(?,0) AND status != 'have'",
-                    (kind, query, year)).fetchone()
-    if dup:
-        return dup[0]
-    cur = c.execute("INSERT INTO wanted (kind, query, year, artist, added, updated) VALUES (?, ?, ?, ?, ?, ?)",
-                    (kind, query, year, artist, time.time(), time.time()))
-    c.commit()
-    return cur.lastrowid
-
-
-def opt(args, name, default=None):
-    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
-
-
-def cmd_want(args):
-    words = []
-    skip = False
-    for i, a in enumerate(args):
-        if skip:
-            skip = False
-            continue
-        if a in ("--year", "--kind", "--artist"):
-            skip = True
-            continue
-        words.append(a)
-    year = opt(args, "--year")
-    c = db()
-    try:
-        wid = want(c, " ".join(words), opt(args, "--kind", "movie"), int(year) if year else None, opt(args, "--artist"))
-    except ValueError as e:
-        print(f"medialib: {e}", file=sys.stderr)
-        return 2
-    print(f"medialib: on the wanted list (#{wid})")
-    for line in sync(c):
-        print("medialib:", line)
-    return 0
-
-
-def wanted_rows(c):
-    return [dict(r) for r in c.execute("SELECT * FROM wanted ORDER BY status = 'have', added DESC")]
-
-
-def cmd_wanted(args):
-    rs = wanted_rows(db())
-    if "--json" in args:
-        print(json.dumps(rs, indent=1))
-        return 0
-    if not rs:
-        print("the wanted list is empty: medialib want \"Some movie\" --year 2021")
-    for r in rs:
-        what = r["title"] or r["query"]
-        print(f"#{r['id']:<4} {r['kind']:<6} {r['status']:<10} {what}{' (' + str(r['year']) + ')' if r['year'] else ''}{'  - ' + r['note'] if r['note'] else ''}")
-    return 0
-
-
-def cmd_unwant(args):
-    if not args or not args[0].isdigit():
-        print("usage: medialib unwant ID", file=sys.stderr)
-        return 2
-    c = db()
-    n = c.execute("DELETE FROM wanted WHERE id = ?", (int(args[0]),)).rowcount
-    c.commit()
-    print("medialib: removed from the wanted list" if n else "medialib: no such entry")
-    return 0 if n else 1
-
-
-def cmd_sync(_args):
-    for line in sync(db()):
-        print("medialib:", line)
-    return 0
-
-
 class Api(BaseHTTPRequestHandler):
     def send_json(self, obj, code=200):
         data = json.dumps(obj).encode()
@@ -749,8 +559,24 @@ class Api(BaseHTTPRequestHandler):
                 return self.send_json(rows(c, where, params, limit=min(int(q.get("limit", 500)), 5000)))
             if u.path == "/api/missing-subs":
                 return self.send_json(missing_subs(c, q.get("lang", "en")))
-            if u.path == "/api/wanted":
-                return self.send_json(wanted_rows(c))
+            if u.path in ("/api/wanted", "/api/titles"):
+                return self.send_json(catalog.titles(c, q.get("status")))
+            if u.path in ("/api/related", "/api/franchise"):
+                try:
+                    if u.path == "/api/related":
+                        return self.send_json(catalog.related(c, q.get("q", ""), q.get("kind", "movie")))
+                    return self.send_json(catalog.franchise(c, q.get("q", ""), q.get("source") or None))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                except OSError as e:
+                    return self.send_json({"error": f"the lookup failed: {e}"}, 502)
+            if u.path == "/api/lookup":
+                try:
+                    return self.send_json(lookup(c, q.get("kind", "movie"), q.get("q", "")))
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                except OSError as e:
+                    return self.send_json({"error": f"the search failed: {e}"}, 502)
             m = re.fullmatch(r"/api/item/(\d+)", u.path)
             if m:
                 r = c.execute("SELECT * FROM items WHERE id = ?", (int(m.group(1)),)).fetchone()
@@ -760,8 +586,10 @@ class Api(BaseHTTPRequestHandler):
             c.close()
 
     def do_POST(self):
-        """POST /api/wanted {"query": ..., "kind": movie|show|album, "year": ..., "artist": ...}"""
-        if urlparse(self.path).path != "/api/wanted":
+        """POST /api/wanted (or /api/titles) {"query", "kind", "year", "artist", "status": "wanted"|"known"};
+        /api/titles/<id> {"status": "wanted"|"known"}; /api/titles/<id>/forget; /api/franchise {"items": [...]}"""
+        path = urlparse(self.path).path
+        if path not in ("/api/wanted", "/api/titles", "/api/franchise") and not re.fullmatch(r"/api/titles/\d+(/forget)?", path):
             return self.send_json({"error": "not found"}, 404)
         # a browser page elsewhere must not be able to add downloads: JSON only, no cross-site form posts
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
@@ -771,13 +599,33 @@ class Api(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
             c = db()
             try:
-                wid = want(c, d.get("query"), d.get("kind", "movie"), int(d["year"]) if d.get("year") else None, d.get("artist"))
-                result = sync(c)
+                m = re.fullmatch(r"/api/titles/(\d+)(/forget)?", path)
+                if m and m.group(2):
+                    c.execute("DELETE FROM wanted WHERE id = ?", (int(m.group(1)),))
+                    c.commit()
+                    return self.send_json({"forgotten": int(m.group(1))})
+                if m:
+                    row = catalog.set_status(c, m.group(1), d.get("status"))
+                    return self.send_json({"title": row, "sync": sync(c)})
+                if path == "/api/franchise":
+                    ids = catalog.want_many(c, d.get("items") or [])
+                    return self.send_json({"wanted": ids, "sync": sync(c)}, 201)
+                year = int(d["year"]) if d.get("year") else None
+                if d.get("status") == "known":
+                    wid, cands = catalog.know(c, d.get("query"), d.get("kind", "movie"), year, d.get("artist"))
+                    if not wid:
+                        return self.send_json({"error": "which one? " + "; ".join(catalog.describe(x) for x in cands or []) or "nothing found"}, 409)
+                    result = []
+                else:
+                    wid = want(c, d.get("query"), d.get("kind", "movie"), year, d.get("artist"))
+                    result = sync(c)
                 row = dict(c.execute("SELECT * FROM wanted WHERE id = ?", (wid,)).fetchone())
             finally:
                 c.close()
         except (ValueError, TypeError) as e:
             return self.send_json({"error": str(e)}, 400)
+        except OSError as e:
+            return self.send_json({"error": f"the lookup failed: {e}"}, 502)
         return self.send_json({"wanted": row, "sync": result}, 201)
 
     def log_message(self, *a):
@@ -791,10 +639,12 @@ def cmd_serve(args):
     ThreadingHTTPServer(("127.0.0.1", port), Api).serve_forever()
 
 
+catalog.db = db
+
+
 def main(argv):
     cmds = {"scan": cmd_scan, "ingest": cmd_ingest, "search": cmd_search, "show": cmd_show, "stats": cmd_stats,
-            "missing-subs": cmd_missing_subs, "export": cmd_export, "serve": cmd_serve,
-            "want": cmd_want, "wanted": cmd_wanted, "unwant": cmd_unwant, "sync": cmd_sync}
+            "missing-subs": cmd_missing_subs, "export": cmd_export, "serve": cmd_serve, **catalog.COMMANDS}
     if not argv or argv[0] in ("-h", "--help") or argv[0] not in cmds:
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2

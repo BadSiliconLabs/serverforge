@@ -52,7 +52,7 @@ printf 'radarr_eventtype=Download\nradarr_movie_tmdbid=438631\nradarr_moviefile_
 python3 "$ML" ingest >"$T/ing" 2>&1
 python3 "$ML" wanted --json >"$T/list.json"
 [[ "$(jq -r '.[] | select(.tmdb == "438631") | .status' "$T/list.json")" == have ]] && grep -q "Dune: have" "$T/ing" && ok "ticked off when the file arrives" || bad "not ticked: $(jq -c '.[] | {query, status, tmdb}' "$T/list.json") $(cat "$T/ing")"
-python3 "$ML" wanted >"$T/list.txt"; grep -q "not found" "$T/list.txt" && grep -q "added" "$T/list.txt" && ok "wanted: the list with each status" || bad "list: $(cat "$T/list.txt")"
+python3 "$ML" wanted >"$T/list.txt"; grep -q "not found" "$T/list.txt" && grep -q " wanted " "$T/list.txt" && ok "wanted: the list with each status" || bad "list: $(cat "$T/list.txt")"
 id="$(jq -r '.[] | select(.status == "not found") | .id' "$T/list.json" | head -1)"
 python3 "$ML" unwant "$id" >/dev/null && [[ "$(python3 "$ML" wanted --json | jq --arg i "$id" '[.[] | select(.id == ($i | tonumber))] | length')" == 0 ]] && ok "unwant takes it off" || bad "unwant"
 
