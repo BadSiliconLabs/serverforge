@@ -93,6 +93,9 @@ class H(BaseHTTPRequestHandler):
         return self.rfile.read(n).decode() if n else ""
 
     def send(self, code, obj=None, raw=None, headers=None):
+        # save the state BEFORE answering: a client that exits on the answer and is followed at once by a
+        # check of the state file must see the change (it raced before, in CI)
+        dump()
         data = raw if raw is not None else (json.dumps(obj).encode() if obj is not None else b"")
         self.send_response(code)
         for k, v in (headers or {}).items():

@@ -131,8 +131,8 @@ function renderSlow(d) {
   al.hidden = !alerts.length; alerts.forEach(([k, t]) => al.append(el("div", "alert " + k, t)));
 
   // this server: GPU, connections, library
-  const sv = $("server"); clear(sv); let any = false;
-  const kv = (k, v) => { const r = el("div", "kv"); r.append(el("span", "muted", k), el("span", "", v)); sv.append(r); any = true; };
+  const srv = $("server"); clear(srv); let any = false;
+  const kv = (k, v) => { const r = el("div", "kv"); r.append(el("span", "muted", k), el("span", "", v)); srv.append(r); any = true; };
   const codec = { h264: "H.264", hevc: "HEVC", hevc10: "HEVC 10-bit", av1: "AV1", vp9: "VP9" };
   if (d.gpu) kv("GPU", d.gpu.model + " · " + String(d.gpu.method || "").toUpperCase() + " encodes " + (d.gpu.encode || []).map((c) => codec[c]).filter(Boolean).join(", "));
   if (d.network) {
