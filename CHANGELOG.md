@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- Wizard: two more media questions: Jellyfin for the TVs and phones at home (`JELLYFIN_BIND="lan"`), and
+  torrents through a VPN (`MEDIA_ROUTES="qbittorrent=vpn"`, with where the provider's details go).
 - `medialink`: Bazarr is wired up: connected to Sonarr and Radarr, and (the first time) a languages
   profile with `BAZARR_LANGUAGES` as the default for series and movies. Only the subtitle providers
   are left to you (most want an account of your own).

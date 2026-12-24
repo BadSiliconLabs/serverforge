@@ -293,6 +293,27 @@ _w_role_questions() {
     _w_yes "Request page for the family (Jellyseerr)" "$(_w_svc_def jellyseerr n)" && svc+=",jellyseerr"
     _w_yes "Cloudflare-protected indexers (FlareSolverr)" "$(_w_svc_def flaresolverr n)" && svc+=",flaresolverr"
     _w_set MEDIA_SERVICES "$svc"
+    # Jellyfin for the TVs and phones at home (any address already set counts as yes and is kept)
+    local jb; jb="$(_w_cur JELLYFIN_BIND 127.0.0.1)"
+    if _w_yes "TVs and phones at home play from Jellyfin directly (on this server's LAN address; the apps find it by themselves)" "$([[ $jb != 127.0.0.1 ]] && echo y || echo n)"; then
+      [[ "$jb" != 127.0.0.1 ]] || jb=lan; _w_set JELLYFIN_BIND "$jb"
+    else
+      _w_set JELLYFIN_BIND 127.0.0.1
+    fi
+    # torrents through a VPN tunnel (gluetun); the provider's details are secrets: a root-only file, not this config
+    if [[ ",$svc," == *",qbittorrent,"* ]]; then
+      local routes tun
+      routes="$(_w_cur MEDIA_ROUTES "")"; tun="$(sed -n 's/.*\bqbittorrent=\([a-z0-9-]*\).*/\1/p' <<<"$routes")"
+      [[ "$tun" == direct ]] && tun=""
+      if _w_yes "Send the torrents through a VPN (recommended for public trackers; needs a VPN subscription)" "$([[ -n $tun ]] && echo y || echo n)"; then
+        [[ -n "$tun" ]] || { tun=vpn; routes="$(trim "$(sed 's/\bqbittorrent=[a-z0-9-]*//' <<<"$routes") qbittorrent=vpn")"; }
+        _w_note "The first run stops before the downloads start and leaves a template in /etc/serverforge/tunnels/$tun.env:"
+        _w_note "fill in your VPN provider there (it stays root-only), then run again. Nothing downloads without the VPN."
+      else
+        routes="$(trim "$(sed 's/\bqbittorrent=[a-z0-9-]*//' <<<"$routes")")"
+      fi
+      _w_set MEDIA_ROUTES "$(tr -s ' ' <<<"$routes")"
+    fi
     if _w_yes "Wire everything together automatically (API keys, download clients, indexers, Jellyfin)" "$([[ -z ${MODULES:-} || ,${MODULES// /}, == *,medialink,* ]] && echo y || echo n)"; then
       W_ROLES+="medialink "
       local loc="${W[LOCALE]%%.*}"

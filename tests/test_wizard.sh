@@ -41,7 +41,7 @@ answers=(
   99999 2222 n                                              # SSH port asked again, no auto-reboot
   "4 5 8 9 11"                                              # media, live TV, cloud, photos, backups
   -                                                         # docker data root: default
-  "" "" "" "" "" "" y "" ""                                 # media folders and apps (+ Jellyseerr), wiring
+  "" "" "" "" "" "" y "" y y ""                             # media folders and apps (+ Jellyseerr), on the LAN, VPN, wiring
   "" ""                                                     # Tunarr, filler folder
   1 cloud.example.com "" "maria luca" ""                    # cloud over HTTPS, users, office
   2 "" "maria@example.com bad@" "maria@example.com" n       # photos on the LAN, e-mail asked again, no ML
@@ -61,6 +61,8 @@ M="$(val MODULES)"
   && ok "baseline + roles, with Docker (needed by the apps) and Caddy (needed by the domain) added" || bad "MODULES=$M"
 [[ "$(val MEDIA_SERVICES)" == "jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd,jellyseerr" ]] && ok "media apps as chosen" || bad "MEDIA_SERVICES=$(val MEDIA_SERVICES)"
 [[ "$(val JELLYFIN_COUNTRY)" == IT && "$(val JELLYFIN_METADATA_LANG)" == it ]] && ok "Jellyfin language follows the locale" || bad "Jellyfin locale"
+[[ "$(val JELLYFIN_BIND)" == lan && "$(val MEDIA_ROUTES)" == "qbittorrent=vpn" ]] && grep -q "/etc/serverforge/tunnels/vpn.env" "$T/out" \
+  && ok "Jellyfin on the LAN; torrents through a VPN, and where its settings go" || bad "JELLYFIN_BIND=$(val JELLYFIN_BIND) MEDIA_ROUTES=$(val MEDIA_ROUTES)"
 [[ "$(val CLOUD_DOMAIN)" == cloud.example.com && "$(val CLOUD_USERS)" == "maria luca" && "$(val PHOTOS_BIND)" == lan && "$(val PHOTOS_ML)" == no ]] \
   && ok "cloud over HTTPS, photos on the LAN" || bad "cloud/photos answers"
 [[ "$(val CADDY_EMAIL)" == me@example.com && "$(val RESTIC_REPOSITORY)" == "sftp:backup@nas:/restic" ]] && ok "certificate e-mail and backup target" || bad "caddy/backup"

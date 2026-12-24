@@ -101,8 +101,9 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [ ] Tdarr to re-encode the library and save space.
 - [ ] Kometa (collections, posters), the Intro Skipper plugin, Jellystat (statistics).
 - [x] Books and audiobooks: Audiobookshelf.
-- [ ] Readarr (finding books), wired like the other *arr apps.
-- [ ] Wizard questions for the new options (Jellyfin on the LAN, VPN tunnels, GPU).
+- [~] Readarr: dropped. Upstream retired it in 2025 (no maintained metadata server). Audiobookshelf covers
+      audiobooks and podcasts; revisit if a maintained fork appears.
+- [x] Wizard questions for the new options (Jellyfin on the LAN, VPN tunnels; the GPU is detected).
 
 ## Storage and power
 
