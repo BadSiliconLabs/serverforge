@@ -60,6 +60,7 @@ run_test "drift"                tests/test_drift.sh
 run_test "ddns"                 tests/test_ddns.sh
 run_test "crowdsec"             tests/test_crowdsec.sh
 run_test "remove a module"      tests/test_remove.sh
+run_test "rebuild from backups" tests/test_rebuild.sh
 run_test "jellyfin discovery"   tests/test_jf_discovery.sh
 run_test "links (connections)"  tests/test_links.sh
 run_test "dns (adguard)"        tests/test_dns.sh

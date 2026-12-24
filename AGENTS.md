@@ -124,6 +124,7 @@ Name these to the user before the real run, and go ahead only on their explicit 
 | sets `AUTO_REBOOT="yes"`, or the report says `reboot_required` | The machine goes down | Ask before rebooting. Never reboot on your own. |
 | first runs the baseline on a machine the user already uses | `anvil` renames the OS to "Anvil ..." and gives the admin zsh as login shell; `updates` upgrades every package | Say so; `ANVIL_OS_NAME="no"` / `ANVIL_ZSH_DEFAULT_SHELL="no"` / leaving `updates` out are the user's call. |
 | would remove or overwrite data, users or settings the user did not mention | | Stop and ask. |
+| uses `--rebuild REPO` | It writes the old server's settings, keys and app data onto this machine | Only on a machine the user says is the replacement. The user puts the restic password in a root-only file (`RESTIC_PASSWORD_FILE`); never ask for it in the chat. Then check disks/addresses in the restored config with the user, dry run, and their go. |
 | uses `--remove MODULE` | It stops that module's services and containers and deletes the files it wrote (backed up; data and secrets stay) | Dry run first (`--remove MODULE -n --json`), show the user the list, and run it with `-y` only on their go. Then take the module out of `MODULES`. |
 | `--drift` lists files (someone edited a managed file by hand) | The real run puts serverforge's version back (the edited one goes to `/var/backups/serverforge`) | Name the files. Ask whether the edit should become a config setting, move to a file serverforge never rewrites, or be dropped. |
 

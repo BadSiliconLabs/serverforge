@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### New
+- Disaster recovery: `setup.sh --rebuild REPOSITORY` on a new machine restores the old server's
+  settings, generated passwords, restic settings, WireGuard and SSH host keys, registered app data
+  and /home from its backups, and its config (disk-erasing switches off); then you dry-run and run.
+  Every real run now keeps its config in `/etc/serverforge/config.env` for this. Tested on a VM: apps,
+  backup, everything deleted, rebuilt, Forgejo back with its repositories and admin.
 - `setup.sh --remove MODULE` (`-n` first, `--json` too): stops the module's services and containers,
   takes its Caddy site out and deletes the files it wrote (backed up first); data, generated secrets
   and packages stay. For the app-like modules; refused for the ones that hold the machine together or

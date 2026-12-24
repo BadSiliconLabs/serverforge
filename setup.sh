@@ -72,6 +72,7 @@ SHOW_VERSION=0
 SHOW_STATUS=0
 SHOW_DRIFT=0
 REMOVE_MOD=""
+REBUILD_REPO=""
 
 # ---------- --json: one machine-readable document on stdout, for scripts and AI agents ----------
 # json_str STRING : a JSON string literal
@@ -158,6 +159,8 @@ Options:
   -s, --steps           show the manual steps still pending from earlier runs
   -S, --status          how the server is doing: system, health problems, connections, containers, steps
   -D, --drift           managed files changed or removed since serverforge wrote them (exit 1 if any)
+      --rebuild REPO    a new machine from a dead one's backups: restores its settings, passwords, keys and
+                        app data from the restic repository REPO, and its config; then stops (dry run next)
   -R, --remove MODULE   take a module out: stop its services and containers, delete the files it wrote
                         (backed up first). Data, secrets and packages stay. Use -n first.
   -V, --version         print the version
@@ -188,6 +191,7 @@ while [[ $# -gt 0 ]]; do
     -S|--status)  SHOW_STATUS=1; shift ;;
     -D|--drift)   SHOW_DRIFT=1; shift ;;
     -R|--remove)  REMOVE_MOD="${2:?missing module}"; shift 2 ;;
+    --rebuild)    REBUILD_REPO="${2:?missing repository}"; shift 2 ;;
     -w|--wizard|-i|--interactive) WIZARD=1; shift ;;
     -V|--version) SHOW_VERSION=1; shift ;;
     -j|--json)    JSON=1; shift ;;
@@ -271,6 +275,16 @@ if [[ $SHOW_STATUS -eq 1 ]]; then
   echo; echo "== Manual steps"
   if [[ ${#pending[@]} -gt 0 ]]; then echo "pending for: ${pending[*]}  (sudo $0 --steps)"; else echo "none pending"; fi
   exit 0
+fi
+
+# ---------- --rebuild REPO: settings, keys and app data back from the backups, before any module runs ----------
+if [[ -n "$REBUILD_REPO" ]]; then
+  [[ $JSON -eq 0 ]] || die "--rebuild asks for the backup password: run it without --json (or set RESTIC_PASSWORD_FILE and still without --json)"
+  detect_os
+  # shellcheck source=lib/rebuild.sh
+  . "$FORGE_DIR/lib/rebuild.sh"
+  rebuild_main "$REBUILD_REPO"
+  exit $?
 fi
 
 # ---------- --remove MODULE: undo what a module set up, from the files it is recorded to have written ----------
@@ -473,6 +487,13 @@ if [[ "$DRY_RUN" != "1" ]]; then
   fi
   mkdir -p "$STATE_DIR"
   SF_MANIFEST="$STATE_DIR/managed.tsv"; SF_RUN_ID="$(date +%s).$$"; export SF_MANIFEST SF_RUN_ID
+  # the config this server runs with, kept with its settings (and so in the backups): --rebuild uses it
+  if [[ -n "$CONFIG_FILE" ]]; then
+    sf_cfg_copy="${SF_CONFIG_COPY:-/etc/serverforge/config.env}"
+    if [[ "$(readlink -f "$CONFIG_FILE")" != "$(readlink -f "$sf_cfg_copy" 2>/dev/null)" ]] && ! cmp -s "$CONFIG_FILE" "$sf_cfg_copy"; then
+      install -d -m 0700 "${sf_cfg_copy%/*}" && install -m 0600 "$CONFIG_FILE" "$sf_cfg_copy" || warn "could not keep a copy of the config in $sf_cfg_copy"
+    fi
+  fi
   # the log is root-only: it records what was configured, and nothing in it is meant for other users
   ( umask 077; touch "$LOG_FILE" ); chmod 600 "$LOG_FILE"
   exec > >(tee -a "$LOG_FILE" 3>&-) 2>&1

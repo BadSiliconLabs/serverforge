@@ -214,6 +214,25 @@ __-/``                            __|   Forged by  serverforge 1.7.1, last run 2
                                         Support    help@example.com
 ```
 
+## When the server dies: rebuilding from the backups (`--rebuild`)
+
+Every real run keeps the config it used in `/etc/serverforge/config.env`, so it is in the backups
+(`backup` module) with everything else. On a new machine:
+
+```bash
+git clone https://github.com/BadSiliconLabs/serverforge && cd serverforge
+sudo RESTIC_PASSWORD_FILE=/root/restic-pw ./setup.sh --rebuild sftp:backup@nas:/restic   # the password you saved
+sudo ./setup.sh -c config.env -n     # look
+sudo ./setup.sh -c config.env -y     # the apps start on their restored data
+```
+
+`--rebuild` restores serverforge's settings and generated passwords, the restic settings (backups go
+on to the same place), the WireGuard keys (phones keep working), the SSH host keys (no "host key
+changed" for anyone), every app data path the modules registered for backup, and `/home`. Not the
+rest of `/etc`: fstab, machine-id and the network belong to the new machine. The config comes back
+with `RAID_I_UNDERSTAND_DATA_LOSS` and `POOL_FORMAT` set to "no": disk names differ on new hardware,
+so check them first. Nothing starts until you run it. `SNAPSHOT=<id>` picks an older snapshot.
+
 ## Home DNS, ad blocking and HTTPS at home (`dns`)
 
 - **AdGuard Home** answers DNS on this server's LAN address (and the WireGuard address when the VPN

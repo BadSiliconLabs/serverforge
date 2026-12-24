@@ -380,6 +380,9 @@ steps_backup() {
   - Run the first backup now and watch it:
         sudo systemctl start serverforge-backup.service
         sudo journalctl -u serverforge-backup -f
+  - If this server ever dies: on the new machine, clone serverforge and run
+        sudo RESTIC_PASSWORD_FILE=<file with that password> ./setup.sh --rebuild ${repo:-<repository>}
+    (settings, passwords, VPN/SSH keys, app data and the config come back; then a dry run, then the run)
   - Prove restores work (do this once, it is the whole point):
         sudo bash -c 'set -a; . /etc/restic/env; [ -r /etc/restic/env.local ] && . /etc/restic/env.local; set +a; restic restore latest --target /tmp/restore-test --include /etc/hostname && cat /tmp/restore-test/etc/hostname'
   - Next scheduled run:  systemctl list-timers serverforge-backup.timer
