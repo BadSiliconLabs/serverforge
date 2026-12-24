@@ -133,7 +133,49 @@ Jellyseerr both ways. In this order:
       the library search are started.)
 - [x] MCP tools for the catalog (search, want, franchise), so an agent can do it for the user.
 
+## Catching breakage before a release (lessons from 1.7–1.9)
 
+Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. In order:
+
+- [ ] VM end-to-end test of the full media stack (media, medialink, medialib, Seerr, links with EXPOSE_*),
+      not only the baseline: it would have caught the Jellyseerr break and the links filter.
+- [ ] VM upgrade test: the previous release set up first, then this one run over it (caught: 1.8.0's
+      /etc/serverforge 0700).
+- [ ] A tested set of pinned image versions per release (many apps still use :latest; Jellyseerr's image
+      went stale silently), checked by the media VM test; `sf-image-updates` proposes the next set.
+- [ ] Lint: flag `run_x ... ||` in tests (bash ignores errexit there; a module dying in a real run passes).
+- [ ] A helper for long-running services (sf-links watch, medialib serve ...): restart them when their
+      script or config changes, everywhere, not module by module.
+- [ ] Dashboard screenshot tests in CI (desktop + phone, light + dark), compared for layout breakage.
+
+## More for the media stack
+
+- [ ] A notification when a wanted title arrives (sf-notify + the catalog).
+- [ ] Import a watchlist into the catalog (Letterboxd, Trakt, IMDb lists).
+- [ ] "Upcoming": wanted titles not released yet, with their dates.
+- [ ] Subtitle providers set up where they need no account.
+
+## Access from outside
+
+- [ ] Cloudflare Tunnel with hostnames from the config (`CFTUNNEL_HOSTS="jellyfin seerr"`), set through
+      Cloudflare's API instead of its dashboard.
+- [ ] Tailscale as a one-setting option for private remote access (with MagicDNS names for the apps).
+- [ ] Sharing with family: one step creates their Jellyfin and Seerr accounts and sends them the links.
+
+## Dashboard
+
+- [ ] Installable on a phone (web app manifest, icon, offline page).
+- [ ] Two-factor login, or behind the single sign-on (sso module).
+- [ ] A log of what was done from it (it can request downloads now): who, what, when.
+- [ ] History: health, disk and traffic over weeks (a small time-series store), not only the last minutes.
+
+## Operations (more)
+
+- [ ] An off-site backup wizard (Backblaze B2 / S3 / a friend's server over SFTP), with the cost estimate.
+- [ ] Split the largest files (medialink ~950 lines, setup.sh ~650, dashboard app ~1150).
+- [ ] A small documentation website with screenshots of the dashboard.
+
+## Storage and power
 
 - [x] mergerfs + SnapRAID as an alternative to mdadm (mixed disk sizes, the usual media-server setup).
 - [ ] ZFS / btrfs snapshots (roll back a bad change or a deleted folder).
