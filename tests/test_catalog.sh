@@ -36,6 +36,7 @@ python3 "$ML" want Severance --kind show >/dev/null 2>&1
 [[ "$(st '[.seerr.requests[] | select(.type == "tv")][0].body.seasons | join(",")')" == "1,2" ]] && ok "the show with all its seasons (no specials)" || bad "seasons: $(st '.seerr.requests')"
 [[ "$(st '.radarr.movie // [] | length')" == 0 ]] && ok "nothing sent to Radarr behind Jellyseerr's back" || bad "radarr got it too"
 python3 "$ML" want tmdb:438631 >/dev/null 2>&1; [[ "$(reqs)" == "movie:438631 tv:95396" ]] && ok "wanted again: not requested twice" || bad "requested twice: $(reqs)"
+[[ "$(python3 "$ML" titles --json | jq '[.[] | select(.tmdb == "438631" or .tmdb == "95396")] | length')" == 2 ]] && ok "one entry per title (the lookup fills in the entry, adds none)" || bad "duplicates: $(python3 "$ML" titles --json | jq -c '.[] | {id, query, tmdb}')"
 
 echo "== known: recorded, not downloaded"
 python3 "$ML" know "Dune: Part Three" >"$T/k1" 2>&1 || bad "know failed: $(cat "$T/k1")"

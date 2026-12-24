@@ -324,6 +324,13 @@ def resolve(kind, query, year=None, artist=None):
 
 # ---------------------------------------------------------------- handing titles over
 
+def fill(c, w, m):
+    """what a lookup found, into THIS entry (a second entry for the same title would be a duplicate)"""
+    c.execute("""UPDATE wanted SET title = COALESCE(?, title), year = COALESCE(year, ?), released = COALESCE(?, released),
+                 poster = COALESCE(?, poster), tmdb = COALESCE(tmdb, ?), tvdb = COALESCE(tvdb, ?) WHERE id = ?""",
+              (m.get("title"), m.get("year"), m.get("released"), m.get("poster"), m.get("tmdb"), m.get("tvdb"), w["id"]))
+
+
 def via_seerr(c, w):
     """request a movie or show in Jellyseerr; (status, note) or None when it cannot be done there"""
     tmdb = w.get("tmdb") or (re.fullmatch(r"tmdb:(\d+)", w["query"]) or [None, None])[1]
@@ -334,11 +341,11 @@ def via_seerr(c, w):
         if not r:
             return "not found", ("did you mean: " + "; ".join(describe(x) for x in cands) + " (add it again with the year, or by id)") if cands else "nothing found for it"
         tmdb = r["tmdb"]
-        upsert(c, r, w["status"])
+        fill(c, w, r)
     body = {"mediaType": "movie", "mediaId": int(tmdb)}
     if w["kind"] == "show":
         d = show_details(tmdb)
-        upsert(c, d, w["status"])
+        fill(c, w, d)
         body = {"mediaType": "tv", "mediaId": int(tmdb), "seasons": d.get("seasons") or [1]}
     try:
         res = seerr_call("POST", "/request", body) or {}
