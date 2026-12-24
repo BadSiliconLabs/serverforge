@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### New: media extras
+- Disk-space guard (`MEDIA_MIN_FREE_GB`): pauses qBittorrent and SABnzbd before the media disk fills
+  up, resumes only what it paused once there is room, and tells you both times.
+- qBittorrent speed limits, slow hours (`QBIT_SLOW_HOURS`) and seeding limits (ratio/days, then stop or
+  remove), applied on every run.
+- `unpackerr` (wired to the *arr apps by medialink) and `audiobookshelf` in `MEDIA_SERVICES`.
+
 ### New: home DNS
 - `dns` module: AdGuard Home on the LAN (and VPN) address with ad blocking and encrypted upstreams,
   names for your apps (`jellyfin.home.arpa` ...), and `LOCAL_HTTPS` for HTTPS at home through

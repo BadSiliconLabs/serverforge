@@ -106,6 +106,16 @@ grep -q '^music.example.com {' "$T/caddy/conf.d/navidrome.caddy" 2>/dev/null && 
 run_media >/dev/null 2>&1
 [[ ! -e "$T/caddy/conf.d/navidrome.caddy" ]] && ok "site removed with Navidrome" || bad "stale navidrome site"
 
+echo "== Unpackerr and Audiobookshelf"
+run_media MEDIA_SERVICES="jellyfin,sonarr,unpackerr,audiobookshelf" >"$T/ua.log" 2>&1 || { bad "run failed"; tail "$T/ua.log"; }
+[[ "$(stat -c %a "$T/appdata/unpackerr/unpackerr.env" 2>/dev/null)" == 600 ]] && grep -q "env_file: \[\"$T/appdata/unpackerr/unpackerr.env\"\]" <<<"$(svc unpackerr)" \
+  && ok "unpackerr: a root-only settings file for its keys (medialink fills it in)" || bad "unpackerr: $(svc unpackerr)"
+grep -q 'ports: \["127.0.0.1:13378:80"\]' <<<"$(svc audiobookshelf)" && grep -q "      - $T/media/audiobooks:/audiobooks" <<<"$(svc audiobookshelf)" && [[ -d "$T/media/podcasts" ]] \
+  && ok "audiobookshelf: localhost port, audiobooks and podcasts folders" || bad "audiobookshelf: $(svc audiobookshelf)"
+validate "with Unpackerr and Audiobookshelf"
+run_media MEDIA_SERVICES="jellyfin,audiobookshelf" MEDIA_ROUTES="audiobookshelf=proton" >/dev/null 2>&1 || bad "routed audiobookshelf run failed"
+grep -q 'ports: \["127.0.0.1:13378:80"\]' <<<"$(svc tunnel-proton)" && ok "a routed audiobookshelf keeps its 13378:80 mapping" || bad "routed abs ports: $(svc tunnel-proton | grep ports)"
+
 echo "== medialib installed: the *arr apps get its hook"
 mkdir -p "$T/appdata/medialib" && printf '#!/bin/sh\n' >"$T/appdata/medialib/hook.sh"
 run_media >/dev/null 2>&1 || bad "run with medialib failed"

@@ -17,7 +17,7 @@
 # the host port of each media app (what EXPOSE_<app> opens)
 _links_port() {
   case "$1" in
-    jellyfin) echo 8096 ;; navidrome) echo 4533 ;; jellyseerr) echo 5055 ;; sonarr) echo 8989 ;; radarr) echo 7878 ;;
+    jellyfin) echo 8096 ;; navidrome) echo 4533 ;; audiobookshelf) echo 13378 ;; jellyseerr) echo 5055 ;; sonarr) echo 8989 ;; radarr) echo 7878 ;;
     lidarr) echo 8686 ;; prowlarr) echo 9696 ;; bazarr) echo 6767 ;; qbittorrent) echo 8080 ;; sabnzbd) echo 8085 ;;
     *) return 1 ;;
   esac

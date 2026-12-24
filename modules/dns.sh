@@ -19,7 +19,7 @@ _dns_apps() {
   local m=",${cm// /},${mm// /}," s=",${MEDIA_SERVICES:-jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd},"
   if [[ "$m" == *",media,"* ]]; then
     local pair
-    for pair in jellyfin:8096 navidrome:4533 jellyseerr:5055 sonarr:8989 radarr:7878 lidarr:8686 prowlarr:9696 bazarr:6767 qbittorrent:8080 sabnzbd:8085; do
+    for pair in jellyfin:8096 navidrome:4533 audiobookshelf:13378 jellyseerr:5055 sonarr:8989 radarr:7878 lidarr:8686 prowlarr:9696 bazarr:6767 qbittorrent:8080 sabnzbd:8085; do
       [[ "$s" == *",${pair%%:*},"* ]] && echo "${pair%%:*} ${pair##*:}"
     done
   fi

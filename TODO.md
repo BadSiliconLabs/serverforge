@@ -87,15 +87,16 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [ ] medialib page in the dashboard (search, stats, missing subtitles).
 - [x] Navidrome (music server for `MEDIA_ROOT/music`, Subsonic apps), wired like Jellyfin.
 - [ ] Pin the media images (today `:latest`) with a tested set per release, plus an update check.
-- [ ] Disk-space guard: pause downloads when the disk is nearly full; optional cleanup of old watched
-      media (Maintainerr / Janitorr).
-- [ ] Download schedules (bandwidth by time of day) and seeding ratio/time limits.
+- [x] Disk-space guard: pause downloads when the disk is nearly full.
+- [ ] Optional cleanup of old watched media (Maintainerr / Janitorr).
+- [x] Download schedules (bandwidth by time of day) and seeding ratio/time limits.
 - [ ] Bazarr wiring (subtitle languages, Sonarr/Radarr connections).
 - [ ] Quality profiles from TRaSH guides (Recyclarr).
-- [ ] Unpackerr for archived releases.
+- [x] Unpackerr for archived releases.
 - [ ] Tdarr to re-encode the library and save space.
 - [ ] Kometa (collections, posters), the Intro Skipper plugin, Jellystat (statistics).
-- [ ] Books and audiobooks (Audiobookshelf, Readarr).
+- [x] Books and audiobooks: Audiobookshelf.
+- [ ] Readarr (finding books), wired like the other *arr apps.
 - [ ] Wizard questions for the new options (Jellyfin on the LAN, VPN tunnels, GPU).
 
 ## Storage and power

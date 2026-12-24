@@ -165,10 +165,15 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, raw=b"Fails.")
         if not re.search(r"(^|[ ;])(QBT_)?SID(_\d+)?=ok", self.headers.get("Cookie") or ""):
             return self.send(403, raw=b"Forbidden")
+        if path in ("/api/v2/torrents/stop", "/api/v2/torrents/start"):   # qBittorrent 5 names
+            q["torrents"] = path.rsplit("/", 1)[1]
+            return self.send(200, raw=b"")
         if path == "/api/v2/app/setPreferences":
             prefs = json.loads(form["json"][0])
-            q["prefs"] = {k: v for k, v in prefs.items() if k != "web_ui_password"}
-            q["user"], q["pass"] = prefs["web_ui_username"], prefs["web_ui_password"]
+            # like qBittorrent: only the keys sent change
+            q["prefs"] = {**(q["prefs"] or {}), **{k: v for k, v in prefs.items() if k != "web_ui_password"}}
+            if "web_ui_username" in prefs:
+                q["user"], q["pass"] = prefs["web_ui_username"], prefs["web_ui_password"]
             return self.send(200, raw=b"")
         return self.send(404, raw=b"")
 
@@ -180,6 +185,9 @@ class H(BaseHTTPRequestHandler):
         mode = qs.get("mode")
         if mode == "get_config":
             return self.send(200, {"config": {"misc": {"host_whitelist": S["sab"]["whitelist"]}}})
+        if mode in ("pause", "resume"):
+            S["sab"]["queue"] = mode
+            return self.send(200, {"status": True})
         if mode == "set_config":
             S["sab"]["set"].append({k: v for k, v in qs.items() if k != "apikey"})
             if qs.get("keyword") == "host_whitelist":

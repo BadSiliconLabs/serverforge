@@ -73,7 +73,7 @@ module_media() {
 
   _svc_enabled() { [[ ",${MEDIA_SERVICES// /}," == *",$1,"* ]]; }
 
-  local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr navidrome "
+  local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr navidrome unpackerr audiobookshelf "
   local s d
   for s in ${MEDIA_SERVICES//,/ }; do
     [[ "$known" == *" $s "* ]] || die "unknown service in MEDIA_SERVICES: '$s' (known:$known)"
@@ -144,9 +144,11 @@ module_media() {
   # Create what is missing and hand it to the media user. Existing directories are never re-owned:
   # a library can be terabytes, shared with other tools, or owned by someone else on purpose.
   local dirs=("$MEDIA_ROOT" "$MEDIA_ROOT"/{movies,tv,music,downloads} "$MEDIA_CONFIG_ROOT")
+  _svc_enabled audiobookshelf && dirs+=("$MEDIA_ROOT/audiobooks" "$MEDIA_ROOT/podcasts")
   for s in ${MEDIA_SERVICES//,/ }; do
     [[ "$s" == "flaresolverr" ]] || dirs+=("$MEDIA_CONFIG_ROOT/$s")
   done
+  _svc_enabled audiobookshelf && dirs+=("$MEDIA_CONFIG_ROOT/audiobookshelf/config" "$MEDIA_CONFIG_ROOT/audiobookshelf/metadata")
   for d in "${dirs[@]}"; do
     if [[ ! -d "$d" ]]; then
       run mkdir -p "$d"
@@ -283,6 +285,36 @@ $(_net navidrome 4533 4533 "$( [[ -z "$NAVIDROME_DOMAIN" ]] && echo "$nd_ip")")
       - $MEDIA_CONFIG_ROOT/navidrome:/data
       - $MEDIA_ROOT/music:/music:ro
 "; fi
+  if _svc_enabled unpackerr; then
+    # its API keys come from medialink (the *arr apps create them on first start)
+    if [[ ! -e "$MEDIA_CONFIG_ROOT/unpackerr/unpackerr.env" ]]; then
+      run install -d -m 0755 "$MEDIA_CONFIG_ROOT/unpackerr"
+      [[ "$DRY_RUN" == 1 ]] || ( umask 077; : >"$MEDIA_CONFIG_ROOT/unpackerr/unpackerr.env" )
+    fi
+    compose+="  unpackerr:
+    image: golift/unpackerr:latest
+    restart: unless-stopped
+    user: \"$uid:$gid\"
+    env_file: [\"$MEDIA_CONFIG_ROOT/unpackerr/unpackerr.env\"]
+    environment:
+      TZ: \"$MEDIA_TZ\"
+    volumes:
+      - $MEDIA_ROOT/downloads:/data/downloads
+"
+  fi
+  if _svc_enabled audiobookshelf; then compose+="  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    restart: unless-stopped
+    user: \"$uid:$gid\"
+$(_net audiobookshelf 13378 80)
+    environment:
+      TZ: \"$MEDIA_TZ\"
+    volumes:
+      - $MEDIA_CONFIG_ROOT/audiobookshelf/config:/config
+      - $MEDIA_CONFIG_ROOT/audiobookshelf/metadata:/metadata
+      - $MEDIA_ROOT/audiobooks:/audiobooks
+      - $MEDIA_ROOT/podcasts:/podcasts
+"; fi
   if _svc_enabled jellyseerr; then compose+="  jellyseerr:
     image: fallenbagel/jellyseerr:latest
     <<: *common
@@ -305,6 +337,7 @@ $(_net jellyseerr 5055 5055)
         port_list="\"127.0.0.1:4533:4533\""
         if [[ -z "$NAVIDROME_DOMAIN" && "$nd_ip" != 127.0.0.1 ]]; then port_list+=", \"$nd_ip:4533:4533\""; fi ;;
       sabnzbd) port_list="\"127.0.0.1:8085:8080\"" ;;
+      audiobookshelf) port_list="\"127.0.0.1:13378:80\"" ;;
       *) cport="$(case "$app" in sonarr) echo 8989 ;; radarr) echo 7878 ;; lidarr) echo 8686 ;; prowlarr) echo 9696 ;;
                    bazarr) echo 6767 ;; qbittorrent) echo 8080 ;; flaresolverr) echo 8191 ;; jellyseerr) echo 5055 ;; esac)"
          port_list="\"127.0.0.1:$cport:$cport\"" ;;

@@ -330,7 +330,7 @@ steps_backup() {
 
 # ------------------------------------------------------------------ media stack
 
-_S_MEDIA_PAIRS="jellyfin:8096 jellyseerr:5055 navidrome:4533 sonarr:8989 radarr:7878 lidarr:8686 prowlarr:9696 bazarr:6767 qbittorrent:8080 sabnzbd:8085"
+_S_MEDIA_PAIRS="jellyfin:8096 jellyseerr:5055 navidrome:4533 audiobookshelf:13378 sonarr:8989 radarr:7878 lidarr:8686 prowlarr:9696 bazarr:6767 qbittorrent:8080 sabnzbd:8085"
 
 _s_media_urls() { # prints "  name  http://127.0.0.1:port" for each enabled service
   local pair name port

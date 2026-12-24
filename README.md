@@ -275,6 +275,13 @@ has a GPU.
   `MEDIA_ROOT/music` to Subsonic apps (Symfonium, Feishin, Substreamer, DSub, play:Sub);
   `medialink` creates its admin and gives Lidarr a Subsonic connection, so new albums appear right
   after import. `NAVIDROME_BIND="lan"` / `NAVIDROME_DOMAIN` work like Jellyfin's.
+- **Books and podcasts**: `audiobookshelf` in `MEDIA_SERVICES` (`MEDIA_ROOT/audiobooks`, `/podcasts`).
+- **Archived releases**: `unpackerr` unpacks them for Sonarr/Radarr/Lidarr (`medialink` gives it their keys).
+- **Disk-space guard**: below `MEDIA_MIN_FREE_GB` free on `MEDIA_ROOT` (default 20), qBittorrent and
+  SABnzbd are paused (and you are told, with `notify`); they resume by themselves above 25% more.
+- **Download schedules and seeding limits**: `QBIT_SLOW_HOURS="08:00-23:00"` with `QBIT_SLOW_DL_KB` /
+  `QBIT_SLOW_UP_KB` (full speed the rest of the time), global `QBIT_DL_LIMIT_KB` / `QBIT_UP_LIMIT_KB`,
+  and `QBIT_SEED_RATIO` / `QBIT_SEED_DAYS` then `QBIT_SEED_DONE=stop|remove`.
 - **VPN tunnels per app**: `MEDIA_ROUTES="qbittorrent=proton"` sends qBittorrent's traffic through
   the tunnel `proton`; apps not listed go out directly. Each tunnel is a
   [gluetun](https://github.com/qdm12/gluetun) container (pinned version) configured by

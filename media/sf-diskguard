@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# sf-diskguard - pause the downloads before the media disk fills up, resume them when there is room.
+#
+# Run by sf-diskguard.timer every 5 minutes. When MEDIA_ROOT has less than MIN_FREE_GB free, it pauses
+# every torrent in qBittorrent and the SABnzbd queue, and tells you (sf-notify, when installed). It
+# resumes only what it paused, once there is 25% more than MIN_FREE_GB free again.
+# Settings: /etc/serverforge/media/diskguard.env; logins: /etc/serverforge/media/credentials.env.
+# SF_DISKGUARD_ENV / SF_DISKGUARD_STATE / SF_NOTIFY_BIN move things for tests.
+set -uo pipefail
+
+ENV_FILE="${SF_DISKGUARD_ENV:-/etc/serverforge/media/diskguard.env}"
+STATE="${SF_DISKGUARD_STATE:-/var/lib/serverforge/diskguard.paused}"
+NOTIFY="${SF_NOTIFY_BIN:-/usr/local/sbin/sf-notify}"
+MEDIA_ROOT=/srv/media MIN_FREE_GB=20 CREDS=/etc/serverforge/media/credentials.env QBIT_URL=http://127.0.0.1:8080 SAB_URL=http://127.0.0.1:8085 SAB_INI=""
+# shellcheck disable=SC1090
+[[ -r "$ENV_FILE" ]] && . "$ENV_FILE"
+(( MIN_FREE_GB > 0 )) || exit 0
+QBIT_USER="" QBIT_PASS=""
+# shellcheck disable=SC1090
+[[ -r "$CREDS" ]] && . "$CREDS"
+
+free_gb="$(df -P -B1G "$MEDIA_ROOT" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+[[ "$free_gb" =~ ^[0-9]+$ ]] || { echo "sf-diskguard: cannot read the free space of $MEDIA_ROOT" >&2; exit 1; }
+
+tell() { [[ -x "$NOTIFY" ]] && printf '%s\n' "$2" | "$NOTIFY" -t "$1" -p "${3:-default}" -T floppy_disk >/dev/null 2>&1; echo "sf-diskguard: $2"; }
+
+# qbit ACTION (stop|start) : every torrent; qBittorrent 5 says stop/start, 4.x pause/resume.
+# Succeeds only when it did it (no login configured = nothing done).
+qbit() {
+  [[ -n "$QBIT_USER" ]] || return 1
+  local jar out a; jar="$(mktemp)"; trap 'rm -f "$jar"' RETURN
+  out="$(printf 'username=%s&password=%s' "$(jq -rn --arg v "$QBIT_USER" '$v|@uri')" "$(jq -rn --arg v "$QBIT_PASS" '$v|@uri')" \
+         | curl -s --max-time 15 -c "$jar" -H "Referer: $QBIT_URL" --data-binary @- -o /dev/null -w '%{http_code}' "$QBIT_URL/api/v2/auth/login")" || return 1
+  [[ "$out" =~ ^2 ]] || return 1
+  for a in "$1" "$( [[ $1 == stop ]] && echo pause || echo resume)"; do
+    out="$(curl -s --max-time 15 -b "$jar" -H "Referer: $QBIT_URL" -d 'hashes=all' -o /dev/null -w '%{http_code}' "$QBIT_URL/api/v2/torrents/$a")"
+    [[ "$out" =~ ^2 ]] && return 0
+  done
+  return 1
+}
+
+# sab MODE (pause|resume) : the whole queue; the API key goes to curl through stdin, not the command line
+sab() {
+  local key=""
+  [[ -n "$SAB_INI" && -r "$SAB_INI" ]] && key="$(sed -n 's/^api_key *= *//p' "$SAB_INI" | head -n1)"
+  [[ -n "$key" ]] || return 1
+  printf 'url = "%s/api?mode=%s&apikey=%s&output=json"\n' "$SAB_URL" "$1" "$key" | curl -fs --max-time 15 -o /dev/null -K -
+}
+
+if (( free_gb < MIN_FREE_GB )); then
+  [[ -f "$STATE" ]] && exit 0
+  paused=""
+  if qbit stop; then paused+=" qbittorrent"; fi
+  if sab pause; then paused+=" sabnzbd"; fi
+  mkdir -p "$(dirname "$STATE")"; printf '%s\n' "$paused" >"$STATE"
+  tell "downloads paused" "Only ${free_gb} GB free on $MEDIA_ROOT (minimum ${MIN_FREE_GB} GB): paused${paused:- nothing (no download client reachable)}. They resume by themselves when there is room again." high
+elif [[ -f "$STATE" ]] && (( free_gb >= MIN_FREE_GB * 5 / 4 )); then
+  paused="$(cat "$STATE")"
+  if [[ "$paused" == *qbittorrent* ]]; then qbit start || echo "sf-diskguard: could not resume qBittorrent" >&2; fi
+  if [[ "$paused" == *sabnzbd* ]]; then sab resume || echo "sf-diskguard: could not resume SABnzbd" >&2; fi
+  rm -f "$STATE"
+  tell "downloads resumed" "${free_gb} GB free on $MEDIA_ROOT again: resumed${paused:- nothing}." low
+fi
+exit 0

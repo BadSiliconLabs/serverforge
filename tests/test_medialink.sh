@@ -54,10 +54,11 @@ run_module() {
   (
     set -Eeuo pipefail
     export DRY_RUN=0 ASSUME_YES=1 ML_NONINTERACTIVE=1 ML_SLEEP=0 ML_WAIT=5
-    export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker" GPU_ETC="$T/gpu"
+    export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker" GPU_ETC="$T/gpu" FORGE_DIR="$HERE" ML_SYSROOT="$T/sys" BACKUP_DIR="$T/backups"
     export MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_ROOT="$T/media"
-    export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome"
+    export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome,unpackerr"
     export JELLYFIN_PLUGIN_REPOS="Extra Repo|https://repo.example/manifest.json"
+    export QBIT_UP_LIMIT_KB=500 QBIT_SLOW_HOURS="08:30-23:00" QBIT_SLOW_DL_KB=2048 QBIT_SEED_RATIO=2 QBIT_SEED_DAYS=14
     export ML_PORT_SONARR=18989 ML_PORT_RADARR=17878 ML_PORT_LIDARR=18686 ML_PORT_PROWLARR=19696
     export ML_PORT_QBITTORRENT=18080 ML_PORT_SABNZBD=18085 ML_PORT_JELLYFIN=18096 ML_PORT_JELLYSEERR=15055 ML_PORT_NAVIDROME=14533
     # shellcheck disable=SC1091
@@ -96,6 +97,9 @@ check "sab categories sonarr+radarr+lidarr"  '[.sab.set[]|select(.section=="cate
 check "jellyfin wizard done + admin made"    ".jf.wizard == true and .jf.user == \"$JF_USER\" and .jf.pass == \"$JF_PASS\""
 check "jellyfin plugins (latest version)"    '([.jf.installs[]|.name+"@"+.version]|sort)==["Open Subtitles@2.0.0","Playback Reporting@3.0.0"]'
 check "jellyfin restarted once"              '.jf.restarts == 1'
+check "qBittorrent upload limit (bytes/s)"   '.qbit.prefs.up_limit == 512000 and (.qbit.prefs | has("dl_limit") | not)'
+check "qBittorrent slow hours 08:30-23:00"   '.qbit.prefs | .scheduler_enabled and .schedule_from_hour == 8 and .schedule_from_min == 30 and .schedule_to_hour == 23 and .alt_dl_limit == 2097152 and .alt_up_limit == 0'
+check "qBittorrent seeding: ratio 2 or 14 days, then stop" '.qbit.prefs | .max_ratio_enabled and .max_ratio == 2 and .max_seeding_time == 20160 and .max_ratio_act == 0'
 check "Navidrome admin created with the stored login" ".nd.creates == 1 and .nd.users[0][0] == \"admin\""
 check "Lidarr tells Navidrome about new music" '.lidarr.notification | map(select(.name == "Navidrome" and .implementation == "Subsonic")) | .[0] | (.fields | map({(.name): .value}) | add) as $f | $f.host == "navidrome" and $f.port == 4533 and $f.updateLibrary and .onReleaseImport and .onUpgrade and (.onGrab | not)'
 check "Lidarr has the medialib hook too"     '.lidarr.notification | map(select(.name == "medialib")) | length == 1'
@@ -156,5 +160,28 @@ for m in user ssh firewall updates docker caddy raid nas vpn backup; do
    . "$HERE/lib/common.sh"; . "$HERE/lib/steps.sh"; CURRENT_MODULE=$m; "steps_$m") && printf '       %s ok\n' "$m" || { echo "  FAIL steps_$m"; fail=1; }
 done
 if [[ -n "${SHOW_STEPS:-}" ]]; then cat "$STEPS_T"/*.txt; fi
+
+echo "== unpackerr"
+U="$T/appdata/unpackerr/unpackerr.env"
+[[ "$(stat -c %a "$U" 2>/dev/null)" == 600 ]] && grep -qx 'UN_SONARR_0_URL=http://sonarr:8989' "$U" && grep -qx 'UN_RADARR_0_API_KEY=radarrkey' "$U" && grep -qx 'UN_LIDARR_0_PATHS_0=/data/downloads' "$U" \
+  && echo "  ok   unpackerr knows sonarr/radarr/lidarr (keys root-only)" || { echo "  FAIL unpackerr env: $(cat "$U" 2>/dev/null)"; fail=1; }
+
+echo "== disk guard (pause downloads before the disk is full)"
+DG="$T/sys/etc/serverforge/media/diskguard.env"
+[[ "$(stat -c %a "$DG" 2>/dev/null)" == 600 ]] && grep -q 'OnUnitActiveSec=5min' "$T/sys/etc/systemd/system/sf-diskguard.timer" && echo "  ok   installed: settings (root-only), 5-minute timer" || { echo "  FAIL diskguard not installed"; fail=1; }
+mkdir -p "$T/dgbin"
+printf '#!/bin/sh\necho "Filesystem 1G-blocks Used Available Capacity Mounted on"\necho "/dev/sdb1 1000 990 $(cat "%s/free") 99%% /srv/media"\n' "$T" >"$T/dgbin/df"
+printf '#!/bin/sh\n{ echo "$2"; cat; } >>"%s/dg-notes.log"\n' "$T" >"$T/dgbin/notify"
+chmod +x "$T/dgbin/"*
+dg() { echo "$1" >"$T/free"; PATH="$T/dgbin:$PATH" SF_DISKGUARD_ENV="$DG" SF_DISKGUARD_STATE="$T/dg.state" SF_NOTIFY_BIN="$T/dgbin/notify" "$HERE/media/sf-diskguard" >/dev/null 2>&1; }
+dg 5
+check "5 GB free: torrents stopped"           '.qbit.torrents == "stop"'
+check "5 GB free: SABnzbd queue paused"       '.sab.queue == "pause"'
+grep -q "downloads paused" "$T/dg-notes.log" && grep -q "Only 5 GB free" "$T/dg-notes.log" && echo "  ok   you are told why" || { echo "  FAIL no notification"; fail=1; }
+dg 22
+check "22 GB (just above 20): still paused"    '.qbit.torrents == "stop" and .sab.queue == "pause"'
+dg 30
+check "30 GB free: resumed (only what it paused)" '.qbit.torrents == "start" and .sab.queue == "resume"'
+grep -q "downloads resumed" "$T/dg-notes.log" && echo "  ok   and told when they resume" || { echo "  FAIL no resume notification"; fail=1; }
 
 if [[ $fail -eq 0 ]]; then echo "ALL PASSED"; else echo "SOME CHECKS FAILED"; exit 1; fi

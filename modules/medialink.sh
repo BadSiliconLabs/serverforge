@@ -329,7 +329,44 @@ _ml_qbit() {
       || { warn "qBittorrent: could not apply preferences"; rm -f "$jar"; return 1; }
     ok "qBittorrent: credentials and save path configured"
   fi
+  _ml_qbit_limits "$base" "$jar" || { rm -f "$jar"; return 1; }
   rm -f "$jar"
+}
+
+# speed limits, a slow-hours schedule and seeding limits, from QBIT_* settings; only what you set is
+# changed (an empty setting leaves qBittorrent's own value alone)
+_ml_qbit_limits() {
+  local base="$1" jar="$2" p='{}' from to
+  _kb() { [[ "$1" =~ ^[0-9]+$ ]] || { warn "$2 must be a number of KB/s (0 = unlimited)"; return 1; }; echo $(( $1 * 1024 )); }
+  if [[ -n "${QBIT_DL_LIMIT_KB:-}" ]]; then p="$(jq -c --argjson v "$(_kb "$QBIT_DL_LIMIT_KB" QBIT_DL_LIMIT_KB)" '.dl_limit = $v' <<<"$p")" || return 1; fi
+  if [[ -n "${QBIT_UP_LIMIT_KB:-}" ]]; then p="$(jq -c --argjson v "$(_kb "$QBIT_UP_LIMIT_KB" QBIT_UP_LIMIT_KB)" '.up_limit = $v' <<<"$p")" || return 1; fi
+  if [[ -n "${QBIT_SLOW_HOURS:-}" ]]; then
+    [[ "$QBIT_SLOW_HOURS" =~ ^([0-2][0-9]):([0-5][0-9])-([0-2][0-9]):([0-5][0-9])$ ]] || { warn "QBIT_SLOW_HOURS must look like 08:00-23:00"; return 1; }
+    from="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}" to="${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"
+    p="$(jq -c --argjson fh "$((10#${from%:*}))" --argjson fm "$((10#${from#*:}))" --argjson th "$((10#${to%:*}))" --argjson tm "$((10#${to#*:}))" \
+         --argjson dl "$(_kb "${QBIT_SLOW_DL_KB:-0}" QBIT_SLOW_DL_KB)" --argjson ul "$(_kb "${QBIT_SLOW_UP_KB:-0}" QBIT_SLOW_UP_KB)" \
+         '. + {scheduler_enabled: true, schedule_from_hour: $fh, schedule_from_min: $fm, schedule_to_hour: $th, schedule_to_min: $tm,
+               scheduler_days: 0, alt_dl_limit: $dl, alt_up_limit: $ul}' <<<"$p")" || return 1
+  fi
+  if [[ -n "${QBIT_SEED_RATIO:-}" ]]; then
+    [[ "$QBIT_SEED_RATIO" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { warn "QBIT_SEED_RATIO must be a number like 2 or 1.5"; return 1; }
+    p="$(jq -c --argjson r "$QBIT_SEED_RATIO" '. + {max_ratio_enabled: true, max_ratio: $r}' <<<"$p")"
+  fi
+  if [[ -n "${QBIT_SEED_DAYS:-}" ]]; then
+    [[ "$QBIT_SEED_DAYS" =~ ^[0-9]+$ ]] || { warn "QBIT_SEED_DAYS must be a number of days"; return 1; }
+    p="$(jq -c --argjson m "$(( QBIT_SEED_DAYS * 1440 ))" '. + {max_seeding_time_enabled: true, max_seeding_time: $m}' <<<"$p")"
+  fi
+  if [[ -n "${QBIT_SEED_RATIO:-}${QBIT_SEED_DAYS:-}" ]]; then
+    case "${QBIT_SEED_DONE:-stop}" in
+      stop) p="$(jq -c '.max_ratio_act = 0' <<<"$p")" ;;
+      remove) p="$(jq -c '.max_ratio_act = 1' <<<"$p")" ;;
+      *) warn "QBIT_SEED_DONE must be stop or remove"; return 1 ;;
+    esac
+  fi
+  [[ "$p" == '{}' ]] && return 0
+  printf 'json=%s' "$(jq -rn --arg j "$p" '$j | @uri')" | curl -sS --fail --max-time 20 -b "$jar" -H "Referer: $base" \
+    --data-binary @- "$base/api/v2/app/setPreferences" >/dev/null || { warn "qBittorrent: could not set the speed/seeding limits"; return 1; }
+  log "qBittorrent: limits set ($(jq -r 'keys | join(", ")' <<<"$p"))"
 }
 
 # ---------------------------------------------------------------- SABnzbd
@@ -715,6 +752,73 @@ _ml_jellyfin() {
   [[ $failed -eq 0 ]]
 }
 
+# Unpackerr: the *arr apps' addresses and API keys, so it unpacks archived downloads for them to import
+_ml_unpackerr() {
+  local f="${MEDIA_CONFIG_ROOT:-/srv/appdata}/unpackerr/unpackerr.env" body="" app up
+  for app in sonarr radarr lidarr; do
+    _ml_has "$app" && [[ -n "${ML_KEY[$app]:-}" ]] || continue
+    up="${app^^}"
+    body+="UN_${up}_0_URL=http://$app:$(_ml_iport "$app")
+UN_${up}_0_API_KEY=${ML_KEY[$app]}
+UN_${up}_0_PATHS_0=/data/downloads
+"
+  done
+  [[ -n "$body" ]] || { log "unpackerr: no Sonarr/Radarr/Lidarr to work for"; return 0; }
+  install -d -m 0755 "$(dirname "$f")"
+  write_file "$f" 0600 <<<"# managed by serverforge (medialink): API keys, root-only
+$body"
+  if [[ "$FILE_CHANGED" -eq 1 && "$DRY_RUN" != 1 ]]; then
+    "$ML_DOCKER" compose -f "${MEDIA_CONFIG_ROOT:-/srv/appdata}/stack/compose.yaml" up -d --force-recreate unpackerr >/dev/null 2>&1 \
+      || { warn "unpackerr: could not restart it with its keys"; return 1; }
+    log "unpackerr: connected to $(grep -o '^UN_[A-Z]*_0_URL' "$f" | sed 's/UN_\(.*\)_0_URL/\1/' | tr 'A-Z\n' 'a-z ' | sed 's/ $//')"
+  fi
+}
+
+# sf-diskguard: pause the downloads before the media disk fills up (MEDIA_MIN_FREE_GB, 0 = off),
+# resume them when there is room; it reads the logins from credentials.env, so it lives here.
+_ml_diskguard() {
+  local R="${ML_SYSROOT:-}" min="${MEDIA_MIN_FREE_GB:-20}" changed=0
+  [[ "$min" =~ ^[0-9]+$ ]] || { warn "MEDIA_MIN_FREE_GB must be a number of GB (0 = off)"; return 1; }
+  write_file "$R/usr/local/sbin/sf-diskguard" 0755 <"$FORGE_DIR/media/sf-diskguard"
+  write_file "$R/etc/serverforge/media/diskguard.env" 0600 <<EOF
+# managed by serverforge (medialink)
+MEDIA_ROOT=$(printf '%q' "${MEDIA_ROOT:-/srv/media}")
+MIN_FREE_GB=$min
+CREDS=$(printf '%q' "$ML_DIR/credentials.env")
+QBIT_URL=http://$ML_HOST:$(_ml_port qbittorrent)
+SAB_URL=http://$ML_HOST:$(_ml_port sabnzbd)
+SAB_INI=$(printf '%q' "${MEDIA_CONFIG_ROOT:-/srv/appdata}/sabnzbd/sabnzbd.ini")
+EOF
+  write_file "$R/etc/systemd/system/sf-diskguard.service" 0644 <<'EOF'
+# managed by serverforge (medialink)
+[Unit]
+Description=serverforge: pause downloads before the media disk fills up
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sf-diskguard
+EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  write_file "$R/etc/systemd/system/sf-diskguard.timer" 0644 <<'EOF'
+# managed by serverforge (medialink)
+[Unit]
+Description=serverforge: check the media disk every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  if [[ -z "$R" ]] && have systemctl; then
+    [[ $changed -eq 1 ]] && run systemctl daemon-reload
+    run systemctl enable --now --quiet sf-diskguard.timer
+  fi
+  return 0
+}
+
 # Navidrome: the admin account (first start only) and, with Lidarr, its Subsonic connection so new
 # albums show up right after import instead of at the next scheduled scan.
 _ml_navidrome() {
@@ -866,6 +970,8 @@ module_medialink() {
     [[ -n "${ML_KEY[$app]:-}" ]] && _ml_step "$app login" _ml_arr_auth "$app"
   done
   _ml_has jellyseerr && _ml_step jellyseerr _ml_jellyseerr
+  if _ml_has qbittorrent || _ml_has sabnzbd; then _ml_step "disk guard" _ml_diskguard; fi
+  _ml_has unpackerr && _ml_step unpackerr _ml_unpackerr
 
   echo
   if [[ ${#ML_SKIPPED[@]} -gt 0 ]]; then
