@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.1: qBittorrent follows the VPN's forwarded port; routed Jellyfin fixed
 
 ### New
 - VPN port forwarding for qBittorrent: with `VPN_PORT_FORWARDING=on` in the tunnel's settings, gluetun
