@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### New
+- `pool` module: mergerfs + SnapRAID: disks of any size as one folder, nightly parity sync that holds
+  back (and tells you) after mass deletions, weekly scrub. Disks with data are never formatted.
+  Verified on a VM: a "dead" disk's files restored from parity, checksums identical.
 - `sso` module: one Authelia login in front of the browser-only admin pages at their local names
   (Caddy forward_auth), accounts with generated passwords, optional TOTP. Verified on the VM: redirect
   to the portal, login, the page behind it; Jellyfin left open for its apps.

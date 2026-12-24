@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# sf-snapraid - the nightly SnapRAID run for serverforge's pool: sync, and a weekly scrub.
+#
+# Before syncing it asks SnapRAID what changed. If more files were deleted than DELETE_LIMIT
+# (/etc/serverforge/pool.env), it does NOT sync: a dead disk or an accident looks exactly like that,
+# and syncing would write the loss into the parity. You are told (sf-notify) and can check, then run
+# "sudo sf-snapraid --force" (or "snapraid fix" to bring the files back).
+# On Sundays it also scrubs 8% of the array (data older than 10 days), so every block is checked
+# about every three months. SF_SNAPRAID_ENV / SNAPRAID / SF_NOTIFY_BIN can be moved for tests.
+set -uo pipefail
+
+ENV_FILE="${SF_SNAPRAID_ENV:-/etc/serverforge/pool.env}"
+SR="${SNAPRAID:-snapraid}"
+NOTIFY="${SF_NOTIFY_BIN:-/usr/local/sbin/sf-notify}"
+DELETE_LIMIT=50
+# shellcheck disable=SC1090
+[[ -r "$ENV_FILE" ]] && . "$ENV_FILE"
+FORCE=0; [[ "${1:-}" == "--force" ]] && FORCE=1
+
+tell() { [[ -x "$NOTIFY" ]] && printf '%s\n' "$2" | "$NOTIFY" -t "$1" -p "${3:-default}" -T floppy_disk >/dev/null 2>&1; echo "sf-snapraid: $2"; }
+
+out="$("$SR" diff 2>&1)"; rc=$?
+# snapraid diff: exit 0 = nothing to do, 2 = differences found, anything else = an error
+if [[ $rc -ne 0 && $rc -ne 2 ]]; then
+  tell "SnapRAID error" "snapraid diff failed (exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ')" urgent
+  exit 1
+fi
+removed="$(awk '$2 == "removed" { print $1; exit }' <<<"$out")"; removed="${removed:-0}"
+added="$(awk '$2 == "added" { print $1; exit }' <<<"$out")"; added="${added:-0}"
+if (( removed > DELETE_LIMIT && FORCE == 0 )); then
+  tell "SnapRAID sync held back" "$removed files were deleted since the last sync (limit $DELETE_LIMIT), so the parity was NOT updated: a dead disk or a mistake looks like this. Check the pool; if the deletions are wanted run: sudo sf-snapraid --force . To bring files back instead: sudo snapraid fix -m" urgent
+  exit 1
+fi
+if [[ $rc -eq 2 || $FORCE -eq 1 ]]; then
+  if ! sout="$("$SR" sync 2>&1)"; then
+    tell "SnapRAID sync failed" "snapraid sync failed: $(tail -n 3 <<<"$sout" | tr '\n' ' ')" urgent
+    exit 1
+  fi
+  echo "sf-snapraid: synced ($added added, $removed removed)"
+fi
+if [[ "$(date +%u)" == 7 || "${SF_SNAPRAID_SCRUB:-}" == 1 ]]; then
+  if ! scout="$("$SR" scrub -p 8 -o 10 2>&1)"; then
+    tell "SnapRAID scrub found problems" "snapraid scrub: $(tail -n 3 <<<"$scout" | tr '\n' ' ') (see: sudo snapraid status)" urgent
+    exit 1
+  fi
+  echo "sf-snapraid: scrubbed"
+fi
+exit 0

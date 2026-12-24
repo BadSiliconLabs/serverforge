@@ -73,6 +73,7 @@ Details:
 | `updates`  | upgrades now + unattended security updates, optional auto-reboot |
 | `sysctl`   | network/kernel hardening, BBR, inotify limits, 1G swapfile on small hosts with no swap |
 | `anvil`    | the Anvil identity: the OS becomes "Anvil Debian" / "Anvil Ubuntu", an anvil logo + system screen at login, zsh with the anvil theme, see below |
+| `pool`     | disks of any size as one folder (mergerfs) with SnapRAID parity, nightly sync that stops after mass deletions, see below |
 | `gpu`      | hardware video transcoding: Intel (Iris Xe, UHD, Arc) or AMD GPU, drivers and firmware, checked with `vainfo`; Jellyfin, live TV and Immich then use it, see below |
 | `notify`   | alerts on your phone or by e-mail (ntfy, Telegram, SMTP), system mail delivered, health checks every 15 minutes, see below |
 | `raid`     | mdadm array + filesystem + fstab + initramfs. **Destructive**, see below |
@@ -252,6 +253,25 @@ The server tells you when it needs you, once when something breaks and once when
   what is still open. `sudo sf-health --status` shows it any time.
 - A **test message** goes out whenever the channels change; if it does not get through, the module
   fails, so a typo in a token does not leave you without alerts.
+
+## Storage pool (`pool`)
+
+The usual media-server storage, instead of RAID: disks of any size, added one at a time.
+
+- **mergerfs** shows the data disks (each mounted on its own, `/mnt/sf-data1`, `2`...) as one folder,
+  `POOL_MOUNT`. New files go to the disk with the most free space. A dead disk loses only its own
+  files, and the others keep working.
+- **SnapRAID** keeps parity on `POOL_PARITY` and syncs it every night. Before syncing, `sf-snapraid`
+  checks what changed: if more than `POOL_DELETE_LIMIT` files disappeared (a dead disk, a mistake), it
+  does not sync, because that would write the loss into the parity, and tells you instead. You then
+  get the files back with `sudo snapraid fix -m` (or confirm with `sudo sf-snapraid --force`). A weekly
+  scrub checks 8% of the data, so every block is read about every three months.
+- **Safety**: a disk that has a filesystem is used as it is, and its data stays. A blank disk is
+  formatted only with `POOL_FORMAT=yes`. The system disk and disks mounted elsewhere are refused.
+  fstab names disks by UUID, with `nofail`, so a missing disk does not stop the boot.
+- Tested on a VM with three disks: 120 files spread over two disks, synced; one disk "died" (60 files
+  gone); the nightly run refused to sync and said why; `snapraid fix` brought all 120 back, checksums
+  identical.
 
 ## Hardware transcoding (`gpu`)
 
@@ -603,6 +623,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_dns.sh` | AdGuard Home through a mock of its API: first-run admin, encrypted upstreams, local names (added once, moved with the address, yours kept), LAN-only ports, the Caddy sites for HTTPS at home |
 | `test_sso.sh` | Authelia accounts (hashes only, passwords root-only, never on a command line), access rules, session domain, secrets, 2FA, refusing home.arpa; the dns tests check the forward_auth sites |
 | `test_notify.sh` | sf-notify (every channel, no secret on a command line, exit codes), sf-health (each check, one alert per problem, resolved messages, the digest), the module (msmtp, timers, the test message, a broken channel) |
+| `test_pool.sh` | the pool on fake disks (data kept, blank formatted only when allowed, system and mounted disks refused, fstab block, snapraid.conf), sf-snapraid holding back after mass deletions, --force, scrub |
 | `test_gpu.sh` | GPU detection on a fake sysfs, GuC/HuC on and off, the reboot until it takes effect, AMD, failures, dry run; the Arc `vainfo` output comes from a real Intel Arrow Lake iGPU |
 | `test_medialib.sh` | the catalog on real tiny media files made with ffmpeg (codecs, 10-bit, languages, tags, external subtitles), incremental scans, *arr events through the inbox, search, missing subtitles, CSV, the API, the module and the real hook script |
 | `test_media.sh` | the media compose file: Jellyfin on the LAN or through Caddy, apps routed through VPN tunnels, refusing to start an app whose tunnel is missing, a stable file whatever the order of the routes |

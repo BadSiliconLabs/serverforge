@@ -102,7 +102,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## Storage and power
 
-- [ ] mergerfs + SnapRAID as an alternative to mdadm (mixed disk sizes, the usual media-server setup).
+- [x] mergerfs + SnapRAID as an alternative to mdadm (mixed disk sizes, the usual media-server setup).
 - [ ] ZFS / btrfs snapshots (roll back a bad change or a deleted folder).
 - [ ] An SSD cache for downloads, moved to the big disks on import.
 - [ ] UPS support (NUT) with a clean shutdown; disk spindown when idle.

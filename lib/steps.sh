@@ -176,6 +176,13 @@ steps_notify() {
   _s_emit "Notifications" "$body"
 }
 
+steps_pool() {
+  _s_emit "Storage pool" "  - Your pool is at ${POOL_MOUNT:-/srv/storage}: put MEDIA_ROOT (and NAS_SHARE_ROOT) inside it, e.g. MEDIA_ROOT=\"${POOL_MOUNT:-/srv/storage}/media\".
+$( [[ -n "${POOL_PARITY:-}" ]] && echo "  - Parity is synced every night at ${POOL_SYNC_TIME:-03:30}; the first sync now saves time:  sudo sf-snapraid
+  - If a disk dies: replace it, mount the new one at the same place, then  sudo snapraid -d d<N> -m fix")
+"
+}
+
 steps_gpu() {
   local gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" body=""
   [[ -r "$gj" ]] && have jq || { _s_emit "GPU" ""; return 0; }

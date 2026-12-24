@@ -33,10 +33,10 @@ run_test() { # name script [system]
 
 echo "=== lint"
 start=$SECONDS lint_ok=1
-for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard; do bash -n "$f" || lint_ok=0; done
+for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid; do bash -n "$f" || lint_ok=0; done
 if command -v zsh >/dev/null; then zsh -n anvil/anvil.zsh-theme || lint_ok=0; fi
 if command -v shellcheck >/dev/null; then
-  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard || lint_ok=0
+  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid || lint_ok=0
 else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
@@ -56,6 +56,7 @@ run_test "links (connections)"  tests/test_links.sh
 run_test "dns (adguard)"        tests/test_dns.sh
 run_test "sso (authelia)"       tests/test_sso.sh
 run_test "notify + health"      tests/test_notify.sh
+run_test "pool (mergerfs+snapraid)" tests/test_pool.sh
 run_test "gpu (intel/amd)"      tests/test_gpu.sh
 run_test "media (compose, routes)" tests/test_media.sh
 run_test "medialib (catalog)"   tests/test_medialib.sh
