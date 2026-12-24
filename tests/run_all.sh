@@ -67,6 +67,7 @@ run_test "anvil identity"       tests/test_anvil.sh
 run_test "iptv (tunarr)"        tests/test_iptv.sh
 run_test "cloud (nextcloud)"    tests/test_cloud.sh
 run_test "photos (immich)"      tests/test_photos.sh
+run_test "apps (vaultwarden...)" tests/test_apps.sh
 run_test "dashboard app"        tests/test_dashboard.sh
 run_test "dashboard module"     tests/test_dashboard_module.sh system
 

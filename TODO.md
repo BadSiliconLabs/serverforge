@@ -129,7 +129,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## More apps
 
-- [ ] Vaultwarden (passwords), Home Assistant, Paperless-ngx (documents), Syncthing, Forgejo (git).
+- [x] Vaultwarden (passwords), Paperless-ngx (documents), Syncthing (`apps` module).
+- [ ] Home Assistant (needs host networking: its own design), Forgejo (git).
 
 ## AI agents
 

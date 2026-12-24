@@ -120,6 +120,18 @@ steps_anvil() {
   _s_emit "Anvil" "$body"
 }
 
+steps_apps() {
+  local b="" d="${DNS_DOMAIN:-}"
+  [[ " ${APPS:-} " == *" vaultwarden "* ]] && b+="  - Vaultwarden: needs HTTPS in the browser (https://vaultwarden.${d:-<domain>} with LOCAL_HTTPS). Invite people from
+    /admin with the token:  sudo cat /etc/serverforge/apps/vaultwarden-admin-token   (sign-ups are off)
+"
+  [[ " ${APPS:-} " == *" syncthing "* ]] && b+="  - Syncthing: open its UI (http://127.0.0.1:8384 through a tunnel, or https://syncthing.${d:-<domain>}), set a GUI password, add your devices.
+"
+  [[ " ${APPS:-} " == *" paperless "* ]] && b+="  - Paperless: user admin, password:  sudo cat /etc/serverforge/apps/paperless-admin-password   (drop files in ${APPS_DATA:-/srv/appdata/apps}/paperless/consume)
+"
+  _s_emit "Apps" "$b"
+}
+
 steps_sso() {
   local d="${SSO_DOMAIN:-${DNS_DOMAIN:-home.arpa}}"
   _s_emit "Single sign-on" "  - One login for the admin pages: https://auth.$d . Your accounts and passwords:  sudo cat /etc/serverforge/sso/passwords.env

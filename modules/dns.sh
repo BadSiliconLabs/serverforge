@@ -25,6 +25,11 @@ _dns_apps() {
   fi
   [[ "$m" == *",photos,"* ]] && echo "photos ${PHOTOS_PORT:-2283}"
   [[ "$m" == *",dockerui,"* ]] && echo "portainer ${DOCKERUI_PORT:-9000}"
+  if [[ "$m" == *",apps,"* ]]; then
+    [[ " ${APPS:-} " == *" vaultwarden "* ]] && echo "vaultwarden 8222"
+    [[ " ${APPS:-} " == *" syncthing "* ]] && echo "syncthing 8384"
+    [[ " ${APPS:-} " == *" paperless "* ]] && echo "paperless 8010"
+  fi
   echo "dns ${DNS_UI_PORT:-3000}"
   return 0
 }
@@ -44,7 +49,7 @@ _dns_sso_protect() {
   [[ ",${cm// /},${mm// /}," == *",sso,"* ]] || return 0
   if [[ -n "${SSO_PROTECT:-}" ]]; then printf '%s' "$SSO_PROTECT"; return 0; fi
   while read -r a _; do apps+="$a "; done < <(_dns_apps)
-  for a in sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd dns portainer; do
+  for a in sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd dns portainer syncthing; do
     if [[ "$apps" == *" $a "* ]]; then out+="${out:+ }$a"; fi
   done
   printf '%s' "$out"

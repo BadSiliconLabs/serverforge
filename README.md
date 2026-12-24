@@ -89,6 +89,7 @@ Details:
 | `iptv`     | "cable TV" channels from your library (Tunarr, or ErsatzTV) in Jellyfin Live TV, see below |
 | `cloud`    | your own Google Drive / Microsoft 365: Nextcloud (files, sync, calendar, contacts, tasks, notes) + Collabora office, see below |
 | `photos`   | your own Google Photos: Immich (phone backup, timeline, albums, sharing, faces, search), see below |
+| `apps`     | Vaultwarden (passwords), Syncthing (file sync), Paperless-ngx (documents): `APPS="vaultwarden syncthing paperless"` |
 | `dashboard`| **optional**, password-protected home page: every service/port on the box, status, disks, live btop-style view |
 | `sso`      | one login (Authelia) in front of the admin pages at home: the *arr apps, qBittorrent, AdGuard, Portainer, see below |
 | `dns`      | DNS for your home network with ad blocking (AdGuard Home), names like `jellyfin.home.arpa` for your apps, optional HTTPS at home, see below |
@@ -644,6 +645,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_iptv.sh` | Tunarr/ErsatzTV with a fake Docker: dry run changes nothing, compose file, re-run makes no changes, engine switch, refusals, steps |
 | `test_cloud.sh` | Nextcloud + Collabora against a fake Docker/`occ`: secrets, settings, apps, office wiring, users, Caddy, backups, idempotency |
 | `test_photos.sh` | Immich against a mock of its API: admin sign-up, settings, family accounts, Caddy, backups, an admin it did not create |
+| `test_apps.sh` | Vaultwarden/Syncthing/Paperless compose (bindings, LAN-only sync ports, sign-ups off, secrets never in the compose file), local names |
 | `test_dashboard.sh` | the dashboard app: auth, rate limits (also behind a proxy and in parallel), Host check, headers, discovery, Docker snapshot |
 | `test_dashboard_module.sh` | installs the dashboard for real with a fake systemctl (`--system` only: it creates a user and files) |
 

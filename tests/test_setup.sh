@@ -49,13 +49,14 @@ set +e; SSH_PORT=99999 "$HERE/setup.sh" -n -m base >"$T/out" 2>&1; rc=$?; set -e
 
 echo "== --list / --version"
 "$HERE/setup.sh" --list >"$T/list"
-[[ "$(wc -l <"$T/list")" -eq 29 ]] && ok "29 modules listed" || bad "module count $(wc -l <"$T/list")"
+[[ "$(wc -l <"$T/list")" -eq 30 ]] && ok "30 modules listed" || bad "module count $(wc -l <"$T/list")"
 ! grep -qE '^  [a-z0-9]+ +$' "$T/list" && ok "every module has a description" || bad "missing descriptions"
 grep -qE '^serverforge [0-9]+\.[0-9]+\.[0-9]+$' <<<"$("$HERE/setup.sh" --version)" && ok "--version" || bad "--version"
 
 echo "== dry run of every module (except raid, which needs real disks)"
 cat >"$T/config.env" <<EOF
-MODULES="base,user,ssh,firewall,links,fail2ban,updates,sysctl,anvil,notify,gpu,docker,dockerui,vpn,nas,caddy,medialib,media,medialink,iptv,cloud,photos,dashboard,sso,dns,backup"
+MODULES="base,user,ssh,firewall,links,fail2ban,updates,sysctl,anvil,notify,gpu,docker,dockerui,vpn,nas,caddy,medialib,media,medialink,iptv,cloud,photos,apps,dashboard,sso,dns,backup"
+APPS="vaultwarden syncthing paperless"
 DNS_DOMAIN="home.lan"
 CLOUD_DOMAIN="cloud.example.com"
 CLOUD_USERS="alice bob"
@@ -70,7 +71,7 @@ NOTIFY_NTFY_URL="https://ntfy.example/sf-test-topic"
 EOF
 chmod 600 "$T/config.env"
 set +e; "$HERE/setup.sh" -n -c "$T/config.env" >"$T/out" 2>&1; rc=$?; set -e
-if [[ $rc -eq 0 ]] && ! grep -q "FAILED" "$T/out"; then ok "all 26 modules dry-run cleanly"; else bad "dry run failed (rc=$rc)"; grep -E "FAILED|failed|ERROR" "$T/out" | head -20; fi
+if [[ $rc -eq 0 ]] && ! grep -q "FAILED" "$T/out"; then ok "all 27 modules dry-run cleanly"; else bad "dry run failed (rc=$rc)"; grep -E "FAILED|failed|ERROR" "$T/out" | head -20; fi
 grep -q "DRY RUN: no changes will be made" "$T/out" && ok "dry run announced" || bad "dry run banner missing"
 chmod 644 "$T/config.env"
 "$HERE/setup.sh" -n -c "$T/config.env" -m base >"$T/out" 2>&1 || true
@@ -79,7 +80,7 @@ grep -q "readable by every user" "$T/out" && ok "warns about a world-readable co
 echo "== --json (for scripts and AI agents)"
 if command -v jq >/dev/null; then
   "$HERE/setup.sh" --list --json 2>/dev/null >"$T/list.json"
-  [[ "$(jq '.modules | length' "$T/list.json")" -eq 29 ]] && ok "--list --json: 29 modules" || bad "--list --json"
+  [[ "$(jq '.modules | length' "$T/list.json")" -eq 30 ]] && ok "--list --json: 30 modules" || bad "--list --json"
   jq -e '.modules[] | select(.name == "raid") | .destructive == true' "$T/list.json" >/dev/null \
     && jq -e '.modules[] | select(.name == "ssh") | .baseline == true and (.settings | map(.name) | index("SSH_PORT") != null)' "$T/list.json" >/dev/null \
     && ok "modules say what they are and which settings they read" || bad "module metadata"

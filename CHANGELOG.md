@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New: apps
+- `apps` module: Vaultwarden (sign-ups off, admin token root-only), Syncthing (sync ports LAN-only),
+  Paperless-ngx (admin created on first start); local names via dns, Syncthing behind SSO.
+
 ### Tests
 - The whole suite now passes as a normal user on any machine, not only as root in CI: tests no longer
   write to `/var/backups`, hand folders to uid 33, depend on this machine's sudo, or race the
