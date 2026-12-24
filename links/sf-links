@@ -17,7 +17,8 @@
 #   - new incoming connections on the link get connection mark n (low byte only: other tools, such as
 #     Tailscale, use other bits), and every packet of the connection carries it, so replies (from the
 #     host or from a container) "fwmark n lookup 200+n" go back out the same link;
-#   - the main routing table is never touched, and an empty table falls through to it.
+#   - the main routing table is never touched: its specific routes (Docker bridges, WireGuard, LANs) are
+#     consulted first ("suppress_prefixlength 0"), only default-route traffic is steered per link.
 # Per exposed app: in DOCKER-USER (Docker's published ports bypass ufw), new connections to its host
 # port are accepted only when they arrive on one of its links.
 # SF_LINKS_ENV moves the settings; SF_LINKS_DRY=1 prints the commands instead of running them (tests).
@@ -48,6 +49,9 @@ apply_routing() {
   local n=0 pair name dev cidr gw ip net table
   # forget our old rules first (addresses may have changed)
   while read -r pref; do q ip rule del pref "$pref"; done < <(ip rule show 2>/dev/null | awk -F: -v a=$PREF_FROM -v b=$((PREF_MARK + 99)) '$1 >= a && $1 <= b {print $1}')
+  # first, every specific route of the main table (Docker bridges, WireGuard, the LANs) wins: only
+  # what would take a default route is steered to a link's table (as wg-quick does)
+  x ip rule add pref "$PREF_FROM" lookup main suppress_prefixlength 0
   for pair in $LINKS; do
     n=$((n + 1)); name="${pair%%=*}" dev="${pair#*=}" table=$((TABLE_BASE + n))
     if ! ip link show dev "$dev" >/dev/null 2>&1; then say "link $name: interface $dev is not there (yet)"; continue; fi

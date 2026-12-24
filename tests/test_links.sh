@@ -38,6 +38,9 @@ EOF
 echo "== sf-links apply (Wi-Fi as lan, wired as wan)"
 SF_LINKS_ENV="$T/links.env" SF_LINKS_DRY=1 "$HERE/links/sf-links" apply >"$T/cmds" 2>&1
 has "old rule from a previous address removed" "ip rule del pref 10101"
+has "main table's specific routes first (Docker bridges, VPN, LANs)" "ip rule add pref 10100 lookup main suppress_prefixlength 0"
+s1="$(grep -n 'suppress_prefixlength 0' "$T/cmds" | cut -d: -f1)"; s2="$(grep -n 'ip rule add pref 10101 from' "$T/cmds" | cut -d: -f1)"
+[[ -n "$s1" && -n "$s2" && "$s1" -lt "$s2" ]] && ok "(before the per-link rules)" || bad "suppress rule order"
 has "lan: its subnet in table 201"              "ip route replace 192.168.1.0/24 dev wlan0 src 192.168.1.20 table 201"
 has "lan: its gateway in table 201"             "ip route replace default via 192.168.1.1 dev wlan0 table 201"
 has "lan: traffic from its address uses it"     "ip rule add pref 10101 from 192.168.1.20 lookup 201"

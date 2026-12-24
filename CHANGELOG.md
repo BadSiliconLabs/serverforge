@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### New: home DNS
+- `dns` module: AdGuard Home on the LAN (and VPN) address with ad blocking and encrypted upstreams,
+  names for your apps (`jellyfin.home.arpa` ...), and `LOCAL_HTTPS` for HTTPS at home through
+  Caddy's local certificate authority.
+
 ### New: the connection manager
 - `links` module + `sf-links` service: named connections (`NET_LINKS="lan=wlan0 wan=eth0"`),
   `EXPOSE_<app>="lan wan"` per app (filtered per interface in DOCKER-USER, in place before Docker,

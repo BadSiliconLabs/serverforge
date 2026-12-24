@@ -120,6 +120,22 @@ steps_anvil() {
   _s_emit "Anvil" "$body"
 }
 
+steps_dns() {
+  local ip d="${DNS_DOMAIN:-home.arpa}" body
+  ip="$(server_ip)"
+  body="  - Make your devices use it: in your router's DHCP settings set the DNS server to $ip (or set it on each device).
+    Then ads are blocked everywhere at home and your apps have names: http://jellyfin.$d:8096 ...
+  - AdGuard Home's admin page: user 'admin', password:  sudo cat /etc/serverforge/dns/admin-password
+    open it with  $(tunnel_cmd "${DNS_UI_PORT:-3000}")  then http://127.0.0.1:${DNS_UI_PORT:-3000}
+"
+  if [[ "${LOCAL_HTTPS:-no}" == yes ]]; then
+    body+="  - HTTPS at home: on each device open http://ca.$d/ , install the certificate as trusted (once), then use
+    https://jellyfin.$d , https://photos.$d , https://dns.$d ...
+"
+  fi
+  _s_emit "Home DNS" "$body"
+}
+
 steps_links() {
   local body=""
   [[ -n "${NET_LINKS:-}" ]] || { _s_emit "Connections" ""; return 0; }

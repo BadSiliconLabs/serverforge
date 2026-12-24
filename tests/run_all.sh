@@ -53,6 +53,7 @@ run_test "wireguard clients"    tests/test_vpn.sh
 run_test "backup (restic)"      tests/test_backup.sh
 run_test "dockerui (portainer)" tests/test_dockerui.sh
 run_test "links (connections)"  tests/test_links.sh
+run_test "dns (adguard)"        tests/test_dns.sh
 run_test "notify + health"      tests/test_notify.sh
 run_test "gpu (intel/amd)"      tests/test_gpu.sh
 run_test "media (compose, routes)" tests/test_media.sh

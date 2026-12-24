@@ -82,6 +82,7 @@ Details:
 | `cloud`    | your own Google Drive / Microsoft 365: Nextcloud (files, sync, calendar, contacts, tasks, notes) + Collabora office, see below |
 | `photos`   | your own Google Photos: Immich (phone backup, timeline, albums, sharing, faces, search), see below |
 | `dashboard`| **optional**, password-protected home page: every service/port on the box, status, disks, live btop-style view |
+| `dns`      | DNS for your home network with ad blocking (AdGuard Home), names like `jellyfin.home.arpa` for your apps, optional HTTPS at home, see below |
 | `backup`   | restic with systemd timer, retention policy, weekly data verification |
 
 **Order.** Modules always run in the order of this table, whatever order you list them in
@@ -177,6 +178,19 @@ __-/``                            __|   Forged by  serverforge 1.4.1, last run 2
                                         Containers 9 running
                                         Support    help@example.com
 ```
+
+## Home DNS, ad blocking and HTTPS at home (`dns`)
+
+- **AdGuard Home** answers DNS on this server's LAN address (and the WireGuard address when the VPN
+  runs), never on every interface. Point your router's DHCP DNS setting at the server and every
+  device at home gets ad and tracker blocking; upstream queries leave encrypted (DNS-over-HTTPS,
+  `DNS_UPSTREAMS`). The admin is created through AdGuard's first-run API with a generated password.
+- **Names for your apps**: `jellyfin.home.arpa`, `photos.home.arpa`, `sonarr.home.arpa`... for the
+  apps this config runs (`DNS_DOMAIN`, default the domain reserved for home networks). Your own
+  rewrites in AdGuard are kept; ours follow the server if its address changes.
+- **HTTPS at home** (`LOCAL_HTTPS="yes"`, with the `caddy` module): `https://jellyfin.home.arpa` with a
+  certificate from Caddy's own local authority. Install its root certificate on each device once
+  (it is offered at `http://ca.home.arpa/`); no public domain or port forwarding needed.
 
 ## Several connections (`links`)
 
@@ -561,6 +575,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |
 | `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
 | `test_links.sh` | sf-links against a two-link machine (tables, rules, marks, per-app filters and their order, no main-table changes), the module (validation, removal), media publishing exposed apps only with the filter in place |
+| `test_dns.sh` | AdGuard Home through a mock of its API: first-run admin, encrypted upstreams, local names (added once, moved with the address, yours kept), LAN-only ports, the Caddy sites for HTTPS at home |
 | `test_notify.sh` | sf-notify (every channel, no secret on a command line, exit codes), sf-health (each check, one alert per problem, resolved messages, the digest), the module (msmtp, timers, the test message, a broken channel) |
 | `test_gpu.sh` | GPU detection on a fake sysfs, GuC/HuC on and off, the reboot until it takes effect, AMD, failures, dry run; the Arc `vainfo` output comes from a real Intel Arrow Lake iGPU |
 | `test_medialib.sh` | the catalog on real tiny media files made with ffmpeg (codecs, 10-bit, languages, tags, external subtitles), incremental scans, *arr events through the inbox, search, missing subtitles, CSV, the API, the module and the real hook script |

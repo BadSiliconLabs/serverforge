@@ -15,7 +15,7 @@ export FORGE_DIR
 # the baseline and the Anvil identity first, storage before the things that write to it, docker before containers, vpn before nas
 # (so shares can allow the VPN subnet), caddy before the services that publish a site through it,
 # backup last (other modules register their data with it).
-ALL_MODULES=(base user ssh firewall links fail2ban updates sysctl anvil notify raid gpu docker dockerui vpn nas caddy medialib media medialink iptv cloud photos dashboard backup)
+ALL_MODULES=(base user ssh firewall links fail2ban updates sysctl anvil notify raid gpu docker dockerui vpn nas caddy medialib media medialink iptv cloud photos dashboard dns backup)
 
 # collect_steps MODULE... : print the recorded manual steps of those modules
 collect_steps() {
@@ -258,6 +258,9 @@ cfg MEDIA_ROOT "/srv/media"
 cfg MEDIA_CONFIG_ROOT "/srv/appdata"
 cfg MEDIA_SERVICES "jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd"
 
+# what the config sets up overall (modules that describe the whole server, like dns naming the apps,
+# need it even when -m runs only some modules)
+export SF_CONFIG_MODULES="$MODULES"
 [[ -n "$MODULES_ARG" ]] && MODULES="$MODULES_ARG"
 
 [[ "$SSH_PORT" =~ ^[0-9]+$ && "$SSH_PORT" -ge 1 && "$SSH_PORT" -le 65535 ]] || die "SSH_PORT must be a number between 1 and 65535 (got '$SSH_PORT')"
