@@ -329,7 +329,7 @@ class H(BaseHTTPRequestHandler):
         raw = self.body()
         data = json.loads(raw) if raw else {}
         if path == "/System/Info/Public":
-            return self.send(200, {"ServerName": "mock", "StartupWizardCompleted": j["wizard"]})
+            return self.send(200, {"ServerName": "mock", "Id": "0123abcd", "StartupWizardCompleted": j["wizard"]})
         if path.startswith("/Startup/"):
             if j["wizard"]:
                 return self.send(403, {})

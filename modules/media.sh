@@ -6,6 +6,8 @@
 # Reaching it:
 #   - every UI is published on 127.0.0.1 (Docker's published ports go around the firewall);
 #   - JELLYFIN_BIND="lan" also publishes Jellyfin on this server's LAN address, for TVs and phones at home;
+#     the Jellyfin apps there find it by themselves (a host service answers their udp/7359 broadcast,
+#     open to that LAN only; JELLYFIN_DISCOVERY="no" leaves it out);
 #   - JELLYFIN_DOMAIN publishes it over HTTPS through Caddy.
 #
 # Routing (where an app's own traffic goes out):
@@ -65,6 +67,8 @@ module_media() {
   cfg MEDIA_TZ "$TIMEZONE"
   cfg JELLYFIN_BIND "127.0.0.1"
   cfg JELLYFIN_DOMAIN ""
+  cfg JELLYFIN_DISCOVERY "yes"
+  [[ "$JELLYFIN_DISCOVERY" =~ ^(yes|no)$ ]] || die "JELLYFIN_DISCOVERY must be yes or no"
   cfg NAVIDROME_BIND "127.0.0.1"
   cfg NAVIDROME_DOMAIN ""
   cfg MEDIA_ROUTES ""
@@ -202,7 +206,7 @@ services:
   if _svc_enabled jellyfin; then compose+="  jellyfin:
     image: $(_img jellyfin lscr.io/linuxserver/jellyfin:latest)
     <<: *common
-$(_net jellyfin 8096 8096 "$( [[ -z "$JELLYFIN_DOMAIN" ]] && echo "$jf_ip")")
+$(_net jellyfin 8096 8096 "$( [[ -z "$JELLYFIN_DOMAIN" ]] && echo "$jf_ip")")$( [[ -z "${route[jellyfin]:-}" ]] && printf '\n    hostname: %s' "$(hostname -s 2>/dev/null || echo jellyfin)")
     volumes:
       - $MEDIA_CONFIG_ROOT/jellyfin:/config
       - $MEDIA_ROOT:/data
@@ -413,5 +417,70 @@ CADDY
   else
     caddy_site_remove navidrome
   fi
+  local jf_lan=""
+  _svc_enabled jellyfin && [[ -z "$JELLYFIN_DOMAIN" && "$jf_ip" != 127.0.0.1 && "$JELLYFIN_DISCOVERY" == yes ]] && jf_lan="$jf_ip"
+  _media_discovery "$jf_lan" || return 1
+  return 0
+}
+
+# _media_discovery LAN_IP : the Jellyfin apps on the LAN find the server by themselves (UDP 7359,
+# answered on the host: Docker does not pass broadcasts to a container). Empty LAN_IP takes it out.
+_media_discovery() {
+  local ip="$1" R="${MEDIA_SYSROOT:-}" env="${MEDIA_SYSROOT:-}/etc/serverforge/media/discovery.env" net="" old=""
+  local unit="$R/etc/systemd/system/sf-jellyfin-discovery.service"
+  [[ -f "$env" ]] && old="$(sed -n 's/^LAN_NET=//p' "$env")"
+  if [[ -z "$ip" ]]; then
+    [[ -f "$unit" ]] || return 0
+    [[ -z "$R" ]] && have systemctl && run systemctl disable --now --quiet sf-jellyfin-discovery.service
+    [[ -n "$old" ]] && have ufw && run ufw delete allow from "$old" to any port 7359 proto udp
+    run rm -f "$unit" "$env" "$R/usr/local/sbin/sf-jellyfin-discovery"
+    log "Jellyfin LAN discovery off"
+    return 0
+  fi
+  # the LAN the address is on: only that network may ask
+  net="$(ip -o -4 route show scope link 2>/dev/null | awk -v ip="$ip" '$0 ~ " src " ip "( |$)" { print $1; exit }')"
+  [[ -n "$net" ]] || { warn "Jellyfin discovery: no local network found for $ip; skipped (the apps can still connect to http://$ip:8096)"; return 0; }
+  local changed=0
+  write_file "$R/usr/local/sbin/sf-jellyfin-discovery" 0755 <"$FORGE_DIR/media/sf-jellyfin-discovery"
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  write_file "$env" 0644 <<EOF
+# managed by serverforge (media): JELLYFIN_BIND / JELLYFIN_DISCOVERY in config
+JF_ADDRESS=http://$ip:8096
+JF_URL=http://127.0.0.1:8096
+LAN_NET=$net
+EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  write_file "$unit" 0644 <<'EOF'
+# managed by serverforge (media)
+[Unit]
+Description=serverforge: answer the Jellyfin apps looking for a server on the LAN (udp/7359)
+After=network-online.target docker.service
+
+[Service]
+EnvironmentFile=/etc/serverforge/media/discovery.env
+ExecStart=/usr/local/sbin/sf-jellyfin-discovery
+Restart=on-failure
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  if have ufw; then
+    [[ -n "$old" && "$old" != "$net" ]] && run ufw delete allow from "$old" to any port 7359 proto udp
+    run ufw allow from "$net" to any port 7359 proto udp comment 'jellyfin discovery'
+  fi
+  if [[ -z "$R" ]] && have systemctl; then
+    [[ $changed -eq 1 ]] && run systemctl daemon-reload
+    run systemctl enable --quiet sf-jellyfin-discovery.service
+    if [[ $changed -eq 1 ]]; then run systemctl restart sf-jellyfin-discovery.service; else run systemctl start sf-jellyfin-discovery.service; fi
+  fi
+  log "Jellyfin apps on $net find the server by themselves (answers with http://$ip:8096)"
   return 0
 }

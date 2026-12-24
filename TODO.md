@@ -66,7 +66,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] The connections view in the dashboard.
 - [ ] VPN port forwarding (ProtonVPN/PIA via gluetun) kept in sync with qBittorrent's listening port.
 - [ ] Tunnel health in the anvil screen and the dashboard (up/down, exit address, country).
-- [ ] Jellyfin client discovery on the LAN (UDP 7359) and DLNA when `JELLYFIN_BIND=lan`.
+- [x] Jellyfin client discovery on the LAN (UDP 7359) when `JELLYFIN_BIND=lan` (host responder).
+- [ ] DLNA for Jellyfin (a plugin since 10.9; needs multicast, so host networking or a relay).
 - [x] Local DNS with ad blocking (AdGuard Home / Pi-hole): `jellyfin.home` instead of IP:port.
 - [x] HTTPS inside the LAN with Caddy's internal CA (`https://jellyfin.home`, no public domain needed).
 - [x] Single sign-on (Authelia) in front of Caddy: the *arr UIs without SSH tunnels.

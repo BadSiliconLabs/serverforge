@@ -45,6 +45,7 @@ validate() {
 
 echo "== default: everything on localhost, nothing routed"
 run_media >"$T/run1.log" 2>&1 || { bad "default run failed"; tail "$T/run1.log"; }
+grep -qx "    hostname: $(hostname -s)" <<<"$(svc jellyfin)" && ok "Jellyfin named after the server (what the apps show)" || bad "jellyfin hostname"
 grep -qx '    ports: \["127.0.0.1:8096:8096"\]' <<<"$(svc jellyfin)" && ok "Jellyfin on 127.0.0.1 only" || bad "jellyfin ports: $(svc jellyfin | grep ports)"
 ! grep -q 'tunnel-\|network_mode' "$C" && ok "no tunnels" || bad "tunnel without a route"
 validate "default"
@@ -54,6 +55,21 @@ run_media JELLYFIN_BIND=192.168.1.20 >"$T/run2.log" 2>&1 || { bad "LAN run faile
 grep -qx '    ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc jellyfin)" && ok "Jellyfin on localhost and the LAN address" || bad "jellyfin ports: $(svc jellyfin | grep ports)"
 grep -qx '    ports: \["127.0.0.1:8989:8989"\]' <<<"$(svc sonarr)" && ok "the other apps stay on localhost" || bad "sonarr ports"
 grep -q "Jellyfin also at http://192.168.1.20:8096" "$T/run2.log" && ok "says where to find it" || bad "no address in the log"
+echo "== Jellyfin discovery on the LAN (udp/7359, answered on the host)"
+cat >"$T/bin/ip" <<'EOS'
+#!/bin/sh
+case "$*" in *"route show"*) echo "192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.20" ;; esac
+EOS
+printf '#!/bin/sh\necho "ufw $*" >>"%s/docker.log"\n' "$T" >"$T/bin/ufw"; chmod +x "$T/bin/ip" "$T/bin/ufw"
+: >"$T/docker.log"; run_media JELLYFIN_BIND=192.168.1.20 MEDIA_SYSROOT="$T/sys" >"$T/rd.log" 2>&1 || { bad "discovery run failed"; tail "$T/rd.log"; }
+grep -qx 'JF_ADDRESS=http://192.168.1.20:8096' "$T/sys/etc/serverforge/media/discovery.env" && [[ -x "$T/sys/usr/local/sbin/sf-jellyfin-discovery" ]] \
+  && grep -q '^DynamicUser=yes' "$T/sys/etc/systemd/system/sf-jellyfin-discovery.service" && ok "discovery: responder, settings and a locked-down unit" || bad "discovery files"
+grep -qx 'ufw allow from 192.168.1.0/24 to any port 7359 proto udp comment jellyfin discovery' "$T/docker.log" && ok "discovery: udp/7359 open to the LAN only" || bad "ufw: $(grep ufw "$T/docker.log")"
+: >"$T/docker.log"; run_media JELLYFIN_BIND=192.168.1.20 JELLYFIN_DISCOVERY=no MEDIA_SYSROOT="$T/sys" >/dev/null 2>&1
+[[ ! -e "$T/sys/etc/systemd/system/sf-jellyfin-discovery.service" ]] && grep -qx 'ufw delete allow from 192.168.1.0/24 to any port 7359 proto udp' "$T/docker.log" \
+  && ok "JELLYFIN_DISCOVERY=no takes it out, firewall rule too" || bad "discovery not removed: $(cat "$T/docker.log")"
+run_media MEDIA_SYSROOT="$T/sys" >/dev/null 2>&1; [[ ! -e "$T/sys/etc/serverforge/media/discovery.env" ]] && ok "Jellyfin on localhost only: no discovery" || bad "discovery without LAN"
+rm -f "$T/bin/ip" "$T/bin/ufw"
 set +e; run_media JELLYFIN_BIND=0.0.0.0 >"$T/run3.log" 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && grep -q "internet" "$T/run3.log" && ok "0.0.0.0 refused (Docker would bypass the firewall)" || bad "0.0.0.0 accepted"
 

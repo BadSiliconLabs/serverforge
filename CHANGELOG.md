@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### New
+- `media`: with `JELLYFIN_BIND="lan"`, the Jellyfin apps at home find the server by themselves: a
+  small host service answers their udp/7359 broadcast (Docker does not pass broadcasts to a container)
+  with Jellyfin's id and the LAN address; the port is open to that LAN only. Jellyfin is also named
+  after the server instead of its container id. `JELLYFIN_DISCOVERY="no"` leaves discovery out.
 - The console login banner says "Anvil <distribution>" too, through getty drop-ins that show
   `/etc/anvil/issue`; `/etc/issue` (a base-files conffile) is never edited.
 - `setup.sh --drift` (and `--drift --json`, the MCP tool `drift`): the managed files that were edited by

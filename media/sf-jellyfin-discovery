@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""sf-jellyfin-discovery - lets the Jellyfin apps on the LAN find the server by themselves.
+
+Jellyfin apps (TVs, phones) look for servers with a UDP broadcast to port 7359 ("who is
+JellyfinServer?"). Docker does not pass broadcasts into a container, and Jellyfin there would answer
+with its container address anyway. This answers on the host instead, with Jellyfin's own id and
+name (from its public API) and the address the apps can really reach.
+
+Settings (environment, from /etc/serverforge/media/discovery.env):
+  JF_ADDRESS   the URL the apps should use, e.g. http://192.168.1.20:8096
+  JF_URL       where this asks Jellyfin for its id and name (default http://127.0.0.1:8096)
+  JF_PORT      UDP port to listen on (default 7359; tests use another)
+Part of serverforge (AGPL-3.0-or-later). Standard library only.
+"""
+import json
+import os
+import socket
+import sys
+import time
+import urllib.request
+
+ADDRESS = os.environ.get("JF_ADDRESS", "")
+URL = os.environ.get("JF_URL", "http://127.0.0.1:8096").rstrip("/")
+PORT = int(os.environ.get("JF_PORT", "7359"))
+CACHE_S = 60
+_cache = {"at": 0.0, "info": None}
+
+
+def server_info():
+    """Jellyfin's id and name, cached for a minute; None while Jellyfin is not answering."""
+    now = time.monotonic()
+    if _cache["info"] and now - _cache["at"] < CACHE_S:
+        return _cache["info"]
+    try:
+        with urllib.request.urlopen(URL + "/System/Info/Public", timeout=3) as r:
+            data = json.load(r)
+        _cache.update(at=now, info={"Id": data.get("Id", ""), "Name": data.get("ServerName", "Jellyfin")})
+    except (OSError, ValueError):
+        _cache.update(at=now, info=None)
+    return _cache["info"]
+
+
+def answer(msg):
+    """The reply to one datagram, or None if it is not a Jellyfin discovery request."""
+    if b"who is jellyfinserver" not in msg.lower():
+        return None
+    info = server_info()
+    if not info:
+        return None  # better no answer than an address that does not work yet
+    return json.dumps({"Address": ADDRESS, "Id": info["Id"], "Name": info["Name"],
+                       "EndpointAddress": None}).encode()
+
+
+def main():
+    if not ADDRESS.startswith("http"):
+        sys.exit("JF_ADDRESS must be the URL the apps should use, e.g. http://192.168.1.20:8096")
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", PORT))
+    print(f"answering Jellyfin discovery on udp/{PORT} with {ADDRESS}", flush=True)
+    while True:
+        msg, peer = s.recvfrom(1024)
+        reply = answer(msg)
+        if reply:
+            s.sendto(reply, peer)
+
+
+if __name__ == "__main__":
+    main()

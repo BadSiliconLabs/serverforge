@@ -407,6 +407,8 @@ _s_media_reach() {
     ip="${JELLYFIN_BIND}"; [[ "$ip" == lan ]] && ip="$(server_ip)"
     out+="  - Jellyfin on your home network (TVs, phones, the Jellyfin apps):  http://$ip:8096
 "
+    [[ "${JELLYFIN_DISCOVERY:-yes}" == yes ]] && out+="    The Jellyfin apps on the same network list the server by themselves (no address to type).
+"
   else
     out+="    (For TVs and phones at home set JELLYFIN_BIND=\"lan\"; for outside, JELLYFIN_DOMAIN with the 'caddy' module.)
 "
