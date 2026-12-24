@@ -94,6 +94,14 @@ echo "== a routed Jellyfin keeps its LAN address (published by the tunnel)"
 run_media MEDIA_ROUTES="jellyfin=proton" JELLYFIN_BIND=192.168.1.20 >/dev/null 2>&1 || bad "routed jellyfin run failed"
 grep -q 'ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc tunnel-proton)" && ok "tunnel publishes both addresses" || bad "routed jellyfin ports: $(svc tunnel-proton | grep ports)"
 
+echo "== medialib installed: the *arr apps get its hook"
+mkdir -p "$T/appdata/medialib" && printf '#!/bin/sh\n' >"$T/appdata/medialib/hook.sh"
+run_media >/dev/null 2>&1 || bad "run with medialib failed"
+grep -q "      - $T/appdata/medialib/hook.sh:/medialib-hook.sh:ro" <<<"$(svc sonarr)" && ok "hook mounted into Sonarr" || bad "no hook in sonarr"
+! grep -q "medialib-hook" <<<"$(svc jellyfin)$(svc qbittorrent)" && ok "only the *arr apps get it" || bad "hook mounted elsewhere"
+validate "with the medialib hook"
+rm -rf "${T:?}/appdata/medialib"
+
 echo "== bad routes"
 for r in "qbittorrent" "qbittorrent=Proton" "nosuchapp=proton" "radarr=proton"; do
   set +e; run_media MEDIA_ROUTES="$r" >"$T/bad.log" 2>&1; rc=$?; set -e

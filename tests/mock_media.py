@@ -32,6 +32,13 @@ SCHEMAS = {
         {"implementation": "Cardigann", "definitionName": "1337x", "name": "", "fields": F("baseUrl")},
         {"implementation": "Cardigann", "definitionName": "privatesite", "name": "", "fields": F("username", "password")},
     ],
+    "notification": [
+        {"implementation": "CustomScript", "name": "", "fields": F("path", "arguments"),
+         "onGrab": False, "onDownload": False, "onUpgrade": False, "onRename": False, "onSeriesDelete": False,
+         "onEpisodeFileDelete": False, "onEpisodeFileDeleteForUpgrade": False, "onMovieDelete": False,
+         "onMovieFileDelete": False, "onHealthIssue": False, "onApplicationUpdate": False},
+        {"implementation": "Webhook", "name": "", "fields": F("url", "method")},
+    ],
     "indexerProxy": [
         {"implementation": "FlareSolverr", "name": "", "fields": F("host", "requestTimeout")},
     ],

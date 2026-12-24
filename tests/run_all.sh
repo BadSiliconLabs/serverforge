@@ -41,6 +41,7 @@ else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
 python3 -m py_compile dashboard/app.py tests/mock_media.py || lint_ok=0
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' medialib/medialib || lint_ok=0
 rm -rf dashboard/__pycache__ tests/__pycache__
 if command -v node >/dev/null; then node --check dashboard/static/app.js || lint_ok=0; fi
 if [[ $lint_ok -eq 1 ]]; then record lint ok $((SECONDS - start)); else record lint FAIL $((SECONDS - start)); fi
@@ -54,6 +55,7 @@ run_test "dockerui (portainer)" tests/test_dockerui.sh
 run_test "notify + health"      tests/test_notify.sh
 run_test "gpu (intel/amd)"      tests/test_gpu.sh
 run_test "media (compose, routes)" tests/test_media.sh
+run_test "medialib (catalog)"   tests/test_medialib.sh
 run_test "medialink + steps"    tests/test_medialink.sh
 run_test "wizard"               tests/test_wizard.sh
 run_test "anvil identity"       tests/test_anvil.sh

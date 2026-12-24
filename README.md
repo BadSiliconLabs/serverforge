@@ -74,6 +74,7 @@ Details:
 | `vpn`      | WireGuard server plus ready-made client configs and QR codes, or Tailscale |
 | `nas`      | Samba shares (optional NFS), reachable from your LAN and VPN only; your own shares go in `/etc/samba/smb.local.conf` |
 | `caddy`    | Caddy reverse proxy with automatic HTTPS (starter Caddyfile, never overwrites your edits) |
+| `medialib` | a catalog of every movie, episode and track (SQLite), independent of Jellyfin, updated on every download, see below |
 | `media`    | compose stack: Jellyfin, Sonarr, Radarr, Prowlarr, qBittorrent, SABnzbd (+ Lidarr, Bazarr, Jellyseerr, FlareSolverr) |
 | `medialink`| wires that stack together through the apps' APIs and collects your indexer/usenet details, see below |
 | `iptv`     | "cable TV" channels from your library (Tunarr, or ErsatzTV) in Jellyfin Live TV, see below |
@@ -241,6 +242,34 @@ has a GPU.
   - Nothing else changes: the tunnel publishes the app's port and answers to the app's name, so the
     *arr apps still reach `qbittorrent:8080`, and you still open `http://127.0.0.1:8080`.
   - Check the address an app uses: `sudo docker exec media-tunnel-proton-1 wget -qO- https://ipinfo.io/ip`.
+
+## Your library catalog (`medialib`)
+
+A database of everything you have, separate from Jellyfin and Navidrome, so it survives a reset of
+either and answers questions they don't:
+
+```
+$ medialib stats
+412 movies, 3210 episodes of 41 shows, 9120 tracks on 702 albums by 233 artists
+8.43 TB, 6120.4 hours
+resolution: 301 1080p, 88 2160p, 42 720p, 3 SD
+video:      2410 h264, 1205 hevc (96 HDR)
+$ medialib missing-subs it          # what has no Italian subtitles, embedded or as a file
+$ medialib search severance
+$ medialib export --csv library.csv
+```
+
+- **What it knows** about each file: title, year, show/season/episode, artist/album/track (from the
+  tags), size, duration, resolution, video codec, 10-bit/HDR, audio and subtitle languages (ffprobe),
+  external subtitle files, and the TMDB/TVDB/IMDb/MusicBrainz ids the *arr apps report.
+- **Always up to date**: Sonarr, Radarr and Lidarr run a tiny script on every import, upgrade, rename
+  and delete (`medialink` adds it as a "Custom Script" connection). The event lands in
+  `$MEDIA_ROOT/.medialib/inbox` and is applied at once by a systemd path unit; nothing needs network
+  access between the containers and the host, and events wait if anything is down. An hourly
+  incremental scan catches files you add by hand (only new or changed files are probed).
+- **Reading it**: the `medialib` command, a read-only JSON API on `127.0.0.1:8787`
+  (`/api/stats`, `/api/items?q=&kind=`, `/api/missing-subs?lang=`, `/api/item/<id>`), CSV export.
+  The database (`$MEDIA_CONFIG_ROOT/medialib/library.db`) is backed up with the rest.
 
 ## Media stack wiring (`medialink`)
 
@@ -502,6 +531,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
 | `test_notify.sh` | sf-notify (every channel, no secret on a command line, exit codes), sf-health (each check, one alert per problem, resolved messages, the digest), the module (msmtp, timers, the test message, a broken channel) |
 | `test_gpu.sh` | GPU detection on a fake sysfs, GuC/HuC on and off, the reboot until it takes effect, AMD, failures, dry run; the Arc `vainfo` output comes from a real Intel Arrow Lake iGPU |
+| `test_medialib.sh` | the catalog on real tiny media files made with ffmpeg (codecs, 10-bit, languages, tags, external subtitles), incremental scans, *arr events through the inbox, search, missing subtitles, CSV, the API, the module and the real hook script |
 | `test_media.sh` | the media compose file: Jellyfin on the LAN or through Caddy, apps routed through VPN tunnels, refusing to start an app whose tunnel is missing, a stable file whatever the order of the routes |
 | `test_medialink.sh` | the whole media wiring, twice, against mocks of every API, plus the live steps |
 | `test_wizard.sh` | the interactive setup with scripted answers: validation, added dependencies, the saved file, the chained dry run, editing an existing file |

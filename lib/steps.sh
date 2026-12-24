@@ -344,6 +344,13 @@ _s_media_reach() {
   printf '%s' "$out"
 }
 
+steps_medialib() {
+  _s_emit "Library catalog (medialib)" "  - Your library, independent of Jellyfin:  medialib stats   medialib search <words>   medialib missing-subs en
+    medialib export --csv library.csv     JSON API (on the server): http://127.0.0.1:${MEDIALIB_PORT:-8787}/api/stats
+  - The first full scan runs in the background (big libraries take a while):  journalctl -u medialib-scan -f
+"
+}
+
 steps_media() {
   local ports gpu
   ports="$(_s_media_ports)"

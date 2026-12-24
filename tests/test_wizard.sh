@@ -55,7 +55,7 @@ grep -q "letters, digits and '-' only" "$T/out" && grep -q "not a known time zon
 [[ "$(val HOSTNAME_NEW)" == nas01 && "$(val TIMEZONE)" == Europe/Rome && "$(val SSH_PORT)" == 2222 && "$(val ADMIN_GITHUB_USER)" == alexdev ]] \
   && ok "answers recorded" || bad "basic answers: $(grep -E '^(HOSTNAME_NEW|TIMEZONE|SSH_PORT|ADMIN_GITHUB_USER)=' "$F")"
 M="$(val MODULES)"
-[[ "$M" == "base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,caddy,media,medialink,iptv,cloud,photos,backup" ]] \
+[[ "$M" == "base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,caddy,medialib,media,medialink,iptv,cloud,photos,backup" ]] \
   && ok "baseline + roles, with Docker (needed by the apps) and Caddy (needed by the domain) added" || bad "MODULES=$M"
 [[ "$(val MEDIA_SERVICES)" == "jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd,jellyseerr" ]] && ok "media apps as chosen" || bad "MEDIA_SERVICES=$(val MEDIA_SERVICES)"
 [[ "$(val JELLYFIN_COUNTRY)" == IT && "$(val JELLYFIN_METADATA_LANG)" == it ]] && ok "Jellyfin language follows the locale" || bad "Jellyfin locale"

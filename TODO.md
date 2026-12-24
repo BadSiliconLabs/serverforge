@@ -74,14 +74,15 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## Media
 
-- [ ] Local media library database, independent of Jellyfin and Navidrome, updated by itself:
+- [x] Local media library database, independent of Jellyfin and Navidrome, updated by itself:
   - a SQLite catalog of every movie, episode, album and track under `MEDIA_ROOT`: title, year,
     season/episode, artist/album, file, size, duration, resolution, video/audio codecs, audio and
     subtitle languages (ffprobe), plus the *arr IDs (TMDB/TVDB/MusicBrainz) when known;
   - updated on import through Sonarr/Radarr/Lidarr webhooks (import, upgrade, delete), set up by
     `medialink`; a folder watch catches files added by hand; a nightly rescan catches the rest;
-  - a CLI (`medialib search`, `stats`, `missing-subs`), a JSON API on localhost, a dashboard page,
-    CSV export; backed up with the rest.
+  - a CLI (`medialib search`, `stats`, `missing-subs`), a JSON API on localhost, CSV export; backed
+    up with the rest.
+- [ ] medialib page in the dashboard (search, stats, missing subtitles).
 - [ ] Navidrome (music server for `MEDIA_ROOT/music`, Subsonic apps), wired like Jellyfin.
 - [ ] Pin the media images (today `:latest`) with a tested set per release, plus an update check.
 - [ ] Disk-space guard: pause downloads when the disk is nearly full; optional cleanup of old watched

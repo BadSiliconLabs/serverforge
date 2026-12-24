@@ -10,6 +10,7 @@ for a in sonarr radarr prowlarr; do
   printf '<Config>\n  <ApiKey>%skey</ApiKey>\n</Config>\n' "$a" >"$T/appdata/$a/config.xml"
 done
 printf '[misc]\napi_key = sabkey123\n' >"$T/appdata/sabnzbd/sabnzbd.ini"
+mkdir -p "$T/appdata/medialib" && printf '#!/bin/sh\n' >"$T/appdata/medialib/hook.sh" && chmod +x "$T/appdata/medialib/hook.sh"   # medialib installed
 
 cat >"$T/bin/docker" <<'EOS'
 #!/usr/bin/env bash
@@ -95,6 +96,9 @@ check "sab categories sonarr+radarr"         '[.sab.set[]|select(.section=="cate
 check "jellyfin wizard done + admin made"    ".jf.wizard == true and .jf.user == \"$JF_USER\" and .jf.pass == \"$JF_PASS\""
 check "jellyfin plugins (latest version)"    '([.jf.installs[]|.name+"@"+.version]|sort)==["Open Subtitles@2.0.0","Playback Reporting@3.0.0"]'
 check "jellyfin restarted once"              '.jf.restarts == 1'
+check "medialib hook in Sonarr and Radarr"    '[[.sonarr, .radarr][] | .notification | map(select(.name == "medialib" and .implementation == "CustomScript" and (.fields[] | select(.name == "path") | .value) == "/medialib-hook.sh")) | length == 1] | all'
+check "hook gets imports, upgrades, renames, deletes" '.sonarr.notification[0] | .onDownload and .onUpgrade and .onRename and .onEpisodeFileDelete and .onSeriesDelete'
+check "hook does not get grabs or health issues"      '.sonarr.notification[0] | (.onGrab | not) and (.onHealthIssue | not) and (.onApplicationUpdate | not)'
 check "Jellyfin: Intel QuickSync on the GPU"   '.jf.encoding.HardwareAccelerationType == "qsv" and .jf.encoding.QsvDevice == "/dev/dri/renderD128"'
 check "Jellyfin: decodes what the GPU decodes" '.jf.encoding.HardwareDecodingCodecs == ["av1","h264","hevc","mpeg2video","vp8","vp9"] and .jf.encoding.EnableDecodingColorDepth10Hevc'
 check "Jellyfin: HEVC encoding, no AV1 (Iris Xe cannot)" '.jf.encoding.AllowHevcEncoding and (.jf.encoding.AllowAv1Encoding | not)'
@@ -114,6 +118,7 @@ echo "== run 2 (idempotency)"; run_module; echo "exit=$?"
 check "no duplicate clients/apps/indexers"   '(.sonarr.downloadclient|length)==2 and (.radarr.downloadclient|length)==2 and (.prowlarr.applications|length)==2 and (.prowlarr.indexer|length)==4 and (.prowlarr.indexerProxy|length)==1 and (.prowlarr.tag|length)==1'
 check "no reinstall / extra restart"         '(.jf.installs|length)==2 and .jf.restarts==1 and (.jf.libraries|length)==3'
 check "hardware transcoding not written again" '.jf.encoding_posts == 1'
+check "medialib connection updated, not duplicated" '[[.sonarr, .radarr][] | .notification | length == 1] | all'
 check "second run used PUT (update in place)" '[.prowlarr.calls[]|select(startswith("PUT "))]|length > 0'
 
 echo "== live next-steps"

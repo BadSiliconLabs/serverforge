@@ -141,6 +141,10 @@ module_media() {
   local stack_dir="$MEDIA_CONFIG_ROOT/stack"
   run mkdir -p "$stack_dir"
 
+  # medialib (when installed): the *arr apps run its hook on every import, upgrade, rename and delete
+  local hookvol="" hook="${MEDIALIB_DIR:-$MEDIA_CONFIG_ROOT/medialib}/hook.sh"
+  [[ -f "$hook" ]] && hookvol="      - $hook:/medialib-hook.sh:ro"
+
   # _net APP HOST_PORT CONTAINER_PORT [EXTRA_IP] : the app's ports, or, when it is routed, its tunnel
   # (the tunnel publishes the app's port and answers to the app's name, so nothing else changes)
   _net() {
@@ -185,6 +189,7 @@ $(_net sonarr 8989 8989)
     volumes:
       - $MEDIA_CONFIG_ROOT/sonarr:/config
       - $MEDIA_ROOT:/data
+$hookvol
 "; fi
   if _svc_enabled radarr; then compose+="  radarr:
     image: lscr.io/linuxserver/radarr:latest
@@ -193,6 +198,7 @@ $(_net radarr 7878 7878)
     volumes:
       - $MEDIA_CONFIG_ROOT/radarr:/config
       - $MEDIA_ROOT:/data
+$hookvol
 "; fi
   if _svc_enabled lidarr; then compose+="  lidarr:
     image: lscr.io/linuxserver/lidarr:latest
@@ -201,6 +207,7 @@ $(_net lidarr 8686 8686)
     volumes:
       - $MEDIA_CONFIG_ROOT/lidarr:/config
       - $MEDIA_ROOT:/data
+$hookvol
 "; fi
   if _svc_enabled prowlarr; then compose+="  prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest

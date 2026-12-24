@@ -15,7 +15,7 @@ export FORGE_DIR
 # the baseline and the Anvil identity first, storage before the things that write to it, docker before containers, vpn before nas
 # (so shares can allow the VPN subnet), caddy before the services that publish a site through it,
 # backup last (other modules register their data with it).
-ALL_MODULES=(base user ssh firewall fail2ban updates sysctl anvil notify raid gpu docker dockerui vpn nas caddy media medialink iptv cloud photos dashboard backup)
+ALL_MODULES=(base user ssh firewall fail2ban updates sysctl anvil notify raid gpu docker dockerui vpn nas caddy medialib media medialink iptv cloud photos dashboard backup)
 
 # collect_steps MODULE... : print the recorded manual steps of those modules
 collect_steps() {

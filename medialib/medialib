@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""medialib - a catalog of every movie, episode and track you have, independent of Jellyfin/Navidrome.
+
+  medialib scan [--full]          walk the library: add new files, refresh changed ones, drop missing ones
+  medialib ingest                 apply the events Sonarr/Radarr/Lidarr dropped in the inbox
+  medialib search TEXT [--kind movie|episode|track] [--json]
+  medialib show PATH-or-ID [--json]
+  medialib stats [--json]
+  medialib missing-subs LANG      videos with neither an embedded nor an external subtitle in LANG
+  medialib export [--csv FILE]    the whole catalog as CSV (stdout by default)
+  medialib serve [--port 8787]    read-only JSON API on 127.0.0.1: /api/items?q=&kind=, /api/stats,
+                                  /api/missing-subs?lang=, /api/item/<id>
+
+Settings (environment, or /etc/serverforge/medialib/medialib.env):
+  MEDIA_ROOT (/srv/media), MEDIALIB_DB (/srv/appdata/medialib/library.db),
+  MEDIALIB_INBOX ($MEDIA_ROOT/.medialib/inbox), MEDIALIB_PROBE (yes: read codecs etc. with ffprobe)
+Part of serverforge (AGPL-3.0-or-later). Standard library only.
+"""
+import csv
+import json
+import os
+import re
+import shlex
+import sqlite3
+import subprocess
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".m2ts", ".webm", ".wmv", ".mpg", ".mpeg"}
+AUDIO = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".alac", ".wma", ".aiff", ".ape"}
+SUBS = {".srt", ".ass", ".ssa", ".sub", ".vtt", ".sup"}
+# ISO 639-2 <-> 639-1 for the languages people ask about most; anything else is matched as written
+LANGS = {"en": "eng", "it": "ita", "de": "ger deu", "fr": "fre fra", "es": "spa", "pt": "por", "nl": "dut nld",
+         "ja": "jpn", "zh": "chi zho", "ko": "kor", "ru": "rus", "pl": "pol", "sv": "swe", "da": "dan",
+         "no": "nor nob", "fi": "fin", "cs": "cze ces", "el": "gre ell", "tr": "tur", "ar": "ara", "he": "heb",
+         "hu": "hun", "ro": "rum ron", "uk": "ukr", "hi": "hin"}
+
+
+def lang_forms(code):
+    code = code.lower()
+    forms = {code}
+    for two, threes in LANGS.items():
+        group = {two, *threes.split()}
+        if code in group:
+            forms |= group
+    return forms
+
+
+def load_env():
+    f = os.environ.get("MEDIALIB_ENV", "/etc/serverforge/medialib/medialib.env")
+    try:
+        for line in open(f, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                v = shlex.split(v)[0] if v.strip() else ""
+                os.environ.setdefault(k, v)
+    except OSError:
+        pass
+
+
+load_env()
+ROOT = os.environ.get("MEDIA_ROOT", "/srv/media").rstrip("/")
+DB = os.environ.get("MEDIALIB_DB", "/srv/appdata/medialib/library.db")
+INBOX = os.environ.get("MEDIALIB_INBOX", os.path.join(ROOT, ".medialib", "inbox"))
+PROBE = os.environ.get("MEDIALIB_PROBE", "yes").lower() in ("1", "yes", "true", "on")
+CONTAINER_ROOT = "/data"   # where the *arr containers see MEDIA_ROOT
+
+COLS = ["path", "kind", "title", "year", "show", "season", "episode", "artist", "album", "track",
+        "size", "mtime", "duration", "width", "height", "vcodec", "bitdepth", "hdr", "acodecs", "alangs",
+        "slangs", "ext_subs", "tmdb", "imdb", "tvdb", "mbid", "added", "updated"]
+
+
+def db():
+    os.makedirs(os.path.dirname(DB) or ".", exist_ok=True)
+    c = sqlite3.connect(DB, timeout=30)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("""CREATE TABLE IF NOT EXISTS items (
+        id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
+        title TEXT, year INTEGER, show TEXT, season INTEGER, episode INTEGER,
+        artist TEXT, album TEXT, track INTEGER,
+        size INTEGER, mtime REAL, duration REAL, width INTEGER, height INTEGER,
+        vcodec TEXT, bitdepth INTEGER, hdr INTEGER, acodecs TEXT, alangs TEXT, slangs TEXT, ext_subs TEXT,
+        tmdb TEXT, imdb TEXT, tvdb TEXT, mbid TEXT, added REAL, updated REAL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY, at REAL, app TEXT, type TEXT, path TEXT, detail TEXT)""")
+    c.execute("CREATE INDEX IF NOT EXISTS items_kind ON items(kind)")
+    return c
+
+
+# ---------------------------------------------------------------- understanding a path
+
+def clean(s):
+    s = re.sub(r"[._]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip(" -")
+
+
+def title_year(s):
+    s = clean(s)
+    m = re.match(r"^(.*?)\s*\(?((?:19|20)\d\d)\)?(?:\s|$)", s)
+    if m and m.group(1):
+        return m.group(1).strip(" -"), int(m.group(2))
+    return s, None
+
+
+def kind_of(path):
+    ext = os.path.splitext(path)[1].lower()
+    rel = os.path.relpath(path, ROOT).replace("\\", "/")
+    top = rel.split("/", 1)[0].lower()
+    if ext in AUDIO:
+        return "track"
+    if ext not in VIDEO:
+        return None
+    if top in ("tv", "shows", "series") or re.search(r"[Ss]\d{1,2}[Ee]\d{1,3}|\b\d{1,2}x\d{2,3}\b", os.path.basename(path)):
+        return "episode"
+    return "movie"
+
+
+def parse(path, kind):
+    rel = os.path.relpath(path, ROOT).replace("\\", "/")
+    parts = rel.split("/")
+    stem = os.path.splitext(parts[-1])[0]
+    info = {}
+    if kind == "movie":
+        # Radarr: movies/Title (Year)/Title (Year).mkv ; the folder is the better name when there is one
+        name = parts[-2] if len(parts) >= 3 else stem
+        info["title"], info["year"] = title_year(name)
+        if info["year"] is None:
+            info["title"], info["year"] = title_year(stem)
+    elif kind == "episode":
+        m = re.search(r"[Ss](\d{1,2})[Ee](\d{1,3})", stem) or re.search(r"\b(\d{1,2})x(\d{2,3})\b", stem)
+        if m:
+            info["season"], info["episode"] = int(m.group(1)), int(m.group(2))
+            after = clean(stem[m.end():])
+            info["title"] = after or None
+        show = parts[1] if len(parts) >= 3 else clean(stem[: m.start()] if m else stem)
+        info["show"], info["year"] = title_year(show)
+    elif kind == "track":
+        # Lidarr: music/Artist/Album (Year)/01 - Title.flac
+        if len(parts) >= 4:
+            info["artist"] = parts[-3]
+            info["album"], info["year"] = title_year(parts[-2])
+        m = re.match(r"^(?:\d+-)?(\d{1,3})[ .\-_]+(.*)$", stem)
+        if m:
+            info["track"], info["title"] = int(m.group(1)), clean(m.group(2))
+        else:
+            info["title"] = clean(stem)
+    return info
+
+
+def ext_subs(path):
+    d, base = os.path.split(path)
+    stem = os.path.splitext(base)[0]
+    found = []
+    try:
+        for f in os.listdir(d or "."):
+            s, e = os.path.splitext(f)
+            if e.lower() in SUBS and (s == stem or s.startswith(stem + ".")):
+                tags = [t.lower() for t in s[len(stem):].split(".") if t]
+                lang = next((t for t in tags if t not in ("forced", "sdh", "cc", "default", "hi")), "und")
+                found.append(lang)
+    except OSError:
+        pass
+    return ",".join(sorted(set(found)))
+
+
+def probe(path):
+    if not PROBE:
+        return {}
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path],
+                             capture_output=True, text=True, timeout=120)
+        data = json.loads(out.stdout or "{}")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    info = {}
+    fmt = data.get("format", {})
+    try:
+        info["duration"] = round(float(fmt.get("duration")), 1)
+    except (TypeError, ValueError):
+        pass
+    tags = {k.lower(): v for k, v in (fmt.get("tags") or {}).items()}
+    for k in ("artist", "album", "title"):
+        if tags.get(k):
+            info["tag_" + k] = tags[k]
+    if tags.get("track"):
+        m = re.match(r"\d+", str(tags["track"]))
+        if m:
+            info["tag_track"] = int(m.group())
+    if tags.get("date"):
+        m = re.match(r"(?:19|20)\d\d", str(tags["date"]))
+        if m:
+            info["tag_year"] = int(m.group())
+    acodecs, alangs, slangs = [], [], []
+    for s in data.get("streams", []):
+        t, lang = s.get("codec_type"), ((s.get("tags") or {}).get("language") or "und").lower()
+        if t == "video" and "vcodec" not in info and not (s.get("disposition") or {}).get("attached_pic"):
+            info["vcodec"], info["width"], info["height"] = s.get("codec_name"), s.get("width"), s.get("height")
+            pf = s.get("pix_fmt") or ""
+            info["bitdepth"] = 10 if "10" in pf else 12 if "12" in pf else 8
+            info["hdr"] = 1 if s.get("color_transfer") in ("smpte2084", "arib-std-b67") else 0
+        elif t == "audio":
+            acodecs.append(s.get("codec_name") or "?")
+            alangs.append(lang)
+        elif t == "subtitle":
+            slangs.append(lang)
+    info["acodecs"] = ",".join(dict.fromkeys(acodecs))
+    info["alangs"] = ",".join(dict.fromkeys(alangs))
+    info["slangs"] = ",".join(dict.fromkeys(slangs))
+    return info
+
+
+def record(c, path, ids=None, st=None):
+    """add or refresh one file; returns True when it is in the catalog afterwards"""
+    kind = kind_of(path)
+    if kind is None:
+        return False
+    try:
+        st = st or os.stat(path)
+    except OSError:
+        return False
+    row = {"path": path, "kind": kind, "size": st.st_size, "mtime": st.st_mtime}
+    row.update(parse(path, kind))
+    p = probe(path)
+    for k in ("duration", "width", "height", "vcodec", "bitdepth", "hdr", "acodecs", "alangs", "slangs"):
+        if k in p:
+            row[k] = p[k]
+    if kind == "track":   # embedded tags beat the file name
+        for k in ("artist", "album", "title", "track", "year"):
+            if p.get("tag_" + k):
+                row[k] = p["tag_" + k]
+    if kind in ("movie", "episode"):
+        row["ext_subs"] = ext_subs(path)
+    for k, v in (ids or {}).items():
+        if v:
+            row[k] = str(v)
+    now = time.time()
+    old = c.execute("SELECT id, added, tmdb, imdb, tvdb, mbid FROM items WHERE path = ?", (path,)).fetchone()
+    if old:
+        for k in ("tmdb", "imdb", "tvdb", "mbid"):   # ids learnt earlier from an *arr stay
+            row.setdefault(k, old[k])
+        row["added"], row["updated"] = old["added"], now
+        sets = ", ".join(f"{k} = ?" for k in row)
+        c.execute(f"UPDATE items SET {sets} WHERE id = ?", (*row.values(), old["id"]))
+    else:
+        row["added"] = row["updated"] = now
+        c.execute(f"INSERT INTO items ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+    return True
+
+
+def forget(c, path):
+    n = c.execute("DELETE FROM items WHERE path = ? OR path LIKE ?", (path, path.rstrip("/") + "/%")).rowcount
+    return n
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_scan(args):
+    full = "--full" in args
+    c = db()
+    known = {r["path"]: (r["size"], r["mtime"]) for r in c.execute("SELECT path, size, mtime FROM items")}
+    seen, added, changed = set(), 0, 0
+    for top in ("movies", "tv", "music"):
+        base = os.path.join(ROOT, top)
+        for d, dirs, files in os.walk(base):
+            dirs[:] = [x for x in dirs if not x.startswith(".")]
+            for f in files:
+                p = os.path.join(d, f)
+                if kind_of(p) is None:
+                    continue
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                seen.add(p)
+                old = known.get(p)
+                if old and not full and old == (st.st_size, st.st_mtime):
+                    continue
+                if record(c, p, st=st):
+                    added += old is None
+                    changed += old is not None
+            c.commit()
+    gone = [p for p in known if p not in seen]
+    for p in gone:
+        forget(c, p)
+    c.commit()
+    total = c.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+    print(f"medialib: {total} items ({added} new, {changed} updated, {len(gone)} removed)")
+    return 0
+
+
+def host_path(p):
+    """a path as an *arr container saw it (/data/...) -> the same file on this machine"""
+    p = p.strip()
+    if p == CONTAINER_ROOT or p.startswith(CONTAINER_ROOT + "/"):
+        return ROOT + p[len(CONTAINER_ROOT):]
+    return p
+
+
+def apply_event(c, ev):
+    """one event from an *arr's Custom Script connection (its environment variables)"""
+    app = next((k.split("_", 1)[0] for k in ev if k.endswith("_eventtype")), None)
+    if not app:
+        return "not an *arr event"
+    etype = ev.get(f"{app}_eventtype", "")
+    if etype == "Test":
+        return "test"
+    g = lambda k: ev.get(f"{app}_{k}", "")
+    ids = {"tmdb": g("movie_tmdbid"), "imdb": g("movie_imdbid") or g("series_imdbid"),
+           "tvdb": g("series_tvdbid"), "mbid": g("album_mbid") or g("artist_mbid")}
+    split = lambda v: [x for x in re.split(r"\|", v) if x.strip()]
+    removed, added = [], []
+    for k, v in ev.items():
+        if not k.startswith(app + "_") or not v:
+            continue
+        name = k[len(app) + 1:]
+        if name in ("deletedpaths", "deletedrelativepaths") or name.endswith("previouspaths"):
+            removed += split(v) if name != "deletedrelativepaths" else []
+        elif name.endswith("_path") or name.endswith("_paths") or name == "addedtrackpaths":
+            if name in ("series_path", "movie_path", "artist_path") and "Delete" not in etype:
+                continue   # the folder of the show/movie, not a file
+            (removed if "Delete" in etype else added).extend(split(v))
+    for p in removed:
+        forget(c, host_path(p))
+    n = 0
+    for p in added:
+        hp = host_path(p)
+        if os.path.isdir(hp):
+            for d, _, files in os.walk(hp):
+                for f in files:
+                    n += record(c, os.path.join(d, f), ids)
+        else:
+            n += record(c, hp, ids)
+    c.execute("INSERT INTO events (at, app, type, path, detail) VALUES (?, ?, ?, ?, ?)",
+              (time.time(), app, etype, (added or removed or [""])[0], f"+{n} -{len(removed)}"))
+    return f"{app} {etype}: {n} added/updated, {len(removed)} removed"
+
+
+def cmd_ingest(_args):
+    c = db()
+    try:
+        names = sorted(f for f in os.listdir(INBOX) if f.endswith(".env"))
+    except FileNotFoundError:
+        names = []
+    for f in names:
+        p = os.path.join(INBOX, f)
+        ev = {}
+        try:
+            for line in open(p, encoding="utf-8", errors="replace"):
+                if "=" in line:
+                    k, v = line.rstrip("\n").split("=", 1)
+                    ev[k.lower()] = v
+            print("medialib:", apply_event(c, ev))
+        except Exception as e:  # a bad event must not block the ones after it
+            print(f"medialib: could not apply {f}: {e}", file=sys.stderr)
+            os.replace(p, p + ".failed")
+            continue
+        c.commit()
+        os.remove(p)
+    return 0
+
+
+def rows(c, where="1", params=(), limit=None):
+    q = f"SELECT * FROM items WHERE {where} ORDER BY kind, COALESCE(show, artist, title), season, episode, album, track, title"
+    if limit:
+        q += f" LIMIT {int(limit)}"
+    return [dict(r) for r in c.execute(q, params)]
+
+
+def label(r):
+    if r["kind"] == "movie":
+        return f"{r['title']}" + (f" ({r['year']})" if r.get("year") else "")
+    if r["kind"] == "episode":
+        se = f"S{(r.get('season') or 0):02d}E{(r.get('episode') or 0):02d}" if r.get("episode") is not None else ""
+        return f"{r.get('show')} {se} {r.get('title') or ''}".strip()
+    return f"{r.get('artist') or '?'} - {r.get('album') or '?'} - {r.get('track') or ''} {r.get('title') or ''}".strip()
+
+
+def detail(r):
+    bits = []
+    if r.get("height"):
+        bits.append(f"{r['height']}p {r.get('vcodec') or ''}{' 10-bit' if (r.get('bitdepth') or 8) >= 10 else ''}{' HDR' if r.get('hdr') else ''}".strip())
+    if r.get("alangs"):
+        bits.append("audio " + r["alangs"])
+    subs = ",".join(x for x in (r.get("slangs") or "", r.get("ext_subs") or "") if x)
+    if subs:
+        bits.append("subs " + subs)
+    return "  [" + "; ".join(bits) + "]" if bits else ""
+
+
+def search_where(text, kind):
+    where, params = [], []
+    for word in text.split():
+        where.append("(title LIKE ? OR show LIKE ? OR artist LIKE ? OR album LIKE ? OR path LIKE ?)")
+        params += [f"%{word}%"] * 5
+    if kind:
+        where.append("kind = ?")
+        params.append(kind)
+    return " AND ".join(where) or "1", params
+
+
+def cmd_search(args):
+    kind = None
+    if "--kind" in args:
+        i = args.index("--kind"); kind = args[i + 1]; del args[i:i + 2]
+    as_json = "--json" in args
+    text = " ".join(a for a in args if a != "--json")
+    where, params = search_where(text, kind)
+    res = rows(db(), where, params)
+    if as_json:
+        print(json.dumps(res, indent=1))
+    else:
+        for r in res:
+            print(f"{r['id']:>6}  {r['kind']:<7}  {label(r)}{detail(r)}")
+        print(f"{len(res)} found")
+    return 0
+
+
+def stats(c):
+    s = {"total": 0, "by_kind": {}, "size_bytes": 0, "hours": 0.0, "by_resolution": {}, "by_video_codec": {}, "hdr": 0}
+    for r in c.execute("SELECT kind, COUNT(*) n, SUM(size) b, SUM(duration) d FROM items GROUP BY kind"):
+        s["by_kind"][r["kind"]] = r["n"]; s["total"] += r["n"]; s["size_bytes"] += r["b"] or 0; s["hours"] += (r["d"] or 0) / 3600
+    s["hours"] = round(s["hours"], 1)
+    for r in c.execute("""SELECT CASE WHEN height >= 2000 THEN '2160p' WHEN height >= 1000 THEN '1080p'
+                          WHEN height >= 700 THEN '720p' WHEN height > 0 THEN 'SD' ELSE 'unknown' END res, COUNT(*) n
+                          FROM items WHERE kind != 'track' GROUP BY res"""):
+        s["by_resolution"][r["res"]] = r["n"]
+    for r in c.execute("SELECT COALESCE(vcodec, 'unknown') v, COUNT(*) n FROM items WHERE kind != 'track' GROUP BY v"):
+        s["by_video_codec"][r["v"]] = r["n"]
+    s["hdr"] = c.execute("SELECT COUNT(*) FROM items WHERE hdr = 1").fetchone()[0]
+    s["shows"] = c.execute("SELECT COUNT(DISTINCT show) FROM items WHERE kind = 'episode'").fetchone()[0]
+    s["artists"] = c.execute("SELECT COUNT(DISTINCT artist) FROM items WHERE kind = 'track'").fetchone()[0]
+    s["albums"] = c.execute("SELECT COUNT(DISTINCT artist || '/' || album) FROM items WHERE kind = 'track'").fetchone()[0]
+    last = c.execute("SELECT at, app, type FROM events ORDER BY id DESC LIMIT 1").fetchone()
+    s["last_event"] = dict(last) if last else None
+    return s
+
+
+def cmd_stats(args):
+    s = stats(db())
+    if "--json" in args:
+        print(json.dumps(s, indent=1))
+        return 0
+    k = s["by_kind"]
+    print(f"{k.get('movie', 0)} movies, {k.get('episode', 0)} episodes of {s['shows']} shows, "
+          f"{k.get('track', 0)} tracks on {s['albums']} albums by {s['artists']} artists")
+    print(f"{s['size_bytes'] / 1e12:.2f} TB, {s['hours']} hours")
+    print("resolution: " + ", ".join(f"{n} {r}" for r, n in sorted(s["by_resolution"].items())))
+    print("video:      " + ", ".join(f"{n} {v}" for v, n in sorted(s["by_video_codec"].items())) + (f" ({s['hdr']} HDR)" if s["hdr"] else ""))
+    return 0
+
+
+def missing_subs(c, lang):
+    forms = lang_forms(lang)
+    out = []
+    for r in rows(c, "kind IN ('movie', 'episode')"):
+        have = set((r.get("slangs") or "").split(",")) | set((r.get("ext_subs") or "").split(","))
+        if not (have & forms):
+            out.append(r)
+    return out
+
+
+def cmd_missing_subs(args):
+    if not args:
+        print("usage: medialib missing-subs LANG   (e.g. en, it, eng)", file=sys.stderr)
+        return 2
+    res = missing_subs(db(), args[0])
+    for r in res:
+        print(f"{r['id']:>6}  {label(r)}")
+    print(f"{len(res)} without '{args[0]}' subtitles")
+    return 0
+
+
+def cmd_show(args):
+    if not args:
+        return 2
+    c = db()
+    key = args[0]
+    r = c.execute("SELECT * FROM items WHERE id = ? OR path = ?", (key if key.isdigit() else -1, os.path.abspath(key))).fetchone()
+    if not r:
+        print("not in the catalog", file=sys.stderr)
+        return 1
+    r = dict(r)
+    if "--json" in args:
+        print(json.dumps(r, indent=1))
+    else:
+        for k in COLS:
+            if r.get(k) not in (None, ""):
+                print(f"{k:>9}: {r[k]}")
+    return 0
+
+
+def cmd_export(args):
+    out = sys.stdout
+    if "--csv" in args and args.index("--csv") + 1 < len(args):
+        out = open(args[args.index("--csv") + 1], "w", newline="", encoding="utf-8")
+    w = csv.DictWriter(out, fieldnames=["id"] + COLS, extrasaction="ignore")
+    w.writeheader()
+    for r in rows(db()):
+        w.writerow(r)
+    return 0
+
+
+class Api(BaseHTTPRequestHandler):
+    def send_json(self, obj, code=200):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        c = db()
+        try:
+            if u.path == "/api/stats":
+                return self.send_json(stats(c))
+            if u.path == "/api/items":
+                where, params = search_where(q.get("q", ""), q.get("kind"))
+                return self.send_json(rows(c, where, params, limit=min(int(q.get("limit", 500)), 5000)))
+            if u.path == "/api/missing-subs":
+                return self.send_json(missing_subs(c, q.get("lang", "en")))
+            m = re.fullmatch(r"/api/item/(\d+)", u.path)
+            if m:
+                r = c.execute("SELECT * FROM items WHERE id = ?", (int(m.group(1)),)).fetchone()
+                return self.send_json(dict(r)) if r else self.send_json({"error": "not found"}, 404)
+            return self.send_json({"error": "not found", "endpoints": ["/api/stats", "/api/items?q=&kind=", "/api/missing-subs?lang=", "/api/item/<id>"]}, 404)
+        finally:
+            c.close()
+
+    def log_message(self, *a):
+        pass
+
+
+def cmd_serve(args):
+    port = int(args[args.index("--port") + 1]) if "--port" in args else int(os.environ.get("MEDIALIB_PORT", 8787))
+    db().close()
+    print(f"medialib: API on http://127.0.0.1:{port}/api/stats", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", port), Api).serve_forever()
+
+
+def main(argv):
+    cmds = {"scan": cmd_scan, "ingest": cmd_ingest, "search": cmd_search, "show": cmd_show, "stats": cmd_stats,
+            "missing-subs": cmd_missing_subs, "export": cmd_export, "serve": cmd_serve}
+    if not argv or argv[0] in ("-h", "--help") or argv[0] not in cmds:
+        print(__doc__.strip())
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    return cmds[argv[0]](argv[1:]) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

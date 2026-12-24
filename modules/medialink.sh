@@ -449,7 +449,23 @@ _ml_arr() {
     radarr) _ml_rootfolder radarr /data/movies ;;
     lidarr) _ml_rootfolder lidarr /data/music ;;
   esac || return 1
-  _ml_arr_clients "$app"
+  _ml_arr_clients "$app" || return 1
+  _ml_arr_medialib "$app"
+}
+
+# medialib: a "Custom Script" connection that tells the catalog about every import, upgrade, rename
+# and delete (the script is mounted at /medialib-hook.sh by the media module). It subscribes to the
+# file events this app version supports, read from the app's own schema.
+_ml_arr_medialib() {
+  local app="$1" key base schema extra
+  [[ -x "${MEDIALIB_DIR:-${MEDIA_CONFIG_ROOT:-/srv/appdata}/medialib}/hook.sh" ]] || return 0
+  key="$(_ml_key "$app")" || return 1
+  base="$(_ml_arr_base "$app")"
+  schema="$(_ml_api GET "$base/notification/schema" "$key")" || return 1
+  extra="$(jq -c '[.[] | select(.implementation == "CustomScript")][0] // {} | to_entries
+      | map(select(.key | test("^on(Download|Upgrade|Rename|ImportComplete|ReleaseImport|TrackRetag|.*Delete.*)$")))
+      | map({key: .key, value: true}) | from_entries' <<<"$schema")"
+  _ml_upsert "$base" "$key" notification impl:CustomScript "medialib" '{"path":"/medialib-hook.sh","arguments":""}' "$extra"
 }
 
 

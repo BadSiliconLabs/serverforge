@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### New: a catalog of your library
+- `medialib` module: every movie, episode and track in a SQLite catalog, independent of Jellyfin and
+  Navidrome: titles, ids, resolution, codecs, HDR, audio/subtitle languages. Updated on every
+  import/upgrade/rename/delete through a Custom Script connection in Sonarr/Radarr/Lidarr (added by
+  medialink) and an inbox watched by systemd; an hourly incremental scan for files added by hand.
+  CLI (`search`, `stats`, `missing-subs`, `show`, `export --csv`) and a read-only JSON API.
+
 ### New: alerts
 - `notify` module: alerts through ntfy, Telegram or e-mail (`sf-notify`); msmtp as the system's
   sendmail so cron/unattended-upgrades/smartd mail arrives; `sf-health` every 15 minutes (failed
