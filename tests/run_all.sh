@@ -33,10 +33,10 @@ run_test() { # name script [system]
 
 echo "=== lint"
 start=$SECONDS lint_ok=1
-for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test; do bash -n "$f" || lint_ok=0; done
+for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns; do bash -n "$f" || lint_ok=0; done
 if command -v zsh >/dev/null; then zsh -n anvil/anvil.zsh-theme || lint_ok=0; fi
 if command -v shellcheck >/dev/null; then
-  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test || lint_ok=0
+  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns || lint_ok=0
 else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
@@ -55,6 +55,7 @@ run_test "wireguard clients"    tests/test_vpn.sh
 run_test "backup (restic)"      tests/test_backup.sh
 run_test "dockerui (portainer)" tests/test_dockerui.sh
 run_test "drift"                tests/test_drift.sh
+run_test "ddns"                 tests/test_ddns.sh
 run_test "jellyfin discovery"   tests/test_jf_discovery.sh
 run_test "links (connections)"  tests/test_links.sh
 run_test "dns (adguard)"        tests/test_dns.sh

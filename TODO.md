@@ -74,7 +74,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [ ] With SSO, switch the *arr apps to trust it (one login instead of SSO + their own).
 - [x] A local name for the dashboard (allowed host + the proxy secret on the dns module's Caddy site).
 - [ ] Publishing without port forwarding (Cloudflare Tunnel / Tailscale Funnel), for CGNAT lines.
-- [ ] Dynamic DNS for home connections whose public address changes.
+- [x] Dynamic DNS for home connections whose public address changes (`ddns`: DuckDNS, Cloudflare).
 - [ ] Full IPv6 in the firewall and the VPN.
 
 ## Media

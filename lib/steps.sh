@@ -189,6 +189,15 @@ steps_links() {
   _s_emit "Connections" "$body"
 }
 
+steps_ddns() {
+  local st
+  st="$(sf-ddns --status 2>/dev/null)" || st=""
+  _s_emit "Dynamic DNS" "  - ${st#sf-ddns: }
+  - Use the name instead of the address: WG_ENDPOINT=\"${DDNS_DOMAINS%% *}$( [[ "${DDNS_PROVIDER:-}" == duckdns && "${DDNS_DOMAINS%% *}" != *.* ]] && echo .duckdns.org)\" (vpn), or for a *_DOMAIN.
+  - It is checked every 5 minutes:  sudo sf-ddns --status
+"
+}
+
 steps_notify() {
   local body="" ch=""
   [[ -n "${NOTIFY_NTFY_URL:-}" ]] && ch+=" ntfy"

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# sf-ddns - keeps a DNS name pointing at this home's public address (dynamic DNS).
+# Run by sf-ddns.timer every 5 minutes. Settings: /etc/serverforge/ddns/ddns.env (root-only: the token).
+#
+#   sf-ddns            update when the public address changed (or once a day anyway)
+#   sf-ddns --force    update now
+#   sf-ddns --status   the last address and update, nothing sent
+#
+# Providers: duckdns (DDNS_DOMAINS = your duckdns.org subdomains) and cloudflare (DDNS_DOMAINS = full
+# names in a zone the API token may edit: Zone > DNS > Edit; the A record is created if missing).
+# The token never reaches a command line: curl gets it from stdin or a root-only header file.
+# SF_DDNS_ENV / SF_DDNS_STATE, DDNS_IP_URLS, DDNS_DUCK_URL, DDNS_CF_API move things for tests.
+set -uo pipefail
+
+ENV_FILE="${SF_DDNS_ENV:-/etc/serverforge/ddns/ddns.env}"
+STATE="${SF_DDNS_STATE:-/var/lib/serverforge/ddns}"
+DDNS_PROVIDER="" DDNS_DOMAINS="" DDNS_TOKEN="" DDNS_PROXIED=no
+DDNS_IP_URLS="${DDNS_IP_URLS:-https://api.ipify.org https://ipv4.icanhazip.com}"
+DDNS_DUCK_URL="${DDNS_DUCK_URL:-https://www.duckdns.org/update}"
+DDNS_CF_API="${DDNS_CF_API:-https://api.cloudflare.com/client/v4}"
+# shellcheck disable=SC1090
+[[ -r "$ENV_FILE" ]] && . "$ENV_FILE"
+MODE=auto
+case "${1:-}" in --force) MODE=force ;; --status) MODE=status ;; "") ;; *) echo "usage: sf-ddns [--force|--status]" >&2; exit 2 ;; esac
+
+say() { printf 'sf-ddns: %s\n' "$*"; }
+fail() { say "$*" >&2; exit 1; }
+mkdir -p "$STATE" 2>/dev/null || true
+last_ip="$(cat "$STATE/ip" 2>/dev/null || true)"
+last_at="$(cat "$STATE/updated" 2>/dev/null || echo 0)"
+
+if [[ "$MODE" == status ]]; then
+  [[ -n "$last_ip" ]] || { say "no update yet"; exit 0; }
+  say "$DDNS_DOMAINS -> $last_ip (updated $(date -d "@$last_at" '+%F %T' 2>/dev/null || echo "$last_at"), $DDNS_PROVIDER)"
+  exit 0
+fi
+[[ -n "$DDNS_PROVIDER" && -n "$DDNS_DOMAINS" && -n "$DDNS_TOKEN" ]] || fail "not configured ($ENV_FILE)"
+
+# the public IPv4 address: two services must not disagree (one lying or broken must not move the name)
+ip="" u="" a=""
+for u in $DDNS_IP_URLS; do
+  a="$(curl -fsS --max-time 10 "$u" 2>/dev/null | tr -d '[:space:]')"
+  [[ "$a" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || continue
+  if [[ -z "$ip" ]]; then ip="$a"; elif [[ "$a" != "$ip" ]]; then fail "address services disagree ($ip / $a): not updating"; fi
+done
+[[ -n "$ip" ]] || fail "could not find the public address (tried: $DDNS_IP_URLS)"
+case "$ip" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*|127.*)
+  fail "the public address looks private ($ip): this line is behind CGNAT, so a DNS name cannot reach it (see Cloudflare Tunnel / Tailscale)" ;;
+esac
+now="$(date +%s)"
+if [[ "$MODE" == auto && "$ip" == "$last_ip" && $((now - last_at)) -lt 86400 ]]; then exit 0; fi
+
+hdr="$(mktemp)"; chmod 600 "$hdr"; trap 'rm -f "$hdr"' EXIT
+case "$DDNS_PROVIDER" in
+  duckdns)
+    names="$(tr ' ' ',' <<<"$DDNS_DOMAINS" | sed 's/\.duckdns\.org//g')"
+    # the token is in the URL DuckDNS wants: give curl the URL on stdin, not as an argument
+    out="$(printf 'url = "%s?domains=%s&token=%s&ip=%s"\n' "$DDNS_DUCK_URL" "$names" "$DDNS_TOKEN" "$ip" | curl -fsS --max-time 20 -K - 2>&1)" \
+      || fail "duckdns: request failed: $out"
+    [[ "$out" == OK* ]] || fail "duckdns refused the update (answer: $out): check DDNS_TOKEN and the domain names"
+    ;;
+  cloudflare)
+    printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$DDNS_TOKEN" >"$hdr"
+    cf() { curl -sS --max-time 20 -H "@$hdr" -X "$1" "$DDNS_CF_API$2" ${3:+--data-binary "$3"}; }
+    for name in $DDNS_DOMAINS; do
+      # the zone: the longest suffix of the name that is a zone this token can see
+      zone="" z="$name"
+      while [[ "$z" == *.*  && -z "$zone" ]]; do
+        zone="$(cf GET "/zones?name=$z" | jq -r '.result[0].id // empty' 2>/dev/null)"
+        z="${z#*.}"
+      done
+      [[ -n "$zone" ]] || fail "cloudflare: no zone for $name that this token can see"
+      rec="$(cf GET "/zones/$zone/dns_records?type=A&name=$name")"
+      jq -e '.success' <<<"$rec" >/dev/null 2>&1 || fail "cloudflare: cannot list records for $name: $(jq -c '.errors' <<<"$rec" 2>/dev/null)"
+      id="$(jq -r '.result[0].id // empty' <<<"$rec")"
+      body="$(jq -nc --arg n "$name" --arg ip "$ip" --argjson p "$([[ "$DDNS_PROXIED" == yes ]] && echo true || echo false)" \
+        '{type: "A", name: $n, content: $ip, ttl: 1, proxied: $p, comment: "managed by serverforge (sf-ddns)"}')"
+      if [[ -n "$id" ]]; then res="$(cf PATCH "/zones/$zone/dns_records/$id" "$body")"; else res="$(cf POST "/zones/$zone/dns_records" "$body")"; fi
+      jq -e '.success' <<<"$res" >/dev/null 2>&1 || fail "cloudflare: updating $name failed: $(jq -c '.errors' <<<"$res" 2>/dev/null)"
+    done
+    ;;
+  *) fail "unknown DDNS_PROVIDER '$DDNS_PROVIDER' (duckdns or cloudflare)" ;;
+esac
+printf '%s\n' "$ip" >"$STATE/ip"; printf '%s\n' "$now" >"$STATE/updated"
+[[ "$ip" == "$last_ip" ]] && say "$DDNS_DOMAINS -> $ip (daily refresh)" || say "$DDNS_DOMAINS -> $ip${last_ip:+ (was $last_ip)}"
+exit 0

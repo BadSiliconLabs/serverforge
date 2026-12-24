@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### New
+- `ddns` module: dynamic DNS with DuckDNS or Cloudflare (record created, then updated in place). The
+  address must agree between two services; a CGNAT address is refused with the reason; the token
+  stays in a root-only file and never reaches a command line; a failure shows up in sf-health.
 - The dashboard has a local name too: `https://dashboard.<DNS_DOMAIN>` with `LOCAL_HTTPS` (dns module). It
   is in the dashboard's allowed hosts, and Caddy proves itself with the dashboard's proxy secret.
 - Wizard: two more media questions: Jellyfin for the TVs and phones at home (`JELLYFIN_BIND="lan"`), and
