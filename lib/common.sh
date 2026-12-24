@@ -153,6 +153,16 @@ write_file() {
   log "wrote $path"
 }
 
+# qbit_port_forwarded : the tunnel qBittorrent is routed through (MEDIA_ROUTES) has the VPN provider
+# forward a port (VPN_PORT_FORWARDING=on in its settings); prints that tunnel's name
+qbit_port_forwarded() {
+  local t
+  t="$(sed -n 's/.*\bqbittorrent=\([a-z0-9-]*\).*/\1/p' <<<"${MEDIA_ROUTES:-}")"
+  [[ -n "$t" && "$t" != direct ]] || return 1
+  grep -qE '^[[:space:]]*VPN_PORT_FORWARDING=(on|yes|true)' "${TUNNELS_DIR:-/etc/serverforge/tunnels}/$t.env" 2>/dev/null || return 1
+  printf '%s' "$t"
+}
+
 # ---------- the manifest of managed files (setup.sh --drift) ----------
 # A real run under setup.sh (SF_MANIFEST, SF_RUN_ID set) records every file write_file leaves in place:
 # path, sha256, module, run. --drift compares them with what is on disk now. Unit tests that source

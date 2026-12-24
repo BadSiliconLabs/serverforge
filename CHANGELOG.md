@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### New
+- VPN port forwarding for qBittorrent: with `VPN_PORT_FORWARDING=on` in the tunnel's settings, gluetun
+  sets qBittorrent's listening port to the forwarded one (on the VPN interface, no UPnP) whenever it
+  changes, and resets it when the forward goes away, so a reconnect picks it up again.
+
+### Fixed
+- `media` (1.7.0): with Jellyfin routed through a VPN tunnel (`MEDIA_ROUTES="jellyfin=..."`) the module
+  stopped while writing the compose file. The test now runs that case where errexit applies.
+
 ## 1.7.0: two-factor SSH, drift detection, Forgejo, dynamic DNS, Bazarr wiring
 
 ### New

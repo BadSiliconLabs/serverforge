@@ -35,7 +35,7 @@ _media_tunnel_template() {
 # WIREGUARD_PRIVATE_KEY=
 # SERVER_COUNTRIES=Switzerland
 # PORT_FORWARD_ONLY=on
-# VPN_PORT_FORWARDING=on
+# VPN_PORT_FORWARDING=on      (with qBittorrent routed here, serverforge keeps its listening port on the forwarded one)
 
 # --- Mullvad (WireGuard) ---
 # VPN_SERVICE_PROVIDER=mullvad
@@ -206,7 +206,7 @@ services:
   if _svc_enabled jellyfin; then compose+="  jellyfin:
     image: $(_img jellyfin lscr.io/linuxserver/jellyfin:latest)
     <<: *common
-$(_net jellyfin 8096 8096 "$( [[ -z "$JELLYFIN_DOMAIN" ]] && echo "$jf_ip")")$( [[ -z "${route[jellyfin]:-}" ]] && printf '\n    hostname: %s' "$(hostname -s 2>/dev/null || echo jellyfin)")
+$(_net jellyfin 8096 8096 "$( [[ -z "$JELLYFIN_DOMAIN" ]] && echo "$jf_ip")")$( [[ -z "${route[jellyfin]:-}" ]] && printf '\n    hostname: %s' "$(hostname -s 2>/dev/null || echo jellyfin)" || true)
     volumes:
       - $MEDIA_CONFIG_ROOT/jellyfin:/config
       - $MEDIA_ROOT:/data
@@ -362,6 +362,33 @@ $(_net jellyseerr 5055 5055)
     tun_ports[$tun]+="${tun_ports[$tun]:+, }$port_list"
     tun_alias[$tun]+="${tun_alias[$tun]:+, }$app"
   done
+  # the port the VPN provider forwards (it changes) becomes qBittorrent's listening port: gluetun runs
+  # this inside the tunnel's network, where qBittorrent answers on 127.0.0.1 (medialink lets it in)
+  local pf_tun=""
+  pf_tun="$(qbit_port_forwarded)" || pf_tun=""
+  if [[ -n "$pf_tun" ]]; then
+    write_file "$stack_dir/qbit-port.sh" 0755 <<'EOF'
+#!/bin/sh
+# managed by serverforge (media): gluetun runs this when the forwarded port is up (up PORT INTERFACE)
+# or gone (down). qBittorrent then listens on that port, on the VPN interface only. "down" resets
+# the port: without it qBittorrent does not take the same port again after a reconnect.
+case "$1" in
+  up)   port="$2"; ifc="${3:-tun0}"
+        case "$port" in ''|*[!0-9]*) echo "sf-qbit-port: no port given" >&2; exit 1 ;; esac ;;
+  down) port=0; ifc=lo ;;
+  *)    echo "usage: sf-qbit-port.sh up PORT [INTERFACE] | down" >&2; exit 2 ;;
+esac
+i=0
+while [ $i -lt 20 ]; do
+  wget -qO- --post-data "json={\"listen_port\":$port,\"current_network_interface\":\"$ifc\",\"upnp\":false,\"random_port\":false}" \
+    http://127.0.0.1:8080/api/v2/app/setPreferences >/dev/null 2>&1 && { echo "qBittorrent: port $port on $ifc"; exit 0; }
+  [ "$1" = down ] && exit 0   # qBittorrent may be stopping too
+  i=$((i + 1)); sleep 6
+done
+echo "sf-qbit-port: qBittorrent did not take port $port" >&2
+exit 1
+EOF
+  fi
   for tun in "${tunnels[@]}"; do
     local inports
     inports="$(grep -oE ':[0-9]+"' <<<"${tun_ports[$tun]}" | tr -d ':"' | sort -un | paste -sd, -)"
@@ -374,9 +401,9 @@ $(_net jellyseerr 5055 5055)
     env_file: [\"$TUNNELS_DIR/$tun.env\"]
     environment:
       TZ: \"$MEDIA_TZ\"
-      FIREWALL_INPUT_PORTS: \"$inports\"
+      FIREWALL_INPUT_PORTS: \"$inports\"$( [[ "$tun" == "$pf_tun" ]] && printf '\n      VPN_PORT_FORWARDING_UP_COMMAND: "/bin/sh /gluetun/sf-qbit-port.sh up {{PORT}} {{VPN_INTERFACE}}"\n      VPN_PORT_FORWARDING_DOWN_COMMAND: "/bin/sh /gluetun/sf-qbit-port.sh down"' || true)
     volumes:
-      - $stack_dir/gluetun-auth.toml:/gluetun/auth/config.toml:ro
+      - $stack_dir/gluetun-auth.toml:/gluetun/auth/config.toml:ro$( [[ "$tun" == "$pf_tun" ]] && printf '\n      - %s/qbit-port.sh:/gluetun/sf-qbit-port.sh:ro' "$stack_dir" || true)
     ports: [${tun_ports[$tun]}]
     networks:
       default:

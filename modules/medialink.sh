@@ -364,6 +364,11 @@ _ml_qbit_limits() {
       *) warn "QBIT_SEED_DONE must be stop or remove"; return 1 ;;
     esac
   fi
+  # a forwarded VPN port: gluetun sets the listening port from inside the tunnel, on 127.0.0.1, which
+  # only gluetun and qBittorrent share (requests from the host arrive through Docker, not from there)
+  if qbit_port_forwarded >/dev/null; then
+    p="$(jq -c '. + {bypass_local_auth: true, upnp: false, random_port: false}' <<<"$p")"
+  fi
   [[ "$p" == '{}' ]] && return 0
   printf 'json=%s' "$(jq -rn --arg j "$p" '$j | @uri')" | curl -sS --fail --max-time 20 -b "$jar" -H "Referer: $base" \
     --data-binary @- "$base/api/v2/app/setPreferences" >/dev/null || { warn "qBittorrent: could not set the speed/seeding limits"; return 1; }

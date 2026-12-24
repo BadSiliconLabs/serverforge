@@ -64,7 +64,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [ ] Per-app egress through a host connection (`MEDIA_ROUTES="sonarr=link:wan"`), next to `app=<tunnel>`.
 - [x] A `connections` view: links, addresses, which apps listen and route where (`sf-links status`).
 - [x] The connections view in the dashboard.
-- [ ] VPN port forwarding (ProtonVPN/PIA via gluetun) kept in sync with qBittorrent's listening port.
+- [x] VPN port forwarding (ProtonVPN/PIA via gluetun) kept in sync with qBittorrent's listening port.
 - [x] Tunnel health in the dashboard (up/down, exit address, country); the anvil screen shows up/down.
 - [x] Jellyfin client discovery on the LAN (UDP 7359) when `JELLYFIN_BIND=lan` (host responder).
 - [ ] DLNA for Jellyfin (a plugin since 10.9; needs multicast, so host networking or a relay).

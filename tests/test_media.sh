@@ -98,6 +98,21 @@ A="$T/appdata/stack/gluetun-auth.toml"
 grep -q "$A:/gluetun/auth/config.toml:ro" <<<"$p" && grep -qx 'routes = \["GET /v1/publicip/ip", "GET /v1/vpn/status"\]' "$A" && grep -qx 'auth = "none"' "$A" \
   && ok "gluetun control server: only the two read routes open (dashboard), nothing else" || bad "gluetun auth: $(cat "$A" 2>&1)"
 grep -q 'image: qmcgaw/gluetun:v' <<<"$p" && grep -q 'cap_add: \[NET_ADMIN\]' <<<"$p" && grep -q "env_file: \[\"$T/tunnels/proton.env\"\]" <<<"$p" && ok "tunnel: pinned gluetun, NET_ADMIN, its settings file" || bad "tunnel-proton: $p"
+! grep -q 'VPN_PORT_FORWARDING_UP_COMMAND' "$C" && ok "no port forwarding asked: no port command" || bad "port command without forwarding"
+printf 'VPN_SERVICE_PROVIDER=protonvpn\nVPN_TYPE=wireguard\nWIREGUARD_PRIVATE_KEY=x\nVPN_PORT_FORWARDING=on\n' >"$T/tunnels/proton.env"
+run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home" >/dev/null 2>&1 || bad "port forwarding run failed"
+pp="$(svc tunnel-proton)"; ph="$(svc tunnel-home)"
+grep -q 'VPN_PORT_FORWARDING_UP_COMMAND: "/bin/sh /gluetun/sf-qbit-port.sh up {{PORT}} {{VPN_INTERFACE}}"' <<<"$pp" && grep -q 'VPN_PORT_FORWARDING_DOWN_COMMAND: "/bin/sh /gluetun/sf-qbit-port.sh down"' <<<"$pp" && grep -q "$T/appdata/stack/qbit-port.sh:/gluetun/sf-qbit-port.sh:ro" <<<"$pp" \
+  && ! grep -q PORT_FORWARDING_UP <<<"$ph" && ok "forwarded port: the tunnel qBittorrent uses sets its listening port (only that one)" || bad "pf: $pp"
+mkdir -p "$T/pfbin"; printf '#!/bin/sh\necho "$*" >>"%s/wget.log"\n' "$T" >"$T/pfbin/wget"; chmod +x "$T/pfbin/wget"
+PATH="$T/pfbin:$PATH" sh "$T/appdata/stack/qbit-port.sh" up 51413 tun0 >/dev/null
+grep -q 'listen_port":51413,"current_network_interface":"tun0","upnp":false,"random_port":false' "$T/wget.log" && grep -q 'http://127.0.0.1:8080/api/v2/app/setPreferences' "$T/wget.log" \
+  && ok "up: the forwarded port, on the VPN interface, no UPnP, no random port" || bad "script: $(cat "$T/wget.log")"
+PATH="$T/pfbin:$PATH" sh "$T/appdata/stack/qbit-port.sh" down >/dev/null
+grep -q 'listen_port":0,"current_network_interface":"lo"' "$T/wget.log" && ok "down: port reset (qBittorrent takes it again after a reconnect)" || bad "down: $(tail -1 "$T/wget.log")"
+set +e; sh "$T/appdata/stack/qbit-port.sh" up "" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -ne 0 ]] && ok "no port: refused" || bad "empty port accepted"
+printf 'VPN_SERVICE_PROVIDER=protonvpn\nVPN_TYPE=wireguard\nWIREGUARD_PRIVATE_KEY=x\n' >"$T/tunnels/proton.env"
+run_media MEDIA_ROUTES="qbittorrent=proton sonarr=home" >"$T/pf-off.log" 2>&1 || { bad "run after port forwarding off failed"; tail -5 "$T/pf-off.log"; }
 grep -q 'ports: \["127.0.0.1:8080:8080"\]' <<<"$p" && grep -q 'aliases: \[qbittorrent\]' <<<"$p" && grep -q 'FIREWALL_INPUT_PORTS: "8080"' <<<"$p" \
   && ok "tunnel publishes qBittorrent's UI and answers to its name (the *arrs still reach qbittorrent:8080)" || bad "tunnel ports/alias: $p"
 grep -q 'network_mode: "service:tunnel-home"' <<<"$(svc sonarr)" && grep -q 'aliases: \[sonarr\]' <<<"$(svc tunnel-home)" && ok "a second tunnel for another app" || bad "tunnel-home"
@@ -106,11 +121,13 @@ grep -q "qbittorrent goes out through tunnel 'proton'" "$T/run7.log" && ok "the 
 grep -q "up -d --remove-orphans" "$T/docker.log" && ok "old containers removed when routes change" || bad "no --remove-orphans"
 validate "routed"
 cp "$C" "$T/routed.yaml"
-run_media MEDIA_ROUTES="sonarr=home qbittorrent=proton" >/dev/null 2>&1
+run_media MEDIA_ROUTES="sonarr=home qbittorrent=proton" >"$T/order.log" 2>&1 || { bad "reordered routes run failed"; tail -5 "$T/order.log"; }
 cmp -s "$C" "$T/routed.yaml" && ok "same routes in another order: same file (no needless restarts)" || bad "file changed with the order"
 
 echo "== a routed Jellyfin keeps its LAN address (published by the tunnel)"
-run_media MEDIA_ROUTES="jellyfin=proton" JELLYFIN_BIND=192.168.1.20 >/dev/null 2>&1 || bad "routed jellyfin run failed"
+# not in an "||" list: there bash ignores errexit, and a module that dies on it would look fine
+set +e; run_media MEDIA_ROUTES="jellyfin=proton" JELLYFIN_BIND=192.168.1.20 >"$T/rj.log" 2>&1; rc=$?; set -e
+[[ $rc -eq 0 ]] && ok "routed Jellyfin: the module runs to the end under errexit" || { bad "routed jellyfin run failed"; tail -3 "$T/rj.log"; }
 grep -q 'ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc tunnel-proton)" && ok "tunnel publishes both addresses" || bad "routed jellyfin ports: $(svc tunnel-proton | grep ports)"
 
 echo "== pinning an app's image"

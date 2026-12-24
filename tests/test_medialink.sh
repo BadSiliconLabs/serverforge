@@ -100,6 +100,7 @@ check "jellyfin wizard done + admin made"    ".jf.wizard == true and .jf.user ==
 check "jellyfin plugins (latest version)"    '([.jf.installs[]|.name+"@"+.version]|sort)==["Open Subtitles@2.0.0","Playback Reporting@3.0.0"]'
 check "jellyfin restarted once"              '.jf.restarts == 1'
 check "qBittorrent upload limit (bytes/s)"   '.qbit.prefs.up_limit == 512000 and (.qbit.prefs | has("dl_limit") | not)'
+check "no forwarded port: localhost still needs the login" '.qbit.prefs | has("bypass_local_auth") | not'
 check "qBittorrent slow hours 08:30-23:00"   '.qbit.prefs | .scheduler_enabled and .schedule_from_hour == 8 and .schedule_from_min == 30 and .schedule_to_hour == 23 and .alt_dl_limit == 2097152 and .alt_up_limit == 0'
 check "qBittorrent seeding: ratio 2 or 14 days, then stop" '.qbit.prefs | .max_ratio_enabled and .max_ratio == 2 and .max_seeding_time == 20160 and .max_ratio_act == 0'
 check "Navidrome admin created with the stored login" ".nd.creates == 1 and .nd.users[0][0] == \"admin\""
@@ -133,6 +134,11 @@ check "Navidrome admin not created twice"    '.nd.creates == 1'
 check "bazarr: an existing languages profile is kept" '.bz.posts == 2 and (.bz.profiles | length == 1) and .bz.languages == ["en","it"]'
 check "medialib connection updated, not duplicated" '[[.sonarr, .radarr][] | .notification | length == 1] | all'
 check "second run used PUT (update in place)" '[.prowlarr.calls[]|select(startswith("PUT "))]|length > 0'
+
+echo "== a VPN that forwards a port (qBittorrent routed through it)"
+mkdir -p "$T/tunnels"; printf 'VPN_SERVICE_PROVIDER=protonvpn\nVPN_PORT_FORWARDING=on\n' >"$T/tunnels/proton.env"
+MEDIA_ROUTES="qbittorrent=proton" TUNNELS_DIR="$T/tunnels" run_module >/dev/null 2>&1
+check "forwarded port: gluetun may set the port from inside the tunnel; no UPnP, no random port" '.qbit.prefs | .bypass_local_auth and (.upnp | not) and (.random_port | not)'
 
 echo "== live next-steps"
 export STEPS_T="$T/steps"
