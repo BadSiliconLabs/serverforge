@@ -148,7 +148,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 - [ ] The console banner (`/etc/issue`) renamed safely on Debian/Ubuntu (dpkg diversion, tested
       against base-files upgrades).
-- [ ] Services, backups, tunnels and the GPU in the anvil screen.
+- [x] Backups, tunnels, health and the GPU in the anvil screen.
 - [ ] The anvil logo in the dashboard header, and a fastfetch/neofetch config that uses it.
 
 ## Platforms and testing

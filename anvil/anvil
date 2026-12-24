@@ -142,6 +142,35 @@ f_security() {
   local IFS=,; printf '%s' "${parts[*]}" | sed "s/,/ ${SEP} /g"
 }
 
+# f_health : the problems sf-health (notify module) is tracking ("" when that module is not installed)
+f_health() {
+  local d="$R/var/lib/serverforge/health" n=0 f
+  [[ -d "$d" ]] || return 0
+  for f in "$d"/*; do [[ -f "$f" && "${f##*/}" != digest-* ]] && n=$((n + 1)); done
+  if (( n == 0 )); then printf 'all good'; else printf '%d problem(s): sudo sf-health --status' "$n"; fi
+}
+
+# f_backup : when the last backup ran and how it ended
+f_backup() {
+  have systemctl || return 0
+  systemctl list-unit-files serverforge-backup.service >/dev/null 2>&1 || return 0
+  local res when ago
+  res="$(systemctl show -p Result --value serverforge-backup.service 2>/dev/null)"
+  when="$(systemctl show -p ExecMainExitTimestamp --value serverforge-backup.service 2>/dev/null)"
+  [[ -n "$when" && "$when" != n/a ]] || { printf 'not run yet'; return 0; }
+  ago=$(( ($(date +%s) - $(date -d "$when" +%s 2>/dev/null || date +%s)) / 3600 ))
+  if [[ "$res" == success ]]; then printf '%sh ago, ok' "$ago"; else printf '%sh ago, FAILED (%s)' "$ago" "$res"; fi
+}
+
+# f_tunnels : the media apps' VPN tunnels and their health
+f_tunnels() {
+  have docker || return 0
+  local out
+  out="$(timeout 2 docker ps -a --filter 'name=^media-tunnel-' --format '{{.Names}} {{.Status}}' 2>/dev/null)" || return 0
+  [[ -n "$out" ]] || return 0
+  awk '{ n = $1; sub(/^media-tunnel-/, "", n); sub(/-1$/, "", n); s = ($0 ~ /\(healthy\)/) ? "up" : "DOWN"; printf "%s%s %s", sep, n, s; sep = ", " }' <<<"$out"
+}
+
 f_forged() {
   local v="${ANVIL_SERVERFORGE_VERSION:-}" when=""
   when="$(stat -c %y "$R/var/log/serverforge.log" 2>/dev/null | cut -c1-16)"
@@ -177,6 +206,9 @@ if [[ "$MODE" == plain ]]; then
   line "Address"    "$(f_ip)"
   line "Security"   "$(f_security)"
   line "Containers" "$(f_containers)"
+  line "Tunnels"    "$(f_tunnels)"
+  line "Backup"     "$(f_backup)"
+  line "Health"     "$(f_health)"
   line "Failed"     "$(f_failed_names)"
   line "Attention"  "$(f_attention)"
   line "Support"    "${ANVIL_SUPPORT:-}"
@@ -245,6 +277,9 @@ add "Address"   "$(f_ip)"
 add "Security"  "$(f_security)"
 ct="$(f_containers)"; [[ -n "$ct" ]] && ct+=" running"
 add "Containers" "$ct"
+add "Tunnels"   "$(f_tunnels)"
+add "Backup"    "$(f_backup)"
+hl="$(f_health)"; [[ "$hl" == "all good" || -z "$hl" ]] && add "Health" "$hl" || add "Health" "${WARN}${hl}${RST}"
 att="$(f_attention)"; [[ -n "$att" ]] && add "Attention" "${WARN}${att}${RST}"
 add "Support"   "${HOT}${ANVIL_SUPPORT:-anvil --plain  (a report to send with a support request)}${RST}"
 if [[ "$COLOR" == yes ]]; then

@@ -92,6 +92,10 @@ grep -q '^Security: *firewall off' "$T/plain.txt" && ok "report: firewall off wi
 mkdir -p "$S/etc/ufw"; printf 'ENABLED=yes\n' >"$S/etc/ufw/ufw.conf"   # ufw.service is inactive until a reboot
 grep -q '^Security: *firewall on' <<<"$(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain)" && ok "report: an enabled ufw counts as on" || bad "firewall state (ufw enabled)"
 ! grep -q $'\033' "$T/plain.txt" && ok "report has no colour codes" || bad "colour codes in the report"
+mkdir -p "$S/var/lib/serverforge/health"
+grep -q '^Health: *all good$' <<<"$(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain)" && ok "report: health all good" || bad "health line (all good)"
+printf 'disk:/srv\ndisk /srv is 95%% full\n' >"$S/var/lib/serverforge/health/disk__srv"; printf '2026-12-24\n' >"$S/var/lib/serverforge/health/digest-day"
+grep -q '^Health: *1 problem(s): sudo sf-health --status$' <<<"$(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain)" && ok "report: open health problems counted (digest marker ignored)" || bad "health line (problem)"
 mkdir -p "$S/etc/serverforge/gpu"
 printf '%s' '{"vendor":"intel","model":"Intel Corporation Arrow Lake-S [Intel Graphics]","method":"qsv","encode":["h264","hevc","hevc10","av1"],"reboot_pending":false}' >"$S/etc/serverforge/gpu/gpu.json"
 if command -v jq >/dev/null; then

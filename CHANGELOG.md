@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### New
+- The anvil screen shows the VPN tunnels (up/down), the last backup and the open health problems.
 - `backup`: a monthly restore test restores a random sample of files from the latest snapshot and
   compares them with the originals (sha256 for files unchanged since); a failure fails the unit, so
   sf-health tells you.
