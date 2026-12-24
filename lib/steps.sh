@@ -80,6 +80,22 @@ steps_ssh() {
   _s_emit "SSH" "$body"
 }
 
+steps_ssh2fa() {
+  local u b=""
+  case "${SSH_2FA:-no}" in
+    enroll)
+      for u in ${SSH_ALLOW_USERS:-${ADMIN_USER:-admin}}; do [[ "$u" == root ]] || b+="        sudo sf-2fa-qr $u
+"; done
+      b="  - Add the two-factor secret to your authenticator app (Aegis, 2FAS, Google Authenticator...): show it with
+$b    Keep the emergency codes it prints somewhere offline. Then set SSH_2FA=\"yes\" and run:  sudo ./setup.sh -m ssh2fa
+" ;;
+    yes) b="  - SSH now asks for your key and then the 6-digit code. Keep this session open and test a NEW login first.
+    Lost the phone? Use one of the emergency codes (sudo sf-2fa-qr <user> shows them on the server).
+" ;;
+  esac
+  _s_emit "Two-factor SSH" "$b"
+}
+
 steps_firewall() {
   local body
   body="  - If your hosting provider has its own firewall / security group, open the same ports there:

@@ -50,6 +50,7 @@ run_test "helpers + internals"  tests/test_units.sh
 run_test "setup.sh runner"      tests/test_setup.sh
 run_test "mcp server"           tests/test_mcp.sh
 run_test "ssh lockout guards"   tests/test_ssh.sh
+run_test "ssh two-factor"       tests/test_ssh2fa.sh
 run_test "wireguard clients"    tests/test_vpn.sh
 run_test "backup (restic)"      tests/test_backup.sh
 run_test "dockerui (portainer)" tests/test_dockerui.sh

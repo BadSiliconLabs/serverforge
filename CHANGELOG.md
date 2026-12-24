@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+- The dashboard's new panel reused a JavaScript name (caught by node in CI).
+- The test mock saves its state before answering (an intermittent CI failure in the disk guard test).
+
 ### New
+- `ssh2fa` module: two-factor SSH (key + TOTP code) in two steps, `enroll` then `yes`; refuses to enforce
+  while a user has no secret; `no` restores PAM exactly. Verified on a VM with real logins.
 - `MEDIA_IMAGE_<APP>` pins a media app to an image version; `sf-image-updates` (weekly, docker module)
   downloads newer images, restarts nothing and tells you which apps can be updated.
 - JSON Schemas for the `--json` reports (`schema/`), checked against real output in the tests.

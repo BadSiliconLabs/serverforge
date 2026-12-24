@@ -113,7 +113,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## Security
 
-- [ ] SSH 2FA (TOTP), with the same lockout guards.
+- [x] SSH 2FA (TOTP), with the same lockout guards (`ssh2fa`).
 - [ ] CrowdSec as an alternative to fail2ban (shared blocklists, Caddy logs).
 - [ ] A Docker socket proxy for anything that needs the socket (Portainer today).
 - [x] A weekly digest of available container updates (sf-image-updates).

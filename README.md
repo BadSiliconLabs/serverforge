@@ -67,6 +67,7 @@ Details:
 | `base`     | hostname, timezone, NTP, locale, essential tools, persistent journal, shell defaults |
 | `user`     | admin user with sudo and your SSH key (each key checked with `ssh-keygen` before install) |
 | `ssh`      | hardened sshd drop-in, validated with `sshd -t`; lockout guards, see below |
+| `ssh2fa`   | two-factor SSH: your key AND a code from an authenticator app, switched on in two safe steps (enroll, then yes) |
 | `firewall` | ufw (Debian) or firewalld (RHEL); default deny in, SSH allowed first |
 | `links`    | the connection manager: name your network connections, choose which apps answer on which, replies leave the way they came in, see below |
 | `fail2ban` | SSH brute-force protection using the systemd journal and your firewall backend |
@@ -116,6 +117,10 @@ FAILED in the summary. The other modules still run; the run exits non-zero.
   - a config `sshd -t` rejects is replaced by the previous one, exactly.
 
   Always test a second SSH session before closing the first.
+- **Two-factor SSH in two steps.** `SSH_2FA="enroll"` makes each allowed user's secret and shows the
+  QR code on demand (`sudo sf-2fa-qr <user>`), enforcing nothing; `SSH_2FA="yes"` then asks for the key
+  and the code, and refuses while any allowed user has no secret. Tested on a VM: key alone refused,
+  wrong code refused, right code accepted once, and everything restored with `SSH_2FA="no"`.
 - **RAID refuses by default.** It needs `RAID_I_UNDERSTAND_DATA_LOSS=yes`, an interactive
   confirmation (unless `-y`), and it refuses mounted disks, the root disk, and wrong device
   counts for the chosen level. Existing signatures are printed first.
@@ -639,6 +644,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_units.sh` | shared helpers (network math, validation, checked writes), SSH key checks, `daemon.json` merge, no re-owning of media folders |
 | `test_setup.sh` | runner: a failing command stops its module (file:line reported), ordering, de-duplication, a dry run of all 20 other modules, the `--json` reports (valid, stdout only, failures, refusals) |
 | `test_ssh.sh` | lockout guards with fake sshd/systemctl/ufw/sudo: key-only, no-sudo user, NOPASSWD, socket activation, port opened first, rollback, not-listening |
+| `test_ssh2fa.sh` | two-factor: refused before enroll, secrets never replaced, the sshd drop-in order, PAM changed once and restored exactly |
 | `test_vpn.sh` | WireGuard clients: addresses, NAT endpoint, AllowedIPs, idempotency, no private key in the output |
 | `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |
 | `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
