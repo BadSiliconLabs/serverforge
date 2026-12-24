@@ -173,7 +173,7 @@ mkdir -p "$T/dgbin"
 printf '#!/bin/sh\necho "Filesystem 1G-blocks Used Available Capacity Mounted on"\necho "/dev/sdb1 1000 990 $(cat "%s/free") 99%% /srv/media"\n' "$T" >"$T/dgbin/df"
 printf '#!/bin/sh\n{ echo "$2"; cat; } >>"%s/dg-notes.log"\n' "$T" >"$T/dgbin/notify"
 chmod +x "$T/dgbin/"*
-dg() { echo "$1" >"$T/free"; PATH="$T/dgbin:$PATH" SF_DISKGUARD_ENV="$DG" SF_DISKGUARD_STATE="$T/dg.state" SF_NOTIFY_BIN="$T/dgbin/notify" "$HERE/media/sf-diskguard" >/dev/null 2>&1; }
+dg() { echo "$1" >"$T/free"; PATH="$T/dgbin:$PATH" SF_DISKGUARD_ENV="$DG" SF_DISKGUARD_STATE="$T/dg.state" SF_NOTIFY_BIN="$T/dgbin/notify" bash -x "$HERE/media/sf-diskguard" >"$T/dg.out" 2>&1; }
 dg 5
 check "5 GB free: torrents stopped"           '.qbit.torrents == "stop"'
 check "5 GB free: SABnzbd queue paused"       '.sab.queue == "pause"'
@@ -182,6 +182,9 @@ dg 22
 check "22 GB (just above 20): still paused"    '.qbit.torrents == "stop" and .sab.queue == "pause"'
 dg 30
 check "30 GB free: resumed (only what it paused)" '.qbit.torrents == "start" and .sab.queue == "resume"'
+if [[ "$(jq -r '.qbit.torrents + " " + .sab.queue' "$T/state.json")" != "start resume" ]]; then
+  echo "    state: $(jq -c '{t: .qbit.torrents, q: .sab.queue}' "$T/state.json")"; grep -vE '^\+\+* (local|\[\[|case|printf|jq)' "$T/dg.out" | tail -25 | sed 's/^/    /'
+fi
 grep -q "downloads resumed" "$T/dg-notes.log" && echo "  ok   and told when they resume" || { echo "  FAIL no resume notification"; fail=1; }
 
 if [[ $fail -eq 0 ]]; then echo "ALL PASSED"; else echo "SOME CHECKS FAILED"; exit 1; fi
