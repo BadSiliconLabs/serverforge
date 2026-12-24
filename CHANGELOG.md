@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- `mcp/serverforge-mcp`: serverforge as an MCP server (list_modules, status, pending_steps, dry_run,
+  apply). apply needs the token of a dry run of the same config contents and modules (once, 30 min).
 - Dashboard: a "This server" panel with the GPU (and what it encodes), the named connections (up/down,
   address, which apps answer where) and the library catalog's numbers; the problems sf-health is
   tracking show in the alert bar, and a GPU reboot still pending is flagged.

@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""serverforge-mcp - serverforge as an MCP server (stdio), for AI agents without a shell.
+
+Tools:
+  list_modules            every module, what it does, the settings it reads
+  status                  how the server is doing (setup.sh --status --json)
+  pending_steps           manual steps still waiting (setup.sh --steps --json)
+  dry_run(config, modules?)  what a run would change; returns an approval token
+  apply(config, modules?, approval_token)  the real run; only with a token from a dry run of the
+                          very same config file contents and modules, at most 30 minutes old, used once
+
+The token is how "dry run first, show the user, then apply" is enforced by the tool itself: an
+agent cannot apply a plan it has not produced, and a config edited after the dry run needs a new
+one. Show the user the plan (and every hard stop in AGENTS.md) before calling apply.
+
+Run it on the server, as root (or with SF_MCP_SUDO=1 for "sudo -n"), e.g. in Claude Code:
+  claude mcp add serverforge -- ssh admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp
+SF_MCP_SETUP points at setup.sh (default: ../setup.sh next to this file). Part of serverforge
+(AGPL-3.0-or-later). Standard library only.
+"""
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SETUP = os.environ.get("SF_MCP_SETUP", os.path.join(os.path.dirname(HERE), "setup.sh"))
+TOKEN_TTL = int(os.environ.get("SF_MCP_TOKEN_TTL", "1800"))
+KEY = secrets.token_bytes(32)          # tokens are only valid within this server process
+ISSUED = {}                            # token -> (fingerprint, issued_at)
+PROTOCOL = "2025-06-18"
+
+
+def run_setup(args, timeout=7200):
+    cmd = [SETUP] + args + ["--json"]
+    if os.environ.get("SF_MCP_SUDO") == "1" and os.geteuid() != 0:
+        cmd = ["sudo", "-n"] + cmd
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"setup.sh took longer than {timeout}s"}, ""
+    except OSError as e:
+        return {"ok": False, "error": f"cannot run {SETUP}: {e}"}, ""
+    try:
+        doc = json.loads(p.stdout or "{}")
+    except ValueError:
+        doc = {"ok": False, "error": "setup.sh did not answer in JSON", "stdout": p.stdout[-2000:]}
+    return doc, p.stderr[-4000:]
+
+
+def fingerprint(config, modules, plan):
+    with open(config, "rb") as f:
+        content = f.read()
+    h = hashlib.sha256()
+    h.update(content)
+    h.update(b"\0" + ",".join(modules or []).encode())
+    h.update(b"\0" + json.dumps(plan or []).encode())
+    return h.hexdigest()
+
+
+def args_for(config, modules):
+    a = ["-c", config]
+    if modules:
+        a += ["-m", ",".join(modules)]
+    return a
+
+
+def check_config(config):
+    if not isinstance(config, str) or not config.startswith("/"):
+        raise ValueError("config must be the absolute path of a config.env on the server")
+    if not os.path.isfile(config):
+        raise ValueError(f"no such config file: {config}")
+
+
+def tool_dry_run(a):
+    config, modules = a.get("config"), a.get("modules") or []
+    check_config(config)
+    doc, err = run_setup(args_for(config, modules) + ["-n"])
+    if doc.get("ok"):
+        fp = fingerprint(config, modules, doc.get("plan"))
+        token = hmac.new(KEY, fp.encode() + secrets.token_bytes(8), "sha256").hexdigest()[:32]
+        ISSUED[token] = (fp, time.time())
+        doc["approval_token"] = token
+        doc["next"] = ("Show the user the plan and each module's changes (and any hard stop from AGENTS.md). "
+                       "Only after they agree, call apply with this approval_token (valid 30 minutes, once, "
+                       "for this exact config and module list).")
+    return doc
+
+
+def tool_apply(a):
+    config, modules, token = a.get("config"), a.get("modules") or [], a.get("approval_token")
+    check_config(config)
+    entry = ISSUED.get(token or "")
+    if not entry:
+        return {"ok": False, "error": "no valid approval_token: run dry_run first, show the user the plan, then apply with its token"}
+    fp, at = entry
+    if time.time() - at > TOKEN_TTL:
+        del ISSUED[token]
+        return {"ok": False, "error": "the approval_token expired: run dry_run again and show the user the new plan"}
+    # the plan the user approved must still be the plan: same file contents, same modules
+    check, _ = run_setup(args_for(config, modules) + ["-n"])
+    if not check.get("ok") or fingerprint(config, modules, check.get("plan")) != fp:
+        del ISSUED[token]
+        return {"ok": False, "error": "the config or the module list changed since the dry run: run dry_run again and show the user the new plan"}
+    del ISSUED[token]
+    doc, _ = run_setup(args_for(config, modules) + ["-y"])
+    return doc
+
+
+TOOLS = {
+    "list_modules": {
+        "description": "Every serverforge module: what it does, whether it is in the baseline or destructive, and the settings it reads with their defaults.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "run": lambda a: run_setup(["--list"])[0],
+    },
+    "status": {
+        "description": "How the server is doing: system summary, open health problems, connections, containers, pending manual steps.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "run": lambda a: run_setup(["--status"])[0],
+    },
+    "pending_steps": {
+        "description": "The manual steps serverforge could not do, still waiting for the user (pass them on word for word).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "run": lambda a: run_setup(["--steps"])[0],
+    },
+    "dry_run": {
+        "description": "What a run with this config would change, module by module; changes nothing. Returns an approval_token for apply. Always show the user the plan before applying.",
+        "inputSchema": {"type": "object", "required": ["config"], "additionalProperties": False, "properties": {
+            "config": {"type": "string", "description": "absolute path of the config.env on the server"},
+            "modules": {"type": "array", "items": {"type": "string"}, "description": "only these modules (default: MODULES from the config)"}}},
+        "run": tool_dry_run,
+    },
+    "apply": {
+        "description": "Make the changes a dry_run showed. Needs the approval_token from a dry_run of the same config file contents and modules (30 minutes, single use). Only call it after the user agreed to that plan.",
+        "inputSchema": {"type": "object", "required": ["config", "approval_token"], "additionalProperties": False, "properties": {
+            "config": {"type": "string"},
+            "modules": {"type": "array", "items": {"type": "string"}},
+            "approval_token": {"type": "string"}}},
+        "run": tool_apply,
+    },
+}
+
+
+def reply(mid, result=None, error=None):
+    msg = {"jsonrpc": "2.0", "id": mid}
+    if error:
+        msg["error"] = error
+    else:
+        msg["result"] = result
+    sys.stdout.write(json.dumps(msg) + "\n")
+    sys.stdout.flush()
+
+
+def handle(msg):
+    method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+    if mid is None:
+        return  # a notification (initialized, cancelled ...): nothing to answer
+    if method == "initialize":
+        return reply(mid, {"protocolVersion": params.get("protocolVersion", PROTOCOL),
+                           "capabilities": {"tools": {}},
+                           "serverInfo": {"name": "serverforge", "version": "1"},
+                           "instructions": "Operate serverforge for the user: dry_run first, show the plan, apply only with their agreement. Rules: AGENTS.md in the repository."})
+    if method == "ping":
+        return reply(mid, {})
+    if method == "tools/list":
+        return reply(mid, {"tools": [{"name": n, "description": t["description"], "inputSchema": t["inputSchema"]} for n, t in TOOLS.items()]})
+    if method == "tools/call":
+        name, args = params.get("name"), params.get("arguments") or {}
+        if name not in TOOLS:
+            return reply(mid, error={"code": -32602, "message": f"unknown tool: {name}"})
+        try:
+            doc = TOOLS[name]["run"](args)
+        except ValueError as e:
+            doc = {"ok": False, "error": str(e)}
+        is_error = isinstance(doc, dict) and doc.get("ok") is False
+        return reply(mid, {"content": [{"type": "text", "text": json.dumps(doc, indent=1)}], "isError": is_error})
+    return reply(mid, error={"code": -32601, "message": f"unknown method: {method}"})
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            reply(None, error={"code": -32700, "message": "parse error"})
+            continue
+        handle(msg)
+
+
+if __name__ == "__main__":
+    main()

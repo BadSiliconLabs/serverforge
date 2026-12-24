@@ -59,6 +59,14 @@ Keep `config.env` as the single record of what the user wants: to change the ser
 and run again (runs are idempotent: a second run with the same config changes nothing). Don't hand-edit
 files that say `managed by serverforge`; the next run rewrites them.
 
+### Without a shell: the MCP server
+
+`mcp/serverforge-mcp` offers the same through MCP (stdio): `list_modules`, `status`, `pending_steps`,
+`dry_run` (returns an `approval_token`) and `apply` (needs that token: same config contents, same
+modules, once, within 30 minutes). Run it on the server as root, e.g. over SSH:
+`claude mcp add serverforge -- ssh -T admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp`.
+The token proves a dry run happened; showing its plan to the user and getting their go is still yours.
+
 ### `--json`
 
 `./setup.sh ... --json` prints exactly one JSON document on stdout; the human log goes to stderr (and,

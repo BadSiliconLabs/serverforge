@@ -602,6 +602,15 @@ sudo ./setup.sh -c config.env -n --json | jq '.modules[] | {name, changes}'   # 
 sudo ./setup.sh -c config.env -y --json > report.json                         # after your go
 ```
 
+- **An MCP server** (`mcp/serverforge-mcp`) for agents that do not use a shell: `list_modules`,
+  `status`, `pending_steps`, `dry_run` and `apply`. `apply` only works with the token a `dry_run` of the
+  same config contents and modules returned (used once, within 30 minutes), so "dry run first, then
+  apply what the user saw" is enforced by the tool, not left to the agent:
+
+  ```bash
+  claude mcp add serverforge -- ssh -T admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp
+  ```
+
 For example, in Claude Code from a clone of this repository: *"Set up my VPS at 203.0.113.7 as a
 Docker host with Caddy for example.com and nightly backups to my B2 bucket; show me the plan first."*
 
@@ -633,6 +642,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_links.sh` | sf-links against a two-link machine (tables, rules, marks, per-app filters and their order, no main-table changes), the module (validation, removal), media publishing exposed apps only with the filter in place |
 | `test_dns.sh` | AdGuard Home through a mock of its API: first-run admin, encrypted upstreams, local names (added once, moved with the address, yours kept), LAN-only ports, the Caddy sites for HTTPS at home |
 | `test_sso.sh` | Authelia accounts (hashes only, passwords root-only, never on a command line), access rules, session domain, secrets, 2FA, refusing home.arpa; the dns tests check the forward_auth sites |
+| `test_mcp.sh` | the MCP server over stdio: handshake, tools, and apply refused without a matching dry-run token (no token, reused, config edited, other modules, expired); a real dry run through it |
 | `test_notify.sh` | sf-notify (every channel, no secret on a command line, exit codes), sf-health (each check, one alert per problem, resolved messages, the digest), the module (msmtp, timers, the test message, a broken channel) |
 | `test_pool.sh` | the pool on fake disks (data kept, blank formatted only when allowed, system and mounted disks refused, fstab block, snapraid.conf), sf-snapraid holding back after mass deletions, --force, scrub |
 | `test_ups.sh` | NUT config (localhost, 0640, password kept), primary/master by NUT version, the event spool and its privilege split |
