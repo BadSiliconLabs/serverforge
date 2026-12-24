@@ -2,6 +2,11 @@
 # dockerui: Portainer CE, a web UI to manage Docker (containers, stacks, images, volumes, logs, shells).
 # The admin account is created for you through Portainer's API (Portainer locks an unconfigured
 # instance after 5 minutes, so doing it here also avoids that trap).
+#   DOCKERUI_ACCESS="full"      Portainer gets the Docker socket: it can do anything (root-equivalent)
+#   DOCKERUI_ACCESS="readonly"  Portainer talks to a socket proxy that only answers reads (containers,
+#                               logs, stats, images, volumes, networks): a look-only UI that cannot
+#                               start, stop, exec into or create anything, even if its login leaks.
+# (Managing Docker needs write access, so a proxy only makes sense for a read-only UI.)
 # shellcheck shell=bash
 
 module_dockerui() {
@@ -11,6 +16,8 @@ module_dockerui() {
   cfg DOCKERUI_USER "admin"
   cfg DOCKERUI_PASSWORD ""
   cfg DOCKERUI_CRED_DIR "/etc/serverforge/dockerui"
+  cfg DOCKERUI_ACCESS "full"
+  [[ "$DOCKERUI_ACCESS" =~ ^(full|readonly)$ ]] || die "DOCKERUI_ACCESS must be full or readonly"
 
   if ! have docker; then
     log "docker not found; running docker module first"
@@ -23,13 +30,14 @@ module_dockerui() {
 
   [[ "$DOCKERUI_PORT" =~ ^[0-9]+$ && "$DOCKERUI_PORT" -ge 1 && "$DOCKERUI_PORT" -le 65535 ]] || die "DOCKERUI_PORT must be a port number"
   [[ "$DOCKERUI_BIND" =~ ^[0-9.]+$|^\[?[0-9a-fA-F:]+\]?$ ]] || die "DOCKERUI_BIND must be an IP address (e.g. 127.0.0.1)"
-  if [[ "$DOCKERUI_BIND" != "127.0.0.1" ]]; then
+  if [[ "$DOCKERUI_BIND" != "127.0.0.1" && "$DOCKERUI_ACCESS" == full ]]; then
     warn "Portainer is bound to $DOCKERUI_BIND. It controls Docker (root-equivalent on this machine): keep it behind a VPN, SSH tunnel or HTTPS reverse proxy."
   fi
 
   run mkdir -p "$DOCKERUI_DIR/data"
   # -H pre-registers the local Docker as the environment, so there is nothing to click through
-  write_file "$DOCKERUI_DIR/compose.yaml" 0644 <<YAML
+  if [[ "$DOCKERUI_ACCESS" == full ]]; then
+    write_file "$DOCKERUI_DIR/compose.yaml" 0644 <<YAML
 # managed by serverforge
 name: portainer
 services:
@@ -43,6 +51,43 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - $DOCKERUI_DIR/data:/data
 YAML
+  else
+    # the proxy has the socket (read-only mount) on a network with no way out; POST=0 refuses every
+    # write, EXEC/BUILD/SECRETS... stay off (their defaults), and Portainer never sees the socket
+    write_file "$DOCKERUI_DIR/compose.yaml" 0644 <<YAML
+# managed by serverforge (DOCKERUI_ACCESS=readonly)
+name: portainer
+services:
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    container_name: portainer-docker-proxy
+    restart: unless-stopped
+    environment:
+      POST: "0"
+      CONTAINERS: "1"
+      IMAGES: "1"
+      NETWORKS: "1"
+      VOLUMES: "1"
+      INFO: "1"
+      SYSTEM: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-api]
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: portainer
+    restart: unless-stopped
+    depends_on: [docker-proxy]
+    command: -H tcp://docker-proxy:2375
+    ports: ["$DOCKERUI_BIND:$DOCKERUI_PORT:9000"]
+    volumes:
+      - $DOCKERUI_DIR/data:/data
+    networks: [docker-api, default]
+networks:
+  docker-api:
+    internal: true
+YAML
+  fi
 
   if [[ "$DRY_RUN" == "1" ]]; then
     log "[dry-run] would start Portainer on $DOCKERUI_BIND:$DOCKERUI_PORT and create the admin account"
@@ -50,7 +95,7 @@ YAML
   fi
 
   docker compose -f "$DOCKERUI_DIR/compose.yaml" config -q || { warn "generated compose file is invalid"; return 1; }
-  docker compose -f "$DOCKERUI_DIR/compose.yaml" up -d
+  docker compose -f "$DOCKERUI_DIR/compose.yaml" up -d --remove-orphans
 
   local api="http://${ML_HOST:-127.0.0.1}:${DOCKERUI_API_PORT:-$DOCKERUI_PORT}/api" i up=0 code
   for ((i = 0; i < ${DOCKERUI_WAIT:-60}; i++)); do
@@ -74,10 +119,14 @@ YAML
 
   [[ -n "$pass" ]] || pass="$(gen_secret 12)"   # Portainer requires >= 12 characters
   [[ ${#pass} -ge 12 ]] || { warn "DOCKERUI_PASSWORD must be at least 12 characters (Portainer's rule)"; return 1; }
-  local body attempt
+  local body attempt hdr="$DOCKERUI_CRED_DIR/.setup-header" tok
   body="$(U="$user" P="$pass" jq -nc '{Username:$ENV.U, Password:$ENV.P}')"
   for attempt in 1 2; do
-    code="$(printf '%s' "$body" | curl -s -o /dev/null -w '%{http_code}' --max-time 15 -X POST -H 'Content-Type: application/json' --data-binary @- "$api/users/admin/init" || true)"
+    # newer Portainer wants the one-time setup token from its log (X-Setup-Token); older ones ignore
+    # the header. It goes to curl in a root-only file, never on a command line
+    tok="$(docker logs portainer 2>&1 | sed -n 's/^setup_token=\([0-9A-Za-z]*\).*/\1/p' | tail -n 1 || true)"
+    ( umask 077; printf 'X-Setup-Token: %s\n' "$tok" >"$hdr" )
+    code="$(printf '%s' "$body" | curl -s -o /dev/null -w '%{http_code}' --max-time 15 -X POST -H 'Content-Type: application/json' -H "@$hdr" --data-binary @- "$api/users/admin/init" || true)"
     [[ "$code" == "200" ]] && break
     if [[ $attempt -eq 1 ]]; then
       # a Portainer left unconfigured for >5 minutes locks itself; a restart reopens the setup window
@@ -90,6 +139,7 @@ YAML
       done
     fi
   done
+  rm -f "$hdr"
   [[ "$code" == "200" ]] || { warn "could not create the Portainer admin (HTTP ${code:-000})"; return 1; }
 
   ( umask 077; printf 'PORTAINER_USER=%q\nPORTAINER_PASS=%q\n' "$user" "$pass" >"$credfile" )

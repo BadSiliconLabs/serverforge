@@ -57,7 +57,7 @@ S = {
     "sab": {"whitelist": "myhost", "set": []},
     "js": {"initialized": False, "logged": False, "libs": None, "radarr": None, "sonarr": None},
     "hostcfg": {a: {"id": 1, "authenticationMethod": "none", "authenticationRequired": "disabledForLocalAddresses", "username": "", "password": ""} for a in ("sonarr", "radarr", "lidarr", "prowlarr")},
-    "portainer": {"admin": None, "init_calls": 0, "fail_first": True},
+    "portainer": {"admin": None, "init_calls": 0, "fail_first": True, "setup_token": "5e7up70k3n"},
     "nd": {"users": [], "creates": 0},
     "immich": {"users": [], "sessions": 0, "logouts": 0, "config": {
         "server": {"externalDomain": "", "loginPageMessage": "", "publicUsers": True},
@@ -289,6 +289,10 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/users/admin/init" and m == "POST":
             data = json.loads(self.body() or "{}")
             pt["init_calls"] += 1
+            # Portainer 2.3x+: the first admin needs the one-time token printed in its log
+            if pt.get("setup_token") and self.headers.get("X-Setup-Token") != pt["setup_token"]:
+                pt["bad_token"] = pt.get("bad_token", 0) + 1
+                return self.send(403, {"message": "invalid setup token"})
             if pt["fail_first"] and pt["init_calls"] == 1:
                 return self.send(303, {"message": "Administrator initialization timeout"})
             if len(data.get("Password", "")) < 12:

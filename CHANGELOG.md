@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### New
+- `dockerui`: `DOCKERUI_ACCESS="readonly"` puts Portainer behind a Docker socket proxy that only answers
+  reads (containers, logs, stats, images): a look-only UI that cannot stop, exec or pull, even with a
+  leaked login. `full` (the default) is unchanged.
 - `apps`: Forgejo (git hosting, SQLite): no installer page, sign-ups closed, an admin with a password
   Forgejo generates (kept root-only), git over SSH on the LAN address (`FORGEJO_SSH_PORT`, 2223).
 - The anvil screen shows the VPN tunnels (up/down), the last backup and the open health problems.
@@ -21,6 +24,8 @@
   tracking show in the alert bar, and a GPU reboot still pending is flagged.
 
 ### Fixed
+- `dockerui` failed to create the admin on current Portainer (2.3x and later want a one-time setup
+  token from the log). It now reads the token and sends it in a root-only header file.
 - The dashboard's new panel reused a JavaScript name (caught by node in CI).
 - The test mock saves its state before answering (an intermittent CI failure in the disk guard test).
 

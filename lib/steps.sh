@@ -562,6 +562,9 @@ steps_dockerui() {
   fi
   body+="  - Login: user '${PORTAINER_USER:-${DOCKERUI_USER:-admin}}', password:  sudo cat ${DOCKERUI_CRED_DIR:-/etc/serverforge/dockerui}/credentials.env
 "
+  [[ "${DOCKERUI_ACCESS:-full}" == readonly ]] && body+="  - Read-only: Portainer sees containers, logs and stats, but every change is refused (DOCKERUI_ACCESS=readonly).
+    Its buttons still show; they fail with \"forbidden\". Manage containers with docker compose on the server.
+"
   _s_emit "Docker UI (Portainer)" "$body"
 }
 

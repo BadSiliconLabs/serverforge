@@ -115,7 +115,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 - [x] SSH 2FA (TOTP), with the same lockout guards (`ssh2fa`).
 - [ ] CrowdSec as an alternative to fail2ban (shared blocklists, Caddy logs).
-- [ ] A Docker socket proxy for anything that needs the socket (Portainer today).
+- [x] A Docker socket proxy for Portainer (`DOCKERUI_ACCESS=readonly`; managing Docker needs writes, so full access stays the default).
 - [x] A weekly digest of available container updates (sf-image-updates).
 - [ ] Unattended container updates with rollback.
 
