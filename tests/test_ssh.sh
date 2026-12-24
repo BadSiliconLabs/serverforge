@@ -174,6 +174,6 @@ grep -q 'systemctl reload ssh' "$T/calls" && [[ $RC -eq 0 ]] && ok "reload ssh +
 
 echo "== no Include line in sshd_config: it is added"
 printf 'Port 22\n' >"$T/ssh/sshd_config"; key admin; run_ssh "$P2"
-head -1 "$T/ssh/sshd_config" | grep -q "^Include $T/ssh/sshd_config.d/\*.conf" && ok "Include added at the top" || bad "Include missing"
+grep -q "^Include $T/ssh/sshd_config.d/\*.conf" <<<"$(head -1 "$T/ssh/sshd_config")" && ok "Include added at the top" || bad "Include missing"
 
 [[ $fail -eq 0 ]] && echo "SSH TESTS PASSED" || { echo "SSH TESTS FAILED"; exit 1; }

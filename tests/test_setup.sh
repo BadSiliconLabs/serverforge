@@ -51,7 +51,7 @@ echo "== --list / --version"
 "$HERE/setup.sh" --list >"$T/list"
 [[ "$(wc -l <"$T/list")" -eq 29 ]] && ok "29 modules listed" || bad "module count $(wc -l <"$T/list")"
 ! grep -qE '^  [a-z0-9]+ +$' "$T/list" && ok "every module has a description" || bad "missing descriptions"
-"$HERE/setup.sh" --version | grep -qE '^serverforge [0-9]+\.[0-9]+\.[0-9]+$' && ok "--version" || bad "--version"
+grep -qE '^serverforge [0-9]+\.[0-9]+\.[0-9]+$' <<<"$("$HERE/setup.sh" --version)" && ok "--version" || bad "--version"
 
 echo "== dry run of every module (except raid, which needs real disks)"
 cat >"$T/config.env" <<EOF

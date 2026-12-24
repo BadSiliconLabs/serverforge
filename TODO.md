@@ -149,6 +149,6 @@ them in; done items are ticked here and described in CHANGELOG.md.
 ## Platforms and testing
 
 - [ ] VM end-to-end tests in CI (a cloud image under QEMU/KVM).
-- [ ] Make the wizard, iptv and cloud tests independent of the machine they run on.
-- [ ] Fix shellcheck 0.12's SC2337 warnings (12, all in tests) and pin the shellcheck version.
+- [x] Make the wizard, iptv, cloud and dashboard tests independent of the machine they run on (all green as a normal user).
+- [x] Fix shellcheck 0.12's SC2337 warnings (clean with 0.9 in CI and 0.12).
 - [ ] Ubuntu 24.04 and RHEL-family VM runs; ARM64 (Raspberry Pi).

@@ -33,7 +33,7 @@ expect "api is 401 when signed out"              "$(code "$U/api/live")" 401
 expect "app.js is NOT public"                    "$(code "$U/static/app.js")" 303
 expect "style.css is public (login page needs it)" "$(code "$U/static/style.css")" 200
 expect "login page renders"                      "$(code "$U/login")" 200
-curl -s "$U/login" | grep -q 'Test &lt;b&gt;Box&lt;/b&gt;' && ok "title is HTML-escaped on login page" || bad "title not escaped"
+grep -q 'Test &lt;b&gt;Box&lt;/b&gt;' <<<"$(curl -s "$U/login")" && ok "title is HTML-escaped on login page" || bad "title not escaped"
 
 expect "wrong password -> 401"                   "$(code -d 'username=boss&password=nope' "$U/login")" 401
 expect "wrong user -> 401"                       "$(code -d 'username=root&password=correct+horse+battery' "$U/login")" 401
@@ -41,18 +41,19 @@ expect "wrong user -> 401"                       "$(code -d 'username=root&passw
 JAR="$T/jar"
 expect "right password -> 303"                   "$(code -c "$JAR" -d 'username=boss&password=correct+horse+battery' "$U/login")" 303
 grep -q 'HttpOnly' "$JAR" && ok "session cookie is HttpOnly" || bad "cookie not HttpOnly"
-curl -s -i -d 'username=boss&password=correct+horse+battery' "$U/login" | grep -qi 'samesite=strict' && ok "session cookie is SameSite=Strict" || bad "cookie not SameSite"
+grep -qi 'samesite=strict' <<<"$(curl -s -i -d 'username=boss&password=correct+horse+battery' "$U/login")" && ok "session cookie is SameSite=Strict" || bad "cookie not SameSite"
 expect "index loads with session"                "$(code -b "$JAR" "$U/")" 200
 expect "app.js loads with session"               "$(code -b "$JAR" "$U/static/app.js")" 200
 expect "path traversal blocked"                  "$(code -b "$JAR" --path-as-is "$U/static/../app.py")" 404
 expect "encoded traversal blocked"               "$(code -b "$JAR" --path-as-is "$U/static/%2e%2e/app.py")" 404
-curl -s -i -b "$JAR" "$U/" | grep -qi "content-security-policy: default-src 'self'" && ok "CSP header present" || bad "CSP missing"
-curl -s -i -b "$JAR" "$U/" | grep -qi 'x-frame-options: DENY' && ok "clickjacking header present" || bad "X-Frame-Options missing"
+grep -qi "content-security-policy: default-src 'self'" <<<"$(curl -s -i -b "$JAR" "$U/")" && ok "CSP header present" || bad "CSP missing"
+grep -qi 'x-frame-options: DENY' <<<"$(curl -s -i -b "$JAR" "$U/")" && ok "clickjacking header present" || bad "X-Frame-Options missing"
 
 sleep 3   # let the collector take a few samples
 L="$(curl -s -b "$JAR" "$U/api/live")"
 jq -e '.cpu.total >= 0 and (.cpu.cores|length) >= 1 and .mem.total > 0 and (.procs|length) > 0 and (.history.cpu|length) >= 1' <<<"$L" >/dev/null && ok "live stats: cpu, memory, processes, history" || { bad "live stats incomplete"; echo "$L" | head -c 400; }
-S="$(curl -s -b "$JAR" "$U/api/slow")"
+# the slow collector probes every listening port: on a busy machine the first round takes a while
+for _ in $(seq 1 120); do S="$(curl -s -b "$JAR" "$U/api/slow")"; jq -e '.info.hostname != null' <<<"$S" >/dev/null 2>&1 && break; sleep 0.5; done
 jq -e '.info.hostname != null and (.disks|type)=="array" and (.services|type)=="array"' <<<"$S" >/dev/null && ok "slow stats: info, disks, services" || { bad "slow stats incomplete"; echo "$S" | head -c 400; }
 jq -e --argjson p "$PORT" '[.services[] | select(.port==$p and .web==true and .name=="Dashboard")] | length == 1' <<<"$S" >/dev/null && ok "own port detected as a web service" || bad "own port not listed"
 jq -e '.docker == null' <<<"$S" >/dev/null && ok "missing docker socket handled gracefully" || bad "docker handling"
@@ -108,7 +109,7 @@ PX=(-H 'X-Serverforge-Proxy: s3cret-from-caddy')
 for _ in 1 2 3 4 5; do code "${PX[@]}" -H 'X-Forwarded-For: 203.0.113.50' -d 'username=boss&password=x' "$U2/login" >/dev/null; done
 expect "the attacker (per X-Forwarded-For) is locked out"  "$(code "${PX[@]}" -H 'X-Forwarded-For: 203.0.113.50' -d 'username=boss&password=correct+horse+battery' "$U2/login")" 429
 expect "another client still gets in"                     "$(code "${PX[@]}" -H 'X-Forwarded-For: 203.0.113.51' -d 'username=boss&password=correct+horse+battery' "$U2/login")" 303
-curl -s -i "${PX[@]}" -H 'X-Forwarded-For: 203.0.113.52' -H 'X-Forwarded-Proto: https' -d 'username=boss&password=correct+horse+battery' "$U2/login" | grep -qi 'set-cookie:.*; Secure' \
+grep -qi 'set-cookie:.*; Secure' <<<"$(curl -s -i "${PX[@]}" -H 'X-Forwarded-For: 203.0.113.52' -H 'X-Forwarded-Proto: https' -d 'username=boss&password=correct+horse+battery' "$U2/login")" \
   && ok "cookie is Secure behind HTTPS" || bad "cookie not Secure behind HTTPS"
 # a local client (SSH tunnel, local user) without Caddy's secret cannot pick its own X-Forwarded-For
 for i in 1 2 3 4 5; do code -H "X-Forwarded-For: 198.51.100.$i" -d 'username=boss&password=x' "$U2/login" >/dev/null; done

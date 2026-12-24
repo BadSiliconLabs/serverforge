@@ -196,9 +196,9 @@ module_cloud() {
   # with files in it is never re-owned
   if [[ ! -d "$CLOUD_DATA" ]] || [[ -z "$(ls -A "$CLOUD_DATA" 2>/dev/null)" ]]; then
     run mkdir -p "$CLOUD_DATA"
-    run chown 33:33 "$CLOUD_DATA"
+    run chown "${CLOUD_DATA_OWNER:-33:33}" "$CLOUD_DATA"
     run chmod 0770 "$CLOUD_DATA"
-  elif [[ "$(stat -c %u "$CLOUD_DATA")" != "33" ]]; then
+  elif [[ "$(stat -c %u "$CLOUD_DATA")" != "$(c="${CLOUD_DATA_OWNER:-33:33}"; echo "${c%%:*}")" ]]; then
     warn "$CLOUD_DATA already holds files not owned by uid 33 (www-data in the container); Nextcloud will not be able to use it until you fix that"
   fi
   local admin_pw

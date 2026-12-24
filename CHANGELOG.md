@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Tests
+- The whole suite now passes as a normal user on any machine, not only as root in CI: tests no longer
+  write to `/var/backups`, hand folders to uid 33, depend on this machine's sudo, or race the
+  dashboard's first scan of a busy machine. Shellcheck 0.12 is clean too (pipes into `grep -q`).
+
 ### New
 - `ups` module: NUT for a USB UPS, clean shutdown on low battery, every power event as a message; the
   unprivileged upsmon hands events to a root service through a spool. Verified with NUT's simulated UPS.

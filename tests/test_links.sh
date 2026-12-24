@@ -123,14 +123,14 @@ run_media() (
 )
 run_media MEDIA_SERVICES="jellyfin,sonarr,navidrome" EXPOSE_jellyfin="lan wan" >"$T/med.log" 2>&1 || { bad "media run failed"; tail "$T/med.log"; }
 C="$T/appdata/stack/compose.yaml"
-grep -A4 '^  jellyfin:' "$C" | grep -q 'ports: \["0.0.0.0:8096:8096"\]' && ok "Jellyfin on every IPv4 address (filtered per link), not on IPv6" || bad "jellyfin ports: $(grep -A4 '^  jellyfin:' "$C")"
-grep -A4 '^  sonarr:' "$C" | grep -q 'ports: \["127.0.0.1:8989:8989"\]' && ok "apps that are not exposed stay on localhost" || bad "sonarr exposed"
+grep -q 'ports: \["0.0.0.0:8096:8096"\]' <<<"$(grep -A4 '^  jellyfin:' "$C")" && ok "Jellyfin on every IPv4 address (filtered per link), not on IPv6" || bad "jellyfin ports: $(grep -A4 '^  jellyfin:' "$C")"
+grep -q 'ports: \["127.0.0.1:8989:8989"\]' <<<"$(grep -A4 '^  sonarr:' "$C")" && ok "apps that are not exposed stay on localhost" || bad "sonarr exposed"
 printf 'LINKS="lan=wlan0"\nEXPOSE=""\n' >"$T/nolinks.env"
 set +e; run_media MEDIA_SERVICES="jellyfin" EXPOSE_jellyfin="lan" MEDIA_LINKS_ENV="$T/nolinks.env" >"$T/med2.log" 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && grep -q "has not set up its filter" "$T/med2.log" && ok "no filter for it: refused instead of opening the port" || bad "opened without the filter (rc=$rc)"
 mkdir -p "$T/tunnels"; printf 'VPN_SERVICE_PROVIDER=custom\n' >"$T/tunnels/home.env"
 printf 'LINKS="lan=wlan0"\nEXPOSE="sabnzbd=8085:lan"\n' >"$T/sab.env"
 run_media MEDIA_SERVICES="sabnzbd" MEDIA_ROUTES="sabnzbd=home" EXPOSE_sabnzbd="lan" MEDIA_LINKS_ENV="$T/sab.env" >/dev/null 2>&1 || bad "routed+exposed run failed"
-grep -A12 '^  tunnel-home:' "$C" | grep -q 'ports: \["0.0.0.0:8085:8080"\]' && ok "a routed app is exposed through its tunnel, port mapping kept" || bad "tunnel ports: $(grep -A12 '^  tunnel-home:' "$C" | grep ports)"
+grep -q 'ports: \["0.0.0.0:8085:8080"\]' <<<"$(grep -A12 '^  tunnel-home:' "$C")" && ok "a routed app is exposed through its tunnel, port mapping kept" || bad "tunnel ports: $(grep -A12 '^  tunnel-home:' "$C" | grep ports)"
 
 [[ $fail -eq 0 ]] && echo "LINKS TESTS PASSED" || { echo "LINKS TESTS FAILED"; exit 1; }

@@ -26,7 +26,7 @@ run_iptv() { # [VAR=value...] -> RC, output in $T/out
   set +e
   (
     set -Eeuo pipefail
-    export PATH="$T/bin:$PATH" DRY_RUN=0 ASSUME_YES=1 CURRENT_MODULE=iptv FORGE_DIR="$HERE"
+    export PATH="$T/bin:$PATH" DRY_RUN=0 ASSUME_YES=1 CURRENT_MODULE=iptv FORGE_DIR="$HERE" BACKUP_DIR="$T/backups"
     export MEDIA_ROOT="$T/media" MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_PUID="$UID_" MEDIA_PGID="$GID_" TIMEZONE="Europe/Rome"
     export IPTV_DOCKER="$T/bin/docker" IPTV_DRI="$T/dri" IPTV_WAIT=0 SF_BACKUP_D="$T/reg" STEPS_DIR="$T/steps"
     for kv in "$@"; do export "${kv?}"; done

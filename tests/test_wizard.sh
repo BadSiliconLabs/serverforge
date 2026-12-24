@@ -6,7 +6,7 @@
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+trap '[[ -n "${KEEP:-}" ]] && echo "kept $T" || rm -rf "$T"' EXIT
 fail=0
 ok()  { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
@@ -21,6 +21,8 @@ case "$*" in
 esac
 EOS
 chmod +x "$T/bin/ip"
+# the wizard chains into "sudo setup.sh -n" when it is not root: run it as is, whatever this machine's sudo wants
+printf '#!/bin/sh\nexec "$@"\n' >"$T/bin/sudo"; chmod +x "$T/bin/sudo"
 F="$T/conf/config.env"
 
 wizard() { # answers on stdin -> RC, output in $T/out

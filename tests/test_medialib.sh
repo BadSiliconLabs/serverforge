@@ -87,16 +87,16 @@ ml scan >/dev/null
 ml search severance >"$T/search"; grep -q "2 found" "$T/search" && grep -q "Severance S01E01 Good News About Hell" "$T/search" && ok "search by show" || bad "search: $(cat "$T/search")"
 ml search --kind movie blade --json | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if len(d)==1 and d[0]["height"]==480 else 1)' && ok "search --kind --json" || bad "search json"
 ml missing-subs en >"$T/subs"; grep -q "Severance S01E01" "$T/subs" && grep -q "Blade Runner (1982)" "$T/subs" && ok "missing English subtitles listed" || bad "missing-subs en: $(cat "$T/subs")"
-ml missing-subs ita | grep -qv "Blade Runner" && ml missing-subs it | grep -q "2 without" && ok "it/ita understood alike (the external .it.srt counts)" || bad "missing-subs it"
+! grep -q "Blade Runner" <<<"$(ml missing-subs ita)" && grep -q "2 without" <<<"$(ml missing-subs it)" && ok "it/ita understood alike (the external .it.srt counts)" || bad "missing-subs it"
 ml stats --json | python3 -c 'import json,sys; s=json.load(sys.stdin); sys.exit(0 if s["by_kind"]=={"movie":1,"episode":2} and s["shows"]==1 and s["by_video_codec"].get("hevc")==1 else 1)' && ok "stats" || bad "stats: $(ml stats --json)"
-ml export --csv "$T/lib.csv" && [[ "$(wc -l <"$T/lib.csv")" -eq 4 ]] && head -1 "$T/lib.csv" | grep -q '^id,path,kind,title' && ok "CSV export" || bad "csv"
+ml export --csv "$T/lib.csv" && [[ "$(wc -l <"$T/lib.csv")" -eq 4 ]] && grep -q '^id,path,kind,title' <<<"$(head -1 "$T/lib.csv")" && ok "CSV export" || bad "csv"
 PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
 ml serve --port "$PORT" >/dev/null 2>&1 & API_PID=$!
 for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$PORT/api/stats" >/dev/null 2>&1 && break; sleep 0.1; done
 [[ "$(curl -fs "http://127.0.0.1:$PORT/api/stats" | python3 -c 'import json,sys; print(json.load(sys.stdin)["total"])')" == 3 ]] && ok "API: /api/stats" || bad "API stats"
 [[ "$(curl -fs "http://127.0.0.1:$PORT/api/items?q=half&kind=episode" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[0]["title"])')" == "Half Loop" ]] && ok "API: /api/items search" || bad "API items"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/nothing")" == 404 ]] && ok "API: unknown path 404" || bad "API 404"
-ss -ltn 2>/dev/null | grep -q "127.0.0.1:$PORT" && ok "API listens on localhost only" || ok "API on localhost (ss not available to check)"
+grep -q "127.0.0.1:$PORT" <<<"$(ss -ltn 2>/dev/null)" && ok "API listens on localhost only" || ok "API on localhost (ss not available to check)"
 
 echo "== the hook script the *arr apps run (busybox/coreutils sh)"
 
