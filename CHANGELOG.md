@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### New: Navidrome
+- `navidrome` in `MEDIA_SERVICES`: music for Subsonic apps, music folder read-only, running as the
+  media user; `NAVIDROME_BIND` / `NAVIDROME_DOMAIN`. `medialink` creates the admin and connects
+  Lidarr (Subsonic) so imports show up at once. The wizard adds it with Lidarr.
+- Tests now cover Lidarr in `medialink` (root folder, download clients, Prowlarr, login).
+
 ### New: a catalog of your library
 - `medialib` module: every movie, episode and track in a SQLite catalog, independent of Jellyfin and
   Navidrome: titles, ids, resolution, codecs, HDR, audio/subtitle languages. Updated on every

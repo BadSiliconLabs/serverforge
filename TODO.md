@@ -83,7 +83,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
   - a CLI (`medialib search`, `stats`, `missing-subs`), a JSON API on localhost, CSV export; backed
     up with the rest.
 - [ ] medialib page in the dashboard (search, stats, missing subtitles).
-- [ ] Navidrome (music server for `MEDIA_ROOT/music`, Subsonic apps), wired like Jellyfin.
+- [x] Navidrome (music server for `MEDIA_ROOT/music`, Subsonic apps), wired like Jellyfin.
 - [ ] Pin the media images (today `:latest`) with a tested set per release, plus an update check.
 - [ ] Disk-space guard: pause downloads when the disk is nearly full; optional cleanup of old watched
       media (Maintainerr / Janitorr).

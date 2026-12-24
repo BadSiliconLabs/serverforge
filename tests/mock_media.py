@@ -7,9 +7,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 STATE_FILE = sys.argv[1]
 LOCK = threading.Lock()
-PORTS = {"sonarr": 18989, "radarr": 17878, "prowlarr": 19696,
-         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283}
-KEYS = {"sonarr": "sonarrkey", "radarr": "radarrkey", "prowlarr": "prowlarrkey"}
+PORTS = {"sonarr": 18989, "radarr": 17878, "lidarr": 18686, "prowlarr": 19696,
+         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533}
+KEYS = {"sonarr": "sonarrkey", "radarr": "radarrkey", "lidarr": "lidarrkey", "prowlarr": "prowlarrkey"}
 SABKEY = "sabkey123"
 
 
@@ -25,6 +25,7 @@ SCHEMAS = {
     "applications": [
         {"implementation": "Sonarr", "name": "", "fields": F("prowlarrUrl", "baseUrl", "apiKey")},
         {"implementation": "Radarr", "name": "", "fields": F("prowlarrUrl", "baseUrl", "apiKey")},
+        {"implementation": "Lidarr", "name": "", "fields": F("prowlarrUrl", "baseUrl", "apiKey")},
     ],
     "indexer": [
         {"implementation": "Newznab", "definitionName": "Newznab", "name": "", "fields": F("baseUrl", "apiPath", "apiKey")},
@@ -38,6 +39,9 @@ SCHEMAS = {
          "onEpisodeFileDelete": False, "onEpisodeFileDeleteForUpgrade": False, "onMovieDelete": False,
          "onMovieFileDelete": False, "onHealthIssue": False, "onApplicationUpdate": False},
         {"implementation": "Webhook", "name": "", "fields": F("url", "method")},
+        {"implementation": "Subsonic", "name": "", "fields": F("host", "port", "useSsl", "urlBase", "username", "password", "notify", "updateLibrary"),
+         "onGrab": False, "onReleaseImport": False, "onUpgrade": False, "onRename": False, "onAlbumDelete": False,
+         "onArtistDelete": False, "onTrackRetag": False, "onHealthIssue": False},
     ],
     "indexerProxy": [
         {"implementation": "FlareSolverr", "name": "", "fields": F("host", "requestTimeout")},
@@ -47,12 +51,14 @@ SCHEMAS = {
 S = {
     "sonarr": {"downloadclient": [], "rootfolder": [], "calls": []},
     "radarr": {"downloadclient": [], "rootfolder": [], "calls": []},
+    "lidarr": {"downloadclient": [], "rootfolder": [], "calls": []},
     "prowlarr": {"applications": [], "indexer": [], "indexerProxy": [], "tag": [], "appprofile": [{"id": 1}], "calls": []},
     "qbit": {"user": "admin", "pass": "TEMP123", "prefs": None},
     "sab": {"whitelist": "myhost", "set": []},
     "js": {"initialized": False, "logged": False, "libs": None, "radarr": None, "sonarr": None},
-    "hostcfg": {a: {"id": 1, "authenticationMethod": "none", "authenticationRequired": "disabledForLocalAddresses", "username": "", "password": ""} for a in ("sonarr", "radarr", "prowlarr")},
+    "hostcfg": {a: {"id": 1, "authenticationMethod": "none", "authenticationRequired": "disabledForLocalAddresses", "username": "", "password": ""} for a in ("sonarr", "radarr", "lidarr", "prowlarr")},
     "portainer": {"admin": None, "init_calls": 0, "fail_first": True},
+    "nd": {"users": [], "creates": 0},
     "immich": {"users": [], "sessions": 0, "logouts": 0, "config": {
         "server": {"externalDomain": "", "loginPageMessage": "", "publicUsers": True},
         "machineLearning": {"enabled": True, "urls": ["http://immich-machine-learning:3003"]},
@@ -143,6 +149,7 @@ class H(BaseHTTPRequestHandler):
 
     def h_sonarr(self, m): self.arr(m, "sonarr")
     def h_radarr(self, m): self.arr(m, "radarr")
+    def h_lidarr(self, m): self.arr(m, "lidarr")
     def h_prowlarr(self, m): self.arr(m, "prowlarr")
 
     # ---------------- qbittorrent
@@ -277,6 +284,25 @@ class H(BaseHTTPRequestHandler):
                 return self.send(400, {"message": "password too short"})
             pt["admin"] = {"user": data["Username"], "pass": data["Password"]}
             return self.send(200, {"Id": 1, "Username": data["Username"]})
+        return self.send(404, {})
+
+    # ---------------- navidrome
+    def h_navidrome(self, m):
+        nd = S["nd"]
+        path = urllib.parse.urlparse(self.path).path
+        raw = self.body()
+        data = json.loads(raw) if raw else {}
+        if path == "/app/":
+            return self.send(200, raw=b"<html>navidrome</html>")
+        if path == "/auth/login" and m == "POST":
+            if any(u == [data.get("username"), data.get("password")] for u in nd["users"]):
+                return self.send(200, {"token": "ndtok", "username": data["username"], "isAdmin": True})
+            return self.send(401, {"error": "Invalid username or password"})
+        if path == "/auth/createAdmin" and m == "POST":
+            if nd["users"]:
+                return self.send(403, {"error": "Cannot create another first admin"})
+            nd["users"].append([data["username"], data["password"]]); nd["creates"] += 1
+            return self.send(200, {"token": "ndtok", "username": data["username"], "isAdmin": True})
         return self.send(404, {})
 
     # ---------------- jellyfin

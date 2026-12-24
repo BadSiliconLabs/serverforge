@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# media: docker compose stack for a self-hosted media server (Jellyfin + *arr + qBittorrent), apps routable through VPN tunnels.
+# media: docker compose stack for a self-hosted media server (Jellyfin + *arr + qBittorrent, Navidrome for music), apps routable through VPN tunnels.
 # Requires the docker module (installed automatically if missing).
 # shellcheck shell=bash
 #
@@ -65,13 +65,15 @@ module_media() {
   cfg MEDIA_TZ "$TIMEZONE"
   cfg JELLYFIN_BIND "127.0.0.1"
   cfg JELLYFIN_DOMAIN ""
+  cfg NAVIDROME_BIND "127.0.0.1"
+  cfg NAVIDROME_DOMAIN ""
   cfg MEDIA_ROUTES ""
   cfg TUNNELS_DIR "/etc/serverforge/tunnels"
   cfg MEDIA_GLUETUN_IMAGE "$MEDIA_GLUETUN_IMAGE_DEFAULT"
 
   _svc_enabled() { [[ ",${MEDIA_SERVICES// /}," == *",$1,"* ]]; }
 
-  local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr "
+  local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr navidrome "
   local s d
   for s in ${MEDIA_SERVICES//,/ }; do
     [[ "$known" == *" $s "* ]] || die "unknown service in MEDIA_SERVICES: '$s' (known:$known)"
@@ -79,8 +81,10 @@ module_media() {
 
   # ---- where Jellyfin is published ----
   [[ -z "$JELLYFIN_DOMAIN" ]] || valid_hostname "$JELLYFIN_DOMAIN" || die "JELLYFIN_DOMAIN '$JELLYFIN_DOMAIN' is not a valid domain name"
-  local jf_ip
+  local jf_ip nd_ip
   jf_ip="$(publish_ip "$JELLYFIN_BIND")"
+  [[ -z "$NAVIDROME_DOMAIN" ]] || valid_hostname "$NAVIDROME_DOMAIN" || die "NAVIDROME_DOMAIN '$NAVIDROME_DOMAIN' is not a valid domain name"
+  nd_ip="$(publish_ip "$NAVIDROME_BIND")"
 
   # ---- routes: app -> tunnel ----
   local -A route=()
@@ -251,6 +255,20 @@ $(_net flaresolverr 8191 8191)
       LOG_LEVEL: info
       TZ: \"$MEDIA_TZ\"
 "; fi
+  if _svc_enabled navidrome; then compose+="  navidrome:
+    image: deluan/navidrome:latest
+    restart: unless-stopped
+    user: \"$uid:$gid\"
+$(_net navidrome 4533 4533 "$( [[ -z "$NAVIDROME_DOMAIN" ]] && echo "$nd_ip")")
+    environment:
+      TZ: \"$MEDIA_TZ\"
+      ND_SCANSCHEDULE: \"1h\"
+      ND_ENABLEINSIGHTSCOLLECTOR: \"false\"
+      ND_DEFAULTREPORTREALPATH: \"false\"
+    volumes:
+      - $MEDIA_CONFIG_ROOT/navidrome:/data
+      - $MEDIA_ROOT/music:/music:ro
+"; fi
   if _svc_enabled jellyseerr; then compose+="  jellyseerr:
     image: fallenbagel/jellyseerr:latest
     <<: *common
@@ -269,6 +287,9 @@ $(_net jellyseerr 5055 5055)
       jellyfin)
         port_list="\"127.0.0.1:8096:8096\""
         if [[ -z "$JELLYFIN_DOMAIN" && "$jf_ip" != 127.0.0.1 ]]; then port_list+=", \"$jf_ip:8096:8096\""; fi ;;
+      navidrome)
+        port_list="\"127.0.0.1:4533:4533\""
+        if [[ -z "$NAVIDROME_DOMAIN" && "$nd_ip" != 127.0.0.1 ]]; then port_list+=", \"$nd_ip:4533:4533\""; fi ;;
       sabnzbd) port_list="\"127.0.0.1:8085:8080\"" ;;
       *) cport="$(case "$app" in sonarr) echo 8989 ;; radarr) echo 7878 ;; lidarr) echo 8686 ;; prowlarr) echo 9696 ;;
                    bazarr) echo 6767 ;; qbittorrent) echo 8080 ;; flaresolverr) echo 8191 ;; jellyseerr) echo 5055 ;; esac)"
@@ -302,7 +323,7 @@ $(_net jellyseerr 5055 5055)
   if [[ "$DRY_RUN" != "1" ]]; then
     if docker compose -f "$stack_dir/compose.yaml" config -q 2>/dev/null; then
       docker compose -f "$stack_dir/compose.yaml" up -d --remove-orphans
-      ok "media stack running; UIs are bound to 127.0.0.1${JELLYFIN_DOMAIN:+, Jellyfin at https://$JELLYFIN_DOMAIN}$( [[ -z "$JELLYFIN_DOMAIN" && "$jf_ip" != 127.0.0.1 ]] && echo ", Jellyfin also at http://$jf_ip:8096")"
+      ok "media stack running; UIs are bound to 127.0.0.1${JELLYFIN_DOMAIN:+, Jellyfin at https://$JELLYFIN_DOMAIN}$( [[ -z "$JELLYFIN_DOMAIN" && "$jf_ip" != 127.0.0.1 ]] && echo ", Jellyfin also at http://$jf_ip:8096")$( _svc_enabled navidrome && [[ -z "$NAVIDROME_DOMAIN" && "$nd_ip" != 127.0.0.1 ]] && echo ", Navidrome also at http://$nd_ip:4533")"
     else
       warn "generated compose file failed validation: $stack_dir/compose.yaml"
       return 1
@@ -321,6 +342,16 @@ $JELLYFIN_DOMAIN {
 CADDY
   else
     caddy_site_remove jellyfin
+  fi
+  if _svc_enabled navidrome && [[ -n "$NAVIDROME_DOMAIN" ]]; then
+    caddy_site navidrome <<CADDY || return 1
+# managed by serverforge (media)
+$NAVIDROME_DOMAIN {
+	reverse_proxy 127.0.0.1:4533
+}
+CADDY
+  else
+    caddy_site_remove navidrome
   fi
   return 0
 }

@@ -39,7 +39,7 @@ _ml_port() {
   if [[ -n "${!v:-}" ]]; then printf '%s' "${!v}"; return 0; fi
   case "$1" in
     sonarr) echo 8989 ;; radarr) echo 7878 ;; lidarr) echo 8686 ;; prowlarr) echo 9696 ;;
-    qbittorrent) echo 8080 ;; sabnzbd) echo 8085 ;; jellyfin) echo 8096 ;; jellyseerr) echo 5055 ;;
+    qbittorrent) echo 8080 ;; sabnzbd) echo 8085 ;; jellyfin) echo 8096 ;; jellyseerr) echo 5055 ;; navidrome) echo 4533 ;;
     *) return 1 ;;
   esac
 }
@@ -48,7 +48,7 @@ _ml_port() {
 _ml_iport() {
   case "$1" in
     sonarr) echo 8989 ;; radarr) echo 7878 ;; lidarr) echo 8686 ;; prowlarr) echo 9696 ;;
-    qbittorrent) echo 8080 ;; sabnzbd) echo 8080 ;; flaresolverr) echo 8191 ;; jellyfin) echo 8096 ;;
+    qbittorrent) echo 8080 ;; sabnzbd) echo 8080 ;; flaresolverr) echo 8191 ;; jellyfin) echo 8096 ;; navidrome) echo 4533 ;;
     *) return 1 ;;
   esac
 }
@@ -715,6 +715,44 @@ _ml_jellyfin() {
   [[ $failed -eq 0 ]]
 }
 
+# Navidrome: the admin account (first start only) and, with Lidarr, its Subsonic connection so new
+# albums show up right after import instead of at the next scheduled scan.
+_ml_navidrome() {
+  local base body code out
+  base="http://$ML_HOST:$(_ml_port navidrome)"
+  _ml_wait "$base/app/" || { warn "Navidrome did not come up"; return 1; }
+  [[ -n "${ND_USER:-}" ]] || _ml_save ND_USER admin
+  [[ -n "${ND_PASS:-}" ]] || _ml_save ND_PASS "$(_ml_genpass)"
+  body="$(U="$ND_USER" P="$ND_PASS" jq -nc '{username: $ENV.U, password: $ENV.P}')"
+  out="$(mktemp)"
+  code="$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code}' --max-time 20 -H 'Content-Type: application/json' --data-binary @- "$base/auth/login" || true)"
+  if [[ "$code" == 200 ]]; then
+    log "Navidrome: stored login works"
+  else
+    code="$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code}' --max-time 20 -H 'Content-Type: application/json' --data-binary @- "$base/auth/createAdmin" || true)"
+    if [[ "$code" =~ ^2 ]]; then
+      ok "Navidrome: admin '$ND_USER' created"
+    else
+      rm -f "$out"
+      ML_SKIPPED+=("Navidrome already has an admin serverforge did not create: put ND_USER and ND_PASS (that admin) in $ML_DIR/credentials.env so Lidarr can tell it about new music")
+      return 0
+    fi
+  fi
+  rm -f "$out"
+  if _ml_has lidarr; then
+    local key lbase schema extra vals
+    key="$(_ml_key lidarr)" || return 1
+    lbase="$(_ml_arr_base lidarr)"
+    schema="$(_ml_api GET "$lbase/notification/schema" "$key")" || return 1
+    extra="$(jq -c '[.[] | select(.implementation == "Subsonic")][0] // {} | to_entries
+        | map(select(.key | test("^on(ReleaseImport|Upgrade|Rename|TrackRetag|.*Delete.*)$")))
+        | map({key: .key, value: true}) | from_entries' <<<"$schema")"
+    vals="$(U="$ND_USER" P="$ND_PASS" jq -nc --argjson port "$(_ml_iport navidrome)" \
+      '{host: "navidrome", port: $port, useSsl: false, urlBase: "", username: $ENV.U, password: $ENV.P, notify: false, updateLibrary: true}')"
+    _ml_upsert "$lbase" "$key" notification impl:Subsonic "Navidrome" "$vals" "$extra" || return 1
+  fi
+}
+
 # Jellyfin hardware transcoding, from what the gpu module found (gpu.json): Intel QuickSync or VA-API,
 # exactly the codecs the GPU decodes and encodes, low-power encoders where the HuC can run.
 # Only fields this Jellyfin version has are changed (JELLYFIN_HW_ACCEL=no leaves it alone).
@@ -823,6 +861,7 @@ module_medialink() {
   done
   if _ml_has prowlarr && [[ -n "${ML_KEY[prowlarr]:-}" ]]; then _ml_step prowlarr _ml_prowlarr; fi
   _ml_has jellyfin && _ml_step jellyfin _ml_jellyfin
+  _ml_has navidrome && _ml_step navidrome _ml_navidrome
   for app in sonarr radarr lidarr prowlarr; do
     [[ -n "${ML_KEY[$app]:-}" ]] && _ml_step "$app login" _ml_arr_auth "$app"
   done

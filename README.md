@@ -75,7 +75,7 @@ Details:
 | `nas`      | Samba shares (optional NFS), reachable from your LAN and VPN only; your own shares go in `/etc/samba/smb.local.conf` |
 | `caddy`    | Caddy reverse proxy with automatic HTTPS (starter Caddyfile, never overwrites your edits) |
 | `medialib` | a catalog of every movie, episode and track (SQLite), independent of Jellyfin, updated on every download, see below |
-| `media`    | compose stack: Jellyfin, Sonarr, Radarr, Prowlarr, qBittorrent, SABnzbd (+ Lidarr, Bazarr, Jellyseerr, FlareSolverr) |
+| `media`    | compose stack: Jellyfin, Sonarr, Radarr, Prowlarr, qBittorrent, SABnzbd (+ Lidarr, Navidrome, Bazarr, Jellyseerr, FlareSolverr); Jellyfin/Navidrome on the LAN, VPN tunnels per app |
 | `medialink`| wires that stack together through the apps' APIs and collects your indexer/usenet details, see below |
 | `iptv`     | "cable TV" channels from your library (Tunarr, or ErsatzTV) in Jellyfin Live TV, see below |
 | `cloud`    | your own Google Drive / Microsoft 365: Nextcloud (files, sync, calendar, contacts, tasks, notes) + Collabora office, see below |
@@ -230,6 +230,10 @@ has a GPU.
   address too (`http://<server>:8096`), so TVs, phones and the Jellyfin apps at home can use it. The
   other apps stay on localhost. `JELLYFIN_DOMAIN="watch.example.com"` (with the `caddy` module)
   publishes it over HTTPS for use away from home.
+- **Music on your phone**: add `navidrome` (and `lidarr`) to `MEDIA_SERVICES`. Navidrome streams
+  `MEDIA_ROOT/music` to Subsonic apps (Symfonium, Feishin, Substreamer, DSub, play:Sub);
+  `medialink` creates its admin and gives Lidarr a Subsonic connection, so new albums appear right
+  after import. `NAVIDROME_BIND="lan"` / `NAVIDROME_DOMAIN` work like Jellyfin's.
 - **VPN tunnels per app**: `MEDIA_ROUTES="qbittorrent=proton"` sends qBittorrent's traffic through
   the tunnel `proton`; apps not listed go out directly. Each tunnel is a
   [gluetun](https://github.com/qdm12/gluetun) container (pinned version) configured by

@@ -288,7 +288,7 @@ _w_role_questions() {
     local svc="jellyfin,sonarr,radarr,prowlarr"
     _w_yes "Download torrents (qBittorrent)" "$(_w_svc_def qbittorrent y)" && svc+=",qbittorrent"
     _w_yes "Download from usenet (SABnzbd; needs a usenet provider)" "$(_w_svc_def sabnzbd y)" && svc+=",sabnzbd"
-    _w_yes "Music too (Lidarr)" "$(_w_svc_def lidarr n)" && svc+=",lidarr"
+    _w_yes "Music too (Lidarr finds it, Navidrome plays it on your phone)" "$(_w_svc_def lidarr n)" && svc+=",lidarr,navidrome"
     _w_yes "Subtitles (Bazarr)" "$(_w_svc_def bazarr n)" && svc+=",bazarr"
     _w_yes "Request page for the family (Jellyseerr)" "$(_w_svc_def jellyseerr n)" && svc+=",jellyseerr"
     _w_yes "Cloudflare-protected indexers (FlareSolverr)" "$(_w_svc_def flaresolverr n)" && svc+=",flaresolverr"

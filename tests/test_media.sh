@@ -94,6 +94,18 @@ echo "== a routed Jellyfin keeps its LAN address (published by the tunnel)"
 run_media MEDIA_ROUTES="jellyfin=proton" JELLYFIN_BIND=192.168.1.20 >/dev/null 2>&1 || bad "routed jellyfin run failed"
 grep -q 'ports: \["127.0.0.1:8096:8096", "192.168.1.20:8096:8096"\]' <<<"$(svc tunnel-proton)" && ok "tunnel publishes both addresses" || bad "routed jellyfin ports: $(svc tunnel-proton | grep ports)"
 
+echo "== Navidrome (music for phones)"
+run_media MEDIA_SERVICES="jellyfin,lidarr,navidrome" NAVIDROME_BIND=192.168.1.20 >"$T/nd.log" 2>&1 || { bad "navidrome run failed"; tail "$T/nd.log"; }
+n="$(svc navidrome)"
+grep -q "user: \"$(id -u):$(id -g)\"" <<<"$n" && grep -q "      - $T/media/music:/music:ro" <<<"$n" && ok "runs as the media user, music read-only" || bad "navidrome: $n"
+grep -q 'ports: \["127.0.0.1:4533:4533", "192.168.1.20:4533:4533"\]' <<<"$n" && ok "on localhost and the LAN address" || bad "navidrome ports"
+grep -q 'ND_ENABLEINSIGHTSCOLLECTOR: "false"' <<<"$n" && ok "usage statistics to the Navidrome project off" || bad "insights collector"
+validate "with Navidrome"
+run_media MEDIA_SERVICES="jellyfin,navidrome" NAVIDROME_DOMAIN=music.example.com >/dev/null 2>&1
+grep -q '^music.example.com {' "$T/caddy/conf.d/navidrome.caddy" 2>/dev/null && grep -q 'reverse_proxy 127.0.0.1:4533' "$T/caddy/conf.d/navidrome.caddy" && ok "NAVIDROME_DOMAIN: Caddy site" || bad "navidrome caddy"
+run_media >/dev/null 2>&1
+[[ ! -e "$T/caddy/conf.d/navidrome.caddy" ]] && ok "site removed with Navidrome" || bad "stale navidrome site"
+
 echo "== medialib installed: the *arr apps get its hook"
 mkdir -p "$T/appdata/medialib" && printf '#!/bin/sh\n' >"$T/appdata/medialib/hook.sh"
 run_media >/dev/null 2>&1 || bad "run with medialib failed"
