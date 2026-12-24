@@ -33,10 +33,10 @@ run_test() { # name script [system]
 
 echo "=== lint"
 start=$SECONDS lint_ok=1
-for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health; do bash -n "$f" || lint_ok=0; done
+for f in setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links; do bash -n "$f" || lint_ok=0; done
 if command -v zsh >/dev/null; then zsh -n anvil/anvil.zsh-theme || lint_ok=0; fi
 if command -v shellcheck >/dev/null; then
-  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health || lint_ok=0
+  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh tests/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links || lint_ok=0
 else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
@@ -52,6 +52,7 @@ run_test "ssh lockout guards"   tests/test_ssh.sh
 run_test "wireguard clients"    tests/test_vpn.sh
 run_test "backup (restic)"      tests/test_backup.sh
 run_test "dockerui (portainer)" tests/test_dockerui.sh
+run_test "links (connections)"  tests/test_links.sh
 run_test "notify + health"      tests/test_notify.sh
 run_test "gpu (intel/amd)"      tests/test_gpu.sh
 run_test "media (compose, routes)" tests/test_media.sh

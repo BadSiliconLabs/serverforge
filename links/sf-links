@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# sf-links - serverforge's connection manager: named network links, per-app reachability, and replies
+# that leave through the connection the request came in on.
+#
+#   sf-links apply     set everything up for the links as they are now
+#   sf-links watch     apply, then again whenever an address or route changes (the systemd service)
+#   sf-links status    what each link is, where apps can be reached, how replies are routed
+#   sf-links down      remove everything sf-links added (rules, routing tables, firewall chains)
+#
+# Settings: /etc/serverforge/links/links.env (written by the links module):
+#   LINKS="lan=wlan0 wan=eth0"            name=interface, in order (link n uses table 200+n, mark n)
+#   EXPOSE="jellyfin=8096:lan,wan navidrome=4533:lan"   app=host-port:links (Docker-published ports)
+#
+# What it does, per link n:
+#   - routing table 200+n: the link's subnet and its default gateway;
+#   - "from <link address> lookup 200+n": traffic from that address leaves through that link;
+#   - new incoming connections on the link get connection mark n (low byte only: other tools, such as
+#     Tailscale, use other bits), and every packet of the connection carries it, so replies (from the
+#     host or from a container) "fwmark n lookup 200+n" go back out the same link;
+#   - the main routing table is never touched, and an empty table falls through to it.
+# Per exposed app: in DOCKER-USER (Docker's published ports bypass ufw), new connections to its host
+# port are accepted only when they arrive on one of its links.
+# SF_LINKS_ENV moves the settings; SF_LINKS_DRY=1 prints the commands instead of running them (tests).
+set -uo pipefail
+
+ENV_FILE="${SF_LINKS_ENV:-/etc/serverforge/links/links.env}"
+LINKS="" EXPOSE=""
+# shellcheck disable=SC1090
+[[ -r "$ENV_FILE" ]] && . "$ENV_FILE"
+TABLE_BASE=200 PREF_FROM=10100 PREF_MARK=10200
+
+x() { if [[ "${SF_LINKS_DRY:-0}" == 1 ]]; then echo "$*"; else "$@"; fi; }
+q() { if [[ "${SF_LINKS_DRY:-0}" == 1 ]]; then echo "$*"; else "$@" 2>/dev/null; fi; }   # allowed to fail
+say() { printf 'sf-links: %s\n' "$*"; }
+
+# link_info IFACE : "address/prefix gateway" (gateway "-" when the link has none)
+link_info() {
+  local cidr gw
+  cidr="$(ip -4 -o addr show dev "$1" scope global 2>/dev/null | awk '{print $4; exit}')"
+  gw="$(ip -4 route show default dev "$1" 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "via") { print $(i + 1); exit }}')"
+  [[ -n "$gw" ]] || gw="$(ip -4 route show table all default dev "$1" 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "via") { print $(i + 1); exit }}')"
+  printf '%s %s' "${cidr:--}" "${gw:--}"
+}
+
+network_of() { python3 -c 'import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]).network)' "$1" 2>/dev/null; }
+
+apply_routing() {
+  local n=0 pair name dev cidr gw ip net table
+  # forget our old rules first (addresses may have changed)
+  while read -r pref; do q ip rule del pref "$pref"; done < <(ip rule show 2>/dev/null | awk -F: -v a=$PREF_FROM -v b=$((PREF_MARK + 99)) '$1 >= a && $1 <= b {print $1}')
+  for pair in $LINKS; do
+    n=$((n + 1)); name="${pair%%=*}" dev="${pair#*=}" table=$((TABLE_BASE + n))
+    if ! ip link show dev "$dev" >/dev/null 2>&1; then say "link $name: interface $dev is not there (yet)"; continue; fi
+    read -r cidr gw <<<"$(link_info "$dev")"
+    q ip route flush table "$table"
+    if [[ "$cidr" == "-" ]]; then say "link $name ($dev): no IPv4 address yet"; continue; fi
+    ip="${cidr%/*}"; net="$(network_of "$cidr")"
+    x ip route replace "$net" dev "$dev" src "$ip" table "$table"
+    [[ "$gw" != "-" ]] && x ip route replace default via "$gw" dev "$dev" table "$table"
+    q ip rule del pref $((PREF_FROM + n)); q ip rule del pref $((PREF_MARK + n))
+    x ip rule add pref $((PREF_FROM + n)) from "$ip" lookup "$table"
+    x ip rule add pref $((PREF_MARK + n)) fwmark "$n/0xff" lookup "$table"
+  done
+}
+
+apply_marks() {
+  local n=0 pair dev
+  q iptables -t mangle -N SF-LINKS
+  q iptables -t mangle -N SF-LINKS-OUT
+  x iptables -t mangle -F SF-LINKS
+  x iptables -t mangle -F SF-LINKS-OUT
+  for pair in $LINKS; do
+    n=$((n + 1)); dev="${pair#*=}"
+    # a new connection arriving on link n is marked n (only if nothing marked it yet)
+    x iptables -t mangle -A SF-LINKS -i "$dev" -m conntrack --ctstate NEW -m connmark --mark 0/0xff -j CONNMARK --set-xmark "$n/0xff"
+  done
+  # packets arriving FROM a link are requests: they route normally (to the host or into a container).
+  # A link's table has a default route, and it would send them straight back out.
+  for pair in $LINKS; do x iptables -t mangle -A SF-LINKS -i "${pair#*=}" -j RETURN; done
+  # the rest (replies from containers) carry their connection's mark and find their link's table
+  x iptables -t mangle -A SF-LINKS -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
+  # the host's own replies (SSH, Caddy, ...) likewise
+  x iptables -t mangle -A SF-LINKS-OUT -j CONNMARK --restore-mark --nfmask 0xff --ctmask 0xff
+  one_jump mangle PREROUTING SF-LINKS
+  one_jump mangle OUTPUT SF-LINKS-OUT
+}
+
+# one_jump TABLE CHAIN TARGET : exactly one jump from CHAIN to TARGET, first in the chain
+one_jump() {
+  local n
+  n="$(iptables -t "$1" -S "$2" 2>/dev/null | grep -c -- "-j $3\$")" || n=0
+  if [[ "$n" -eq 0 ]]; then x iptables -t "$1" -I "$2" 1 -j "$3"; fi
+  while [[ "$n" -gt 1 ]]; do x iptables -t "$1" -D "$2" -j "$3"; n=$((n - 1)); done
+}
+
+apply_expose() {
+  local item app rest port links l dev pair C=SF-EXPOSE-NEW
+  # DOCKER-USER: created here when Docker has not started yet; Docker keeps what it finds in it
+  q iptables -N DOCKER-USER
+  # build the new rules beside the old ones and switch over, so the ports are never unfiltered
+  q iptables -F "$C"; q iptables -X "$C"
+  x iptables -N "$C"
+  for item in $EXPOSE; do
+    app="${item%%=*}" rest="${item#*=}" port="${rest%%:*}" links="${rest#*:}"
+    for l in ${links//,/ }; do
+      dev=""
+      for pair in $LINKS; do [[ "${pair%%=*}" == "$l" ]] && dev="${pair#*=}"; done
+      [[ -n "$dev" ]] || { say "$app: unknown link '$l'"; continue; }
+      x iptables -A "$C" -p tcp -m conntrack --ctorigdstport "$port" --ctdir ORIGINAL -i "$dev" -j RETURN
+    done
+    # anything else that reaches the published port (other links, other networks) is dropped
+    x iptables -A "$C" -p tcp -m conntrack --ctorigdstport "$port" --ctdir ORIGINAL -m conntrack --ctstate NEW -j DROP
+  done
+  x iptables -I DOCKER-USER 1 -j "$C"
+  while iptables -C DOCKER-USER -j SF-EXPOSE 2>/dev/null; do x iptables -D DOCKER-USER -j SF-EXPOSE; done
+  q iptables -F SF-EXPOSE; q iptables -X SF-EXPOSE
+  x iptables -E "$C" SF-EXPOSE
+}
+
+apply() {
+  [[ -n "$LINKS" ]] || { say "no links configured ($ENV_FILE)"; return 0; }
+  apply_routing
+  apply_marks
+  apply_expose
+}
+
+down() {
+  local n=0 pair
+  while read -r pref; do q ip rule del pref "$pref"; done < <(ip rule show 2>/dev/null | awk -F: -v a=$PREF_FROM -v b=$((PREF_MARK + 99)) '$1 >= a && $1 <= b {print $1}')
+  for pair in $LINKS; do n=$((n + 1)); q ip route flush table $((TABLE_BASE + n)); done
+  q iptables -t mangle -D PREROUTING -j SF-LINKS; q iptables -t mangle -D OUTPUT -j SF-LINKS-OUT
+  q iptables -t mangle -F SF-LINKS; q iptables -t mangle -X SF-LINKS
+  q iptables -t mangle -F SF-LINKS-OUT; q iptables -t mangle -X SF-LINKS-OUT
+  q iptables -D DOCKER-USER -j SF-EXPOSE; q iptables -F SF-EXPOSE; q iptables -X SF-EXPOSE
+  say "removed"
+}
+
+status() {
+  local n=0 pair name dev cidr gw item app rest
+  if [[ -z "$LINKS" ]]; then echo "no links configured"; return 0; fi
+  for pair in $LINKS; do
+    n=$((n + 1)); name="${pair%%=*}" dev="${pair#*=}"
+    read -r cidr gw <<<"$(link_info "$dev")"
+    printf '%-6s %-10s address %-18s gateway %-15s table %s, mark %s\n' "$name" "$dev" "$cidr" "$gw" $((TABLE_BASE + n)) "$n"
+    if [[ "$cidr" != "-" ]]; then
+      printf '       replies on %s leave via: %s\n' "$name" "$(ip route get 1.1.1.1 mark "$n" 2>/dev/null | head -n1 | sed 's/ uid.*//')"
+    fi
+  done
+  for item in $EXPOSE; do
+    app="${item%%=*}" rest="${item#*=}"
+    printf '%-10s port %-6s reachable on: %s\n' "$app" "${rest%%:*}" "${rest#*:}"
+  done
+}
+
+# signature : the links as they are now (routing is redone only when this changes)
+signature() {
+  local pair out=""
+  for pair in $LINKS; do out+="${pair}:$(link_info "${pair#*=}" | tr ' ' ':') "; done
+  printf '%s' "$out"
+}
+
+watch() {
+  [[ -n "$LINKS" ]] || { say "no links configured ($ENV_FILE)"; exit 0; }
+  local last="" sig
+  while true; do
+    sig="$(signature)"
+    lock
+    if [[ "$sig" != "$last" ]]; then
+      apply_routing; last="$sig"; say "links now: $sig"
+    fi
+    # firewall rules every round (cheap, no gap): Docker or someone else may have removed them
+    apply_marks; apply_expose
+    exec 8>&-
+    # wait for an address/route change (then let it settle), or a minute
+    if timeout 60 ip monitor address route 2>/dev/null | head -n1 >/dev/null; then sleep 3; fi
+  done
+}
+
+# one run at a time (the service and a manual "apply" would trip over each other)
+lock() {
+  [[ "${SF_LINKS_DRY:-0}" == 1 ]] && return 0
+  exec 8>"${SF_LINKS_LOCK:-/run/sf-links.lock}" 2>/dev/null || return 0
+  flock -w 30 8 || say "another sf-links is busy; going ahead anyway"
+}
+
+case "${1:-status}" in
+  apply) lock; apply ;;
+  watch) watch ;;
+  status) status ;;
+  down) lock; down ;;
+  -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "usage: sf-links apply|watch|status|down" >&2; exit 2 ;;
+esac

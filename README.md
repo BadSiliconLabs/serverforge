@@ -62,6 +62,7 @@ Details:
 | `user`     | admin user with sudo and your SSH key (each key checked with `ssh-keygen` before install) |
 | `ssh`      | hardened sshd drop-in, validated with `sshd -t`; lockout guards, see below |
 | `firewall` | ufw (Debian) or firewalld (RHEL); default deny in, SSH allowed first |
+| `links`    | the connection manager: name your network connections, choose which apps answer on which, replies leave the way they came in, see below |
 | `fail2ban` | SSH brute-force protection using the systemd journal and your firewall backend |
 | `updates`  | upgrades now + unattended security updates, optional auto-reboot |
 | `sysctl`   | network/kernel hardening, BBR, inotify limits, 1G swapfile on small hosts with no swap |
@@ -176,6 +177,32 @@ __-/``                            __|   Forged by  serverforge 1.4.1, last run 2
                                         Containers 9 running
                                         Support    help@example.com
 ```
+
+## Several connections (`links`)
+
+For a server with more than one way in (Wi-Fi at home and a wired public line, two ISPs, a LAN and a
+DMZ): name the connections once, then say which apps answer on which.
+
+```
+NET_LINKS="lan=wlan0 wan=eth0"
+EXPOSE_jellyfin="lan wan"      # at home over Wi-Fi, and for the world on the wired line
+EXPOSE_navidrome="lan"         # music only at home
+MEDIA_ROUTES="qbittorrent=proton"   # and qBittorrent's own traffic through a VPN tunnel
+```
+
+- **Per-app reachability**: an exposed app is published on all IPv4 addresses (IPv6 stays off) and
+  `sf-links` accepts new connections to it only from its links, in Docker's `DOCKER-USER` chain
+  (Docker's published ports go around ufw). The filter is in place before Docker starts, rules are
+  swapped without an unfiltered moment, and `media` refuses to publish an app on all addresses if
+  the filter for it is not configured.
+- **Replies leave the way they came in**: each link gets its own routing table; new connections are
+  marked with the link they arrived on (low byte of the mark only, so Tailscale and others are not
+  disturbed) and their replies, from containers or from the host, use that link's table. Without
+  this, a request on the wired line answered over the Wi-Fi's default route never arrives.
+- **Follows the network**: the `sf-links` service redoes the routing when an address or route changes
+  (DHCP) and checks the firewall rules every minute. The main routing table is never touched; an
+  empty link table falls through to it. `sudo sf-links status` shows it all; `NET_LINKS=""` removes it.
+- Tested on a VM with two network cards: Jellyfin on one link only, then both; SSH unaffected.
 
 ## Alerts (`notify`)
 
@@ -533,6 +560,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_vpn.sh` | WireGuard clients: addresses, NAT endpoint, AllowedIPs, idempotency, no private key in the output |
 | `test_backup.sh` | real restic: awkward passwords, missing paths, password never rotated, no silent re-init, migration from the old format |
 | `test_dockerui.sh` | Portainer admin init against a mock (including the 5-minute lock-out retry) |
+| `test_links.sh` | sf-links against a two-link machine (tables, rules, marks, per-app filters and their order, no main-table changes), the module (validation, removal), media publishing exposed apps only with the filter in place |
 | `test_notify.sh` | sf-notify (every channel, no secret on a command line, exit codes), sf-health (each check, one alert per problem, resolved messages, the digest), the module (msmtp, timers, the test message, a broken channel) |
 | `test_gpu.sh` | GPU detection on a fake sysfs, GuC/HuC on and off, the reboot until it takes effect, AMD, failures, dry run; the Arc `vainfo` output comes from a real Intel Arrow Lake iGPU |
 | `test_medialib.sh` | the catalog on real tiny media files made with ffmpeg (codecs, 10-bit, languages, tags, external subtitles), incremental scans, *arr events through the inbox, search, missing subtitles, CSV, the API, the module and the real hook script |

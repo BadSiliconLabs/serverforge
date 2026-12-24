@@ -86,6 +86,18 @@ module_media() {
   [[ -z "$NAVIDROME_DOMAIN" ]] || valid_hostname "$NAVIDROME_DOMAIN" || die "NAVIDROME_DOMAIN '$NAVIDROME_DOMAIN' is not a valid domain name"
   nd_ip="$(publish_ip "$NAVIDROME_BIND")"
 
+  # ---- EXPOSE_<app> (links module): published on all IPv4 addresses, filtered per link by sf-links.
+  # Only when the links module has the filter in place for that app; never open without it.
+  local links_env="${MEDIA_LINKS_ENV:-/etc/serverforge/links/links.env}" exposed=" " var a
+  for var in $(compgen -v EXPOSE_ || true); do
+    a="${var#EXPOSE_}"
+    [[ -n "${!var}" ]] && _svc_enabled "$a" || continue
+    # shellcheck disable=SC1090
+    ( set +u; . "$links_env" 2>/dev/null && [[ " ${EXPOSE:-} " == *" $a="* ]] ) \
+      || die "$var is set, but the links module has not set up its filter: add 'links' to MODULES (it runs before media) and NET_LINKS"
+    exposed+="$a "
+  done
+
   # ---- routes: app -> tunnel ----
   local -A route=()
   local -A tun_ports=() tun_alias=()
@@ -155,6 +167,8 @@ module_media() {
     local a="$1" hp="$2" cp="$3" ip="${4:-}" p
     p="\"127.0.0.1:$hp:$cp\""
     [[ -n "$ip" && "$ip" != 127.0.0.1 ]] && p+=", \"$ip:$hp:$cp\""
+    # exposed through the links module: every IPv4 address (IPv6 stays off), sf-links filters per link
+    [[ "$exposed" == *" $a "* ]] && p="\"0.0.0.0:$hp:$cp\""
     if [[ -n "${route[$a]:-}" ]]; then
       printf '    network_mode: "service:tunnel-%s"\n    depends_on:\n      tunnel-%s:\n        condition: service_healthy\n        restart: true' "${route[$a]}" "${route[$a]}"
     else
@@ -295,6 +309,10 @@ $(_net jellyseerr 5055 5055)
                    bazarr) echo 6767 ;; qbittorrent) echo 8080 ;; flaresolverr) echo 8191 ;; jellyseerr) echo 5055 ;; esac)"
          port_list="\"127.0.0.1:$cport:$cport\"" ;;
     esac
+    if [[ "$exposed" == *" $app "* ]]; then
+      local first="${port_list%%,*}"; first="${first#\"127.0.0.1:}"
+      port_list="\"0.0.0.0:$first"
+    fi
     tun_ports[$tun]+="${tun_ports[$tun]:+, }$port_list"
     tun_alias[$tun]+="${tun_alias[$tun]:+, }$app"
   done

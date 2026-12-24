@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### New: the connection manager
+- `links` module + `sf-links` service: named connections (`NET_LINKS="lan=wlan0 wan=eth0"`),
+  `EXPOSE_<app>="lan wan"` per app (filtered per interface in DOCKER-USER, in place before Docker,
+  swapped atomically), and return routing (a table per link, connection marks) so replies leave
+  through the connection the request came in on. Follows DHCP changes; main table untouched.
+- Tested on a VM with two network cards; the test found that restoring the mark on incoming requests
+  sent them back out through the link's default route instead of into the container (fixed).
+
 ### New: Navidrome
 - `navidrome` in `MEDIA_SERVICES`: music for Subsonic apps, music folder read-only, running as the
   media user; `NAVIDROME_BIND` / `NAVIDROME_DOMAIN`. `medialink` creates the admin and connects

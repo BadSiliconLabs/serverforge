@@ -54,14 +54,15 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## Networking: the connection manager
 
-- [ ] Named host connections: `NET_LINKS="lan=wlan0 wan=eth0"`, used instead of interface names or
+- [x] Named host connections: `NET_LINKS="lan=wlan0 wan=eth0"`, used instead of interface names or
       addresses (DHCP can change them).
-- [ ] Per-app ingress: `EXPOSE_jellyfin="lan wan"`, enforced per interface in the DOCKER-USER chain
+- [x] Per-app ingress: `EXPOSE_jellyfin="lan wan"`, enforced per interface in the DOCKER-USER chain
       (Docker bypasses ufw), so it survives address changes.
-- [ ] Multi-uplink return routing: replies leave through the connection the request came in on
+- [x] Multi-uplink return routing: replies leave through the connection the request came in on
       (connmark + `ip rule fwmark` + a routing table per link).
 - [ ] Per-app egress through a host connection (`MEDIA_ROUTES="sonarr=link:wan"`), next to `app=<tunnel>`.
-- [ ] A `connections` view: links, addresses, which apps listen and route where (CLI + dashboard).
+- [x] A `connections` view: links, addresses, which apps listen and route where (`sf-links status`).
+- [ ] The connections view in the dashboard.
 - [ ] VPN port forwarding (ProtonVPN/PIA via gluetun) kept in sync with qBittorrent's listening port.
 - [ ] Tunnel health in the anvil screen and the dashboard (up/down, exit address, country).
 - [ ] Jellyfin client discovery on the LAN (UDP 7359) and DLNA when `JELLYFIN_BIND=lan`.

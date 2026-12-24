@@ -120,6 +120,19 @@ steps_anvil() {
   _s_emit "Anvil" "$body"
 }
 
+steps_links() {
+  local body=""
+  [[ -n "${NET_LINKS:-}" ]] || { _s_emit "Connections" ""; return 0; }
+  body+="  - See the connections, where apps answer and how replies are routed:  sudo sf-links status
+"
+  if [[ " $NET_LINKS " == *" wan="* || -n "$(compgen -v EXPOSE_ 2>/dev/null)" ]]; then
+    body+="  - An app exposed on a public connection also needs the port forwarded on that line's router
+    (if it is behind one), and ideally HTTPS (JELLYFIN_DOMAIN with the caddy module) instead of plain HTTP.
+"
+  fi
+  _s_emit "Connections" "$body"
+}
+
 steps_notify() {
   local body="" ch=""
   [[ -n "${NOTIFY_NTFY_URL:-}" ]] && ch+=" ntfy"
