@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0: the media catalog (wanted, known, franchises, Seerr both ways), a new dashboard
 
 ### Changed
 - The dashboard, redone for phones and desktops: four views (Overview, Media, Apps, System) with a
