@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0: CrowdSec, --remove, --rebuild (disaster recovery), Cloudflare Tunnel, VM end-to-end tests
 
 ### New
 - `cftunnel` module: Cloudflare Tunnel, apps reachable from the internet without opening a port (works
