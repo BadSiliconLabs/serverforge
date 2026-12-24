@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0: two-factor SSH, drift detection, Forgejo, dynamic DNS, Bazarr wiring
 
 ### New
 - `ddns` module: dynamic DNS with DuckDNS or Cloudflare (record created, then updated in place). The
