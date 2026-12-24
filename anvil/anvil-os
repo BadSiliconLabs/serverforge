@@ -15,6 +15,12 @@
 # upgrade that puts the link back is undone by `apply` again (an apt hook and a systemd path unit
 # call it); the result always follows the current distribution version.
 #
+# The console banner (/etc/issue) belongs to base-files as a conffile, so it is not edited either (an
+# edited conffile means a question at the next release upgrade, and dpkg cannot divert conffiles).
+# Instead the getty units get a drop-in that shows /etc/anvil/issue, whose \S{PRETTY_NAME} follows
+# os-release. The drop-in is made from the distribution's own ExecStart (plus --issue-file) each time
+# `apply` runs, so a changed unit is picked up; `restore` removes it.
+#
 # ANVIL_ROOT (default empty) is a prefix for every path, for tests.
 set -Eeuo pipefail
 
@@ -84,7 +90,53 @@ render() {
   printf 'ANVIL_BASE_PRETTY_NAME=%s\n' "$(q "$pretty")"
 }
 
+GETTY_UNITS="getty@.service serial-getty@.service"
+ISSUE="$R/etc/anvil/issue"
+dropin() { printf '%s' "$R/etc/systemd/system/$1.d/anvil-issue.conf"; }
+reload_units() { [[ -n "$R" ]] || systemctl daemon-reload 2>/dev/null || true; }
+
+# the vendor ExecStart of a getty unit, or nothing
+vendor_exec() {
+  local f
+  for f in "$R/usr/lib/systemd/system/$1" "$R/lib/systemd/system/$1"; do
+    [[ -f "$f" ]] && { grep -m1 '^ExecStart=.*agetty' "$f" || true; return 0; }
+  done
+  return 0
+}
+
+issue_apply() {
+  local u line want changed=0 d
+  mkdir -p "${ISSUE%/*}"
+  # the original layout (name, tty, blank line), with the name from os-release
+  want="$(printf '%s \\n \\l\n' '\S{PRETTY_NAME}')"
+  if [[ "$(cat "$ISSUE" 2>/dev/null)" != "$want" ]]; then printf '%s\n\n' "$want" >"$ISSUE"; chmod 0644 "$ISSUE"; fi
+  for u in $GETTY_UNITS; do
+    line="$(vendor_exec "$u")"
+    [[ -n "$line" && "$line" != *--issue-file* && "$line" != *" -f "* ]] || continue
+    # ExecStart=-/sbin/agetty ARGS  ->  ExecStart=-/sbin/agetty --issue-file /etc/anvil/issue ARGS
+    line="$(sed -E 's#^(ExecStart=-?[^ ]*agetty)( |$)#\1 --issue-file /etc/anvil/issue\2#' <<<"$line")"
+    d="$(dropin "$u")"
+    want="$(printf '# managed by anvil-os: the console banner shows the Anvil name (undo: anvil-os restore)\n[Service]\nExecStart=\n%s' "$line")"
+    [[ "$(cat "$d" 2>/dev/null)" == "$want" ]] && continue
+    mkdir -p "${d%/*}"; printf '%s\n' "$want" >"$d"; changed=1
+  done
+  # new logins pick it up; nobody's open console is restarted
+  [[ $changed -eq 0 ]] || { reload_units; say "console banner: $(value "$ETC" PRETTY_NAME)"; }
+}
+
+issue_restore() {
+  local u d changed=0
+  for u in $GETTY_UNITS; do
+    d="$(dropin "$u")"
+    [[ -f "$d" ]] || continue
+    rm -f "$d"; rmdir "${d%/*}" 2>/dev/null || true; changed=1
+  done
+  rm -f "$ISSUE"
+  [[ $changed -eq 0 ]] || { reload_units; say "console banner: the distribution's /etc/issue again"; }
+}
+
 apply() {
+  issue_apply
   local src tmp
   src="$(source_file)"
   tmp="$(mktemp "$ETC.anvil.XXXXXX")"
@@ -100,6 +152,7 @@ apply() {
 }
 
 restore() {
+  issue_restore
   if ! ours "$ETC"; then say "not renamed: nothing to restore"; return 0; fi
   if [[ -f "$USR" ]] && ! ours "$USR"; then
     ln -sfn ../usr/lib/os-release "$ETC"
@@ -117,6 +170,7 @@ status() {
   else
     echo "not renamed: $(value "$ETC" PRETTY_NAME)"
   fi
+  if [[ -f "$(dropin getty@.service)" ]]; then echo "console banner: Anvil ($ISSUE)"; else echo "console banner: the distribution's"; fi
 }
 
 cmd="${1:-status}"; shift || true

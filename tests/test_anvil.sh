@@ -39,7 +39,7 @@ expect "mode 644"             "$(stat -c %a "$F")" 644
 before="$(md5sum <"$F")"; ino="$(stat -c %i "$F")"
 ANVIL_ROOT="$D" "$AOS" apply >/dev/null
 expect "second apply: no double 'Anvil', file not rewritten" "$(md5sum <"$F") $(stat -c %i "$F")" "$before $ino"
-expect "status" "$(ANVIL_ROOT="$D" "$AOS" status)" "renamed: Anvil Debian GNU/Linux 12 (bookworm)  (base: Debian GNU/Linux 12 (bookworm))"
+expect "status" "$(ANVIL_ROOT="$D" "$AOS" status | head -n 1)" "renamed: Anvil Debian GNU/Linux 12 (bookworm)  (base: Debian GNU/Linux 12 (bookworm))"
 # a release upgrade: base-files ships a new file and puts the link back
 debian12 | sed 's/12/13/g; s/bookworm/trixie/g' >"$D/usr/lib/os-release"; rm "$F"; ln -s ../usr/lib/os-release "$F"
 ANVIL_ROOT="$D" "$AOS" apply --quiet
@@ -47,6 +47,31 @@ expect "after an upgrade: renamed again, new version" "$(osval "$F" PRETTY_NAME)
 ANVIL_ROOT="$D" "$AOS" restore >/dev/null
 expect "restore puts the original link back" "$(readlink "$F")" "../usr/lib/os-release"
 expect "restored name" "$(osval "$F" PRETTY_NAME)" "Debian GNU/Linux 13 (trixie)"
+
+echo "== the console banner: getty drop-ins, /etc/issue (a base-files conffile) never touched"
+G="$T/getty"; mkdir -p "$G/etc" "$G/usr/lib" "$G/lib/systemd/system"
+debian12 >"$G/usr/lib/os-release"; ln -s ../usr/lib/os-release "$G/etc/os-release"
+printf 'Debian GNU/Linux 12 \\n \\l\n\n' >"$G/etc/issue"; cp "$G/etc/issue" "$T/issue.orig"
+printf '[Service]\nExecStart=-/sbin/agetty -o %s --noclear - $TERM\n' "'-p -- \\\\u'" >"$G/lib/systemd/system/getty@.service"
+printf '[Service]\nExecStart=-/sbin/agetty -o %s --keep-baud 115200,57600,38400,9600 - $TERM\n' "'-p -- \\\\u'" >"$G/lib/systemd/system/serial-getty@.service"
+ANVIL_ROOT="$G" "$AOS" apply >/dev/null
+GD="$G/etc/systemd/system/getty@.service.d/anvil-issue.conf"
+expect "getty: the distribution's command, plus our banner" "$(sed -n 4p "$GD")" "ExecStart=-/sbin/agetty --issue-file /etc/anvil/issue -o '-p -- \\\\u' --noclear - \$TERM"
+expect "getty: ExecStart reset first" "$(sed -n 2,3p "$GD" | tr '\n' ' ')" "[Service] ExecStart= "
+grep -q -- '--issue-file /etc/anvil/issue .*--keep-baud' "$G/etc/systemd/system/serial-getty@.service.d/anvil-issue.conf" && ok "serial console too" || bad "serial getty"
+expect "banner follows os-release (agetty \\S)" "$(head -n 1 "$G/etc/anvil/issue")" '\S{PRETTY_NAME} \n \l'
+cmp -s "$G/etc/issue" "$T/issue.orig" && ok "/etc/issue untouched (no conffile question at upgrades)" || bad "/etc/issue changed"
+before="$(md5sum <"$GD")"; ANVIL_ROOT="$G" "$AOS" apply --quiet
+expect "second apply: drop-in unchanged" "$(md5sum <"$GD")" "$before"
+sed -i 's/--noclear/--noclear --8bits/' "$G/lib/systemd/system/getty@.service"; ANVIL_ROOT="$G" "$AOS" apply --quiet
+grep -q -- '--noclear --8bits' "$GD" && ok "a changed distribution unit is followed" || bad "stale drop-in"
+expect "status names the banner" "$(ANVIL_ROOT="$G" "$AOS" status | tail -n 1)" "console banner: Anvil ($G/etc/anvil/issue)"
+ANVIL_ROOT="$G" "$AOS" restore >/dev/null
+[[ ! -e "$GD" && ! -d "$G/etc/systemd/system/getty@.service.d" && ! -e "$G/etc/anvil/issue" ]] && ok "restore removes the drop-ins and the banner" || bad "restore left files"
+if command -v agetty >/dev/null && grep -q -- --show-issue <<<"$(agetty --help 2>&1)"; then
+  ANVIL_ROOT="$G" "$AOS" apply >/dev/null
+  [[ "$(agetty --show-issue --issue-file "$G/etc/anvil/issue" 2>/dev/null | head -n 2 | tr -d '\n')" == *"$(. /etc/os-release; echo "$PRETTY_NAME")"* ]] && ok "agetty renders it with this system's name" || bad "agetty rendering"
+fi
 
 echo "== anvil-os on Ubuntu, and serverforge's own detection afterwards"
 U="$T/ubu"; mkdir -p "$U/etc" "$U/usr/lib"

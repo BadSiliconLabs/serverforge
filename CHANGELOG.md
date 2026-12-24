@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- The console login banner says "Anvil <distribution>" too, through getty drop-ins that show
+  `/etc/anvil/issue`; `/etc/issue` (a base-files conffile) is never edited.
 - `setup.sh --drift` (and `--drift --json`, the MCP tool `drift`): the managed files that were edited by
   hand or removed since serverforge wrote them. Real runs record each file's checksum; a module stops
   tracking files its config no longer asks for. sf-health alerts on drift (`NOTIFY_DRIFT`).

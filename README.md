@@ -151,9 +151,11 @@ Ubuntu becomes **Anvil Ubuntu**, Rocky becomes **Anvil Rocky Linux**, and its lo
   The distribution's own file (`/usr/lib/os-release`) is never edited. When a package upgrade puts it
   back, an apt hook (Debian family) and a systemd path unit (everywhere) name it Anvil again, with the
   new version. `sudo anvil-os status`, `sudo anvil-os restore`, or `ANVIL_OS_NAME="no"` to undo it.
-  On Debian/Ubuntu the console banner (`/etc/issue`) keeps the distribution's name: it is a package
-  config file, and changing it would hold back `base-files` security updates. On RHEL-family systems
-  it shows the Anvil name by itself.
+  The console login banner says the Anvil name too, without touching `/etc/issue` (a package config
+  file: editing it would mean a question at the next release upgrade). The getty units get a drop-in
+  that shows `/etc/anvil/issue`, whose name comes from os-release; it is rebuilt from the
+  distribution's own unit after package upgrades, and removed by `anvil-os restore`. Open consoles
+  are not restarted: the new banner shows at the next login prompt.
 - **The screen.** `anvil` prints an anvil logo next to the essentials: OS and the distribution it
   is based on, serverforge version and last run, kernel, machine, uptime, load, CPU, memory, disk,
   address, firewall/fail2ban/SSH state, running containers, anything that needs attention (a reboot,
