@@ -26,7 +26,9 @@ run_test() { # name script [system]
     if grep -q '^SKIP' "$log"; then record "$name" "skip" $((SECONDS - start)); else record "$name" "ok" $((SECONDS - start)); fi
   else
     record "$name" "FAIL" $((SECONDS - start))
-    tail -n 40 "$log" | sed 's/^/    /'
+    # every failed check first (they can be far up in a long log), then how it ended
+    grep -E '^ *FAIL' "$log" | sed 's/^/    /' || true
+    echo "    ..."; tail -n 40 "$log" | sed 's/^/    /'
   fi
   rm -f "$log"
 }

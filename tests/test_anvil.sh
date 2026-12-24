@@ -73,9 +73,11 @@ grep -q -- '--noclear --8bits' "$GD" && ok "a changed distribution unit is follo
 expect "status names the banner" "$(ANVIL_ROOT="$G" "$AOS" status | tail -n 1)" "console banner: Anvil ($G/etc/anvil/issue)"
 ANVIL_ROOT="$G" "$AOS" restore >/dev/null
 [[ ! -e "$GD" && ! -d "$G/etc/systemd/system/getty@.service.d" && ! -e "$G/etc/anvil/issue" ]] && ok "restore removes the drop-ins and the banner" || bad "restore left files"
-if command -v agetty >/dev/null && grep -q -- --show-issue <<<"$(agetty --help 2>&1)"; then
+# agetty --show-issue needs a terminal: give it one with script(1), where both exist
+if command -v agetty >/dev/null && command -v script >/dev/null && grep -q -- --show-issue <<<"$(agetty --help 2>&1)"; then
   ANVIL_ROOT="$G" "$AOS" apply >/dev/null
-  [[ "$(agetty --show-issue --issue-file "$G/etc/anvil/issue" 2>/dev/null | head -n 2 | tr -d '\n')" == *"$(. /etc/os-release; echo "$PRETTY_NAME")"* ]] && ok "agetty renders it with this system's name" || bad "agetty rendering"
+  shown="$(script -qc "agetty --show-issue --issue-file $G/etc/anvil/issue" /dev/null 2>/dev/null </dev/null | tr -d '\r\n')"
+  [[ "$shown" == *"$(. /etc/os-release; echo "$PRETTY_NAME")"* ]] && ok "agetty renders it with this system's name" || bad "agetty rendering: '$shown'"
 fi
 
 echo "== anvil-os on Ubuntu, and serverforge's own detection afterwards"

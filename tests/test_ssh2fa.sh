@@ -9,7 +9,7 @@ trap 'rm -rf "$T"' EXIT
 fail=0
 ok()  { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
-ME="$(id -un)"
+ME="sf2fa-user"   # never root: the module rightly skips root (it cannot use the code), so as root the test would prove nothing
 mkdir -p "$T/bin" "$T/ssh/sshd_config.d" "$T/sbin" "$T/home"
 printf '#!/bin/sh\nexit 0\n' >"$T/bin/dpkg"
 # stand-in for "runuser -u USER -- google-authenticator ... --secret=FILE": writes a secret file
