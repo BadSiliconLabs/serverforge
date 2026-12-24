@@ -161,6 +161,37 @@ expect "dashboard reads a fresh snapshot" "$R" "True"
 touch -d '10 minutes ago' "$T/docker.json"
 R="$(cd "$HERE/dashboard" && python3 -c 'import sys, app; print(app.docker_snapshot_read(sys.argv[1]))' "$T/docker.json")"
 expect "a stale snapshot counts as 'Docker unavailable'" "$R" "None"
+
+# VPN tunnels: asked inside the container through Docker's exec API (a fake Docker socket here)
+R="$(cd "$HERE/dashboard" && python3 - "$T/fake-docker.sock" <<'PY'
+import json, os, socketserver, sys, threading
+import app
+sock = sys.argv[1]
+calls = []
+class H(socketserver.StreamRequestHandler):
+    def handle(self):
+        line = self.rfile.readline().decode(); method, path = line.split()[:2]; n = 0
+        while True:
+            h = self.rfile.readline().decode().strip()
+            if not h: break
+            if h.lower().startswith("content-length:"): n = int(h.split(":")[1])
+        body = json.loads(self.rfile.read(n) or b"{}"); calls.append((method, path, body))
+        if path.endswith("/exec"):
+            out, code = json.dumps({"Id": "e1"}), "201 Created"
+        else:
+            out, code = '{"public_ip":"203.0.113.7","country":"Netherlands","city":"Amsterdam"}', "200 OK"
+        self.wfile.write(("HTTP/1.1 %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (code, len(out), out)).encode())
+srv = socketserver.UnixStreamServer(sock, H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+cs = [{"name": "media-tunnel-proton-1", "state": "running", "status": "Up 2 hours (healthy)", "image": "", "ports": []},
+      {"name": "media-tunnel-mullvad-1", "state": "exited", "status": "Exited (1) 5 minutes ago", "image": "", "ports": []},
+      {"name": "media-sonarr-1", "state": "running", "status": "Up 2 hours", "image": "", "ports": []}]
+t = app.tunnel_info(sock, cs)
+cmd = calls[0][2]["Cmd"]
+print(json.dumps(t, sort_keys=True), cmd[-1], len(calls))
+PY
+)"
+expect "tunnels: up with where it comes out; a stopped one is DOWN; other containers ignored" "$R" \
+  '[{"city": "Amsterdam", "country": "Netherlands", "name": "proton", "public_ip": "203.0.113.7", "status": "Up 2 hours (healthy)", "up": true}, {"name": "mullvad", "status": "Exited (1) 5 minutes ago", "up": false}] http://127.0.0.1:8000/v1/publicip/ip 2'
 rm -rf "$HERE/dashboard/__pycache__"
 
 if [[ $fail -eq 0 ]]; then echo "DASHBOARD TESTS PASSED"; else echo "DASHBOARD TESTS FAILED"; echo "--- server log"; tail -20 "$T/log"; exit 1; fi

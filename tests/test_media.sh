@@ -94,6 +94,9 @@ q="$(svc qbittorrent)"
 grep -q 'network_mode: "service:tunnel-proton"' <<<"$q" && ! grep -q 'ports:' <<<"$q" && ok "qbittorrent shares the tunnel's network, no ports of its own" || bad "qbittorrent: $q"
 grep -q 'condition: service_healthy' <<<"$q" && grep -q 'restart: true' <<<"$q" && ok "starts after the tunnel is up, restarts with it" || bad "depends_on"
 p="$(svc tunnel-proton)"
+A="$T/appdata/stack/gluetun-auth.toml"
+grep -q "$A:/gluetun/auth/config.toml:ro" <<<"$p" && grep -qx 'routes = \["GET /v1/publicip/ip", "GET /v1/vpn/status"\]' "$A" && grep -qx 'auth = "none"' "$A" \
+  && ok "gluetun control server: only the two read routes open (dashboard), nothing else" || bad "gluetun auth: $(cat "$A" 2>&1)"
 grep -q 'image: qmcgaw/gluetun:v' <<<"$p" && grep -q 'cap_add: \[NET_ADMIN\]' <<<"$p" && grep -q "env_file: \[\"$T/tunnels/proton.env\"\]" <<<"$p" && ok "tunnel: pinned gluetun, NET_ADMIN, its settings file" || bad "tunnel-proton: $p"
 grep -q 'ports: \["127.0.0.1:8080:8080"\]' <<<"$p" && grep -q 'aliases: \[qbittorrent\]' <<<"$p" && grep -q 'FIREWALL_INPUT_PORTS: "8080"' <<<"$p" \
   && ok "tunnel publishes qBittorrent's UI and answers to its name (the *arrs still reach qbittorrent:8080)" || bad "tunnel ports/alias: $p"

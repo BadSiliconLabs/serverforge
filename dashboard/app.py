@@ -31,7 +31,7 @@ import time
 from collections import deque
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -402,25 +402,73 @@ def docker_containers(sock_path):
     return sorted(out, key=lambda c: c["name"])
 
 
-def docker_snapshot_read(path, max_age=120):
-    """Container list written by --docker-snapshot; None when missing, stale or unreadable."""
+def docker_exec(sock_path, container, cmd, timeout=10.0):
+    """Output of CMD run in CONTAINER (Docker's exec API, with a TTY so the output is not multiplexed)."""
+    c = UnixHTTP(sock_path, timeout=timeout)
+    body = json.dumps({"AttachStdout": True, "AttachStderr": False, "Tty": True, "Cmd": cmd})
+    c.request("POST", "/containers/%s/exec" % quote(container), body, {"Content-Type": "application/json"})
+    r = c.getresponse()
+    if r.status != 201:
+        raise OSError("exec create: HTTP %d" % r.status)
+    exec_id = json.loads(r.read().decode())["Id"]
+    c.close()
+    c = UnixHTTP(sock_path, timeout=timeout)
+    c.request("POST", "/exec/%s/start" % exec_id, json.dumps({"Detach": False, "Tty": True}), {"Content-Type": "application/json"})
+    r = c.getresponse()
+    if r.status != 200:
+        raise OSError("exec start: HTTP %d" % r.status)
+    out = r.read(65536).decode(errors="replace")
+    c.close()
+    return out
+
+
+def tunnel_info(sock_path, containers):
+    """The media VPN tunnels: up or down, and where they come out (gluetun's control server, which is
+    not published: asked from inside the tunnel container)."""
+    out = []
+    for c in containers or []:
+        m = re.match(r"^media-tunnel-(.+?)(-\d+)?$", c["name"])
+        if not m:
+            continue
+        t = {"name": m.group(1), "up": c["state"] == "running" and "(healthy)" in c["status"], "status": c["status"]}
+        if c["state"] == "running":
+            try:
+                raw = docker_exec(sock_path, c["name"], ["wget", "-qO-", "-T", "5", "http://127.0.0.1:8000/v1/publicip/ip"])
+                ip = json.loads(raw[raw.find("{"):]) if "{" in raw else {}
+                t.update({k: ip.get(k, "") for k in ("public_ip", "country", "city")})
+            except (OSError, ValueError, KeyError, http.client.HTTPException):
+                pass
+        out.append(t)
+    return out
+
+
+def docker_snapshot_read(path, max_age=120, key="containers"):
+    """What --docker-snapshot wrote (the container list, or the tunnels); None when missing, stale or unreadable."""
     try:
         if time.time() - os.stat(path).st_mtime > max_age:
             return None
         with open(path) as f:
-            return json.load(f).get("containers")
+            return json.load(f).get(key)
     except (OSError, ValueError, AttributeError):
         return None
 
 
+TUNNEL_EVERY = 300   # seconds between asking the tunnels where they come out
+
+
 def docker_snapshot_loop(sock_path, out, interval):
     """Runs as its own (root, sandboxed) service: the only code that talks to the Docker socket."""
+    tunnels, tunnels_at, seen = None, 0.0, None
     while True:
         data = docker_containers(sock_path)
+        # the tunnels every few minutes, and at once when one starts, stops or changes health
+        now_seen = sorted((c["name"], c["state"], "(healthy)" in c["status"]) for c in data or [] if c["name"].startswith("media-tunnel-"))
+        if time.time() - tunnels_at > TUNNEL_EVERY or now_seen != seen:
+            tunnels, tunnels_at, seen = tunnel_info(sock_path, data), time.time(), now_seen
         tmp = out + ".tmp"
         try:
             with open(tmp, "w") as f:
-                json.dump({"time": time.time(), "containers": data}, f)
+                json.dump({"time": time.time(), "containers": data, "tunnels": tunnels}, f)
             os.replace(tmp, out)
         except OSError as e:
             print("cannot write %s: %s" % (out, e), file=sys.stderr, flush=True)
@@ -634,10 +682,13 @@ class Collector(threading.Thread):
         return ""
 
     def sample_slow(self):
+        tunnels = None
         if self.cfg.get("docker_socket"):
             containers = docker_containers(self.cfg["docker_socket"])
+            tunnels = tunnel_info(self.cfg["docker_socket"], containers)
         elif self.cfg.get("docker_snapshot"):
             containers = docker_snapshot_read(self.cfg["docker_snapshot"])
+            tunnels = docker_snapshot_read(self.cfg["docker_snapshot"], key="tunnels")
         else:
             containers = None
         by_port = {}
@@ -678,6 +729,7 @@ class Collector(threading.Thread):
                 "network": links_info(self.cfg.get("links_env", "/etc/serverforge/links/links.env")),
                 "library": library_stats(self.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats")),
                 "problems": health_problems(self.cfg.get("health_dir", "/var/lib/serverforge/health")),
+                "tunnels": tunnels,
                 "access": {
                     "ssh_user": self.cfg.get("ssh_user", "admin"), "ssh_port": self.cfg.get("ssh_port", 22),
                     "public_host": self.cfg.get("public_host", ""), "dashboard_port": self.cfg.get("port"),

@@ -375,6 +375,8 @@ $(_net jellyseerr 5055 5055)
     environment:
       TZ: \"$MEDIA_TZ\"
       FIREWALL_INPUT_PORTS: \"$inports\"
+    volumes:
+      - $stack_dir/gluetun-auth.toml:/gluetun/auth/config.toml:ro
     ports: [${tun_ports[$tun]}]
     networks:
       default:
@@ -382,6 +384,17 @@ $(_net jellyseerr 5055 5055)
 "
   done
 
+  # gluetun's control server (inside each tunnel, never published): only the two read routes the
+  # dashboard asks (where the tunnel comes out, is it up) answer without a login
+  if [[ -n "$routed" ]]; then
+    write_file "$stack_dir/gluetun-auth.toml" 0644 <<'EOF'
+# managed by serverforge (media): who may ask gluetun's control server what
+[[roles]]
+name = "serverforge-status"
+routes = ["GET /v1/publicip/ip", "GET /v1/vpn/status"]
+auth = "none"
+EOF
+  fi
   write_file "$stack_dir/compose.yaml" 0644 < <(printf '%s' "$compose")
 
   if [[ "$DRY_RUN" != "1" ]]; then

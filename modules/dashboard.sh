@@ -83,7 +83,7 @@ module_dashboard() {
     write_file "/etc/systemd/system/$dsvc.service" 0644 <<UNIT
 # managed by serverforge (dashboard)
 [Unit]
-Description=serverforge dashboard: read-only Docker snapshot for the dashboard
+Description=serverforge dashboard: Docker snapshot (containers; where the VPN tunnels come out, asked inside them)
 After=docker.service
 
 [Service]

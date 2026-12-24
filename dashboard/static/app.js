@@ -139,6 +139,9 @@ function renderSlow(d) {
     (d.network.links || []).forEach((l) => kv("Link " + l.name, l.dev + " · " + (l.state === "up" ? "up" : l.state) + (l.addr ? " · " + l.addr : "")));
     (d.network.exposed || []).forEach((x) => kv(x.app, "port " + x.port + " on " + x.links.join(", ")));
   }
+  (d.tunnels || []).forEach((t) => kv("VPN " + t.name, t.up
+    ? "up" + (t.public_ip ? " · exits at " + t.public_ip : "") + ([t.city, t.country].filter(Boolean).length ? " (" + [t.city, t.country].filter(Boolean).join(", ") + ")" : "")
+    : "DOWN · " + t.status));
   if (d.library) {
     const k = d.library.by_kind || {};
     kv("Library", (k.movie || 0) + " movies · " + (k.episode || 0) + " episodes of " + (d.library.shows || 0) + " shows · " + (k.track || 0) + " tracks");

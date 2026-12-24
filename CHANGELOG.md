@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### New
+- Dashboard: each VPN tunnel, up or down, and where it comes out (address, city, country), asked from
+  inside the tunnel every 5 minutes by the Docker snapshot service. gluetun's control server stays
+  unpublished; an auth file opens only its two read routes (it would close them after v3.40).
 - `--status` shows each app's version and marks the ones whose newer image is already downloaded
   (`--json`: `image`, `version`, `update_ready` per container). Nothing is fetched to find out.
 - `media`: with `JELLYFIN_BIND="lan"`, the Jellyfin apps at home find the server by themselves: a
