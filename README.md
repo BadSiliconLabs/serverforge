@@ -94,7 +94,7 @@ Details:
 | `dashboard`| **optional**, password-protected home page: every service/port on the box, status, disks, live btop-style view, the GPU, connections, library numbers and open health problems |
 | `sso`      | one login (Authelia) in front of the admin pages at home: the *arr apps, qBittorrent, AdGuard, Portainer, see below |
 | `dns`      | DNS for your home network with ad blocking (AdGuard Home), names like `jellyfin.home.arpa` for your apps, optional HTTPS at home, see below |
-| `backup`   | restic with systemd timer, retention policy, weekly data verification |
+| `backup`   | restic with systemd timer, retention policy, weekly data verification, a monthly restore test |
 
 **Order.** Modules always run in the order of this table, whatever order you list them in
 (storage before what writes to it, Docker before containers, VPN before the NAS so shares can

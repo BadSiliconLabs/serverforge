@@ -177,6 +177,35 @@ EOF
 
   run systemctl daemon-reload
   run systemctl enable --now serverforge-backup.timer
+  # once a month: restore a random sample from the latest snapshot and compare it with the originals
+  write_file "$sbin/serverforge-restore-test" 0750 <"$FORGE_DIR/backup/serverforge-restore-test"
+  write_file "$units/serverforge-restore-test.service" 0644 <<EOF
+# managed by serverforge (backup)
+[Unit]
+Description=serverforge: restore a sample of the backup and compare it with the originals
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$sbin/serverforge-restore-test
+Nice=15
+IOSchedulingClass=idle
+EOF
+  write_file "$units/serverforge-restore-test.timer" 0644 <<'EOF'
+# managed by serverforge (backup)
+[Unit]
+Description=serverforge: monthly restore test of the backup
+
+[Timer]
+OnCalendar=*-*-01 05:20
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  run systemctl daemon-reload
+  run systemctl enable --now serverforge-restore-test.timer
 
   # create the repository once, here, where a human can see it fail; never on a re-run (a
   # repository that went missing, say on an unplugged disk, must not be silently replaced)

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### New
+- `backup`: a monthly restore test restores a random sample of files from the latest snapshot and
+  compares them with the originals (sha256 for files unchanged since); a failure fails the unit, so
+  sf-health tells you.
+
 ### Fixed
 - The dashboard's new panel reused a JavaScript name (caught by node in CI).
 - The test mock saves its state before answering (an intermittent CI failure in the disk guard test).

@@ -23,7 +23,7 @@ run_backup() { # ETC_DIR [VAR=value...] -> RC
   (
     set -Eeuo pipefail
     export PATH="$T/bin:$PATH" DRY_RUN=0 ASSUME_YES=1 CURRENT_MODULE=backup
-    export RESTIC_ETC="$etc" SF_SBIN_DIR="$T/sbin" SYSTEMD_UNIT_DIR="$T/units" BACKUP_DIR="$T/backups" SF_BACKUP_D="$T/no-registry"
+    export FORGE_DIR="$HERE" RESTIC_ETC="$etc" SF_SBIN_DIR="$T/sbin" SYSTEMD_UNIT_DIR="$T/units" BACKUP_DIR="$T/backups" SF_BACKUP_D="$T/no-registry"
     export RESTIC_REPOSITORY="" RESTIC_PASSWORD="" BACKUP_PATHS="$T/data $T/missing" FSTAB="$T/no-fstab"
     for kv in "$@"; do export "${kv?}"; done
     # shellcheck disable=SC1091
@@ -51,6 +51,14 @@ if "$T/sbin/serverforge-backup" >"$T/run.log" 2>&1; then ok "backup ran"; else b
 [[ "$(snapshots "$T/etc")" == 1 ]] && ok "one snapshot" || bad "snapshot count $(snapshots "$T/etc")"
 grep -q "skipping missing path: $T/missing" "$T/run.log" && ok "missing path skipped, not fatal" || bad "missing path handling"
 [[ ! -e "$T/pwned" ]] && ok "still nothing executed" || bad "password executed by the script"
+
+echo "== the monthly restore test"
+[[ -x "$T/sbin/serverforge-restore-test" ]] && grep -q "OnCalendar=\*-\*-01" "$T/units/serverforge-restore-test.timer" && grep -q "ExecStart=$T/sbin/serverforge-restore-test" "$T/units/serverforge-restore-test.service" \
+  && ok "restore test installed, monthly" || bad "restore test not installed"
+touch -d '-1 hour' "$T"/data/* 2>/dev/null || true
+if RESTIC_ETC="$T/etc" "$T/sbin/serverforge-restore-test" >"$T/rt.log" 2>&1; then grep -q "0 problem(s)" "$T/rt.log" && ok "restore test: sampled files come back identical" || bad "restore test output: $(cat "$T/rt.log")"; else bad "restore test failed: $(cat "$T/rt.log")"; fi
+f="$(find "$T/data" -type f | head -1)"; printf 'silently corrupted' >"$f"; touch -d '-1 hour' "$f"
+if RESTIC_ETC="$T/etc" SF_RESTORE_SAMPLE=1000 "$T/sbin/serverforge-restore-test" >"$T/rt.log" 2>&1; then bad "a file that differs from its backup went unnoticed"; else grep -q "DIFFERENT CONTENT: $f" "$T/rt.log" && ok "a file that no longer matches its backup is reported (exit 1)" || bad "restore test: $(cat "$T/rt.log")"; fi
 
 echo "== modules register extra paths, excludes and a pre-backup step (backup.d)"
 mkdir -p "$T/reg" "$T/app/data" "$T/app/db"; echo "file" >"$T/app/data/doc.txt"; echo "raw db" >"$T/app/db/raw.bin"

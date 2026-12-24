@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# serverforge-restore-test - prove the backups can be restored: once a month, restore a random sample
+# of files from the latest snapshot into a scratch folder and compare them with the originals.
+#
+#   - every sampled file must come back, with the size the snapshot recorded;
+#   - files that have not changed since the snapshot must also be byte-for-byte identical (sha256);
+#   - exit 1 on any problem: the systemd unit fails, and sf-health (notify module) tells you.
+# Settings: /etc/restic/env (+ env.local), as the backup itself. SF_RESTORE_SAMPLE (default 20 files),
+# SF_RESTORE_MAX_MB (50) limit the work; RESTIC_ETC moves /etc/restic (tests).
+set -euo pipefail
+etc="${RESTIC_ETC:-/etc/restic}"
+set -a; . "$etc/env"; if [[ -r "$etc/env.local" ]]; then . "$etc/env.local"; fi; set +a
+sample="${SF_RESTORE_SAMPLE:-20}" max=$(( ${SF_RESTORE_MAX_MB:-50} * 1024 * 1024 ))
+
+snap="$(restic snapshots --latest 1 --json | jq -r 'last | .id // empty')"
+[[ -n "$snap" ]] || { echo "restore test: no snapshot yet" >&2; exit 1; }
+stime="$(restic snapshots --latest 1 --json | jq -r 'last | .time')"
+sepoch="$(date -d "$stime" +%s)"
+list="$(mktemp)"; tmp="$(mktemp -d)"; trap 'rm -rf "$list" "$tmp"' EXIT
+restic ls --json "$snap" | jq -r --argjson max "$max" 'select(.type == "file" and .size > 0 and .size <= $max) | [.size, .path] | @tsv' \
+  | shuf -n "$sample" >"$list" || true
+n="$(wc -l <"$list")"
+[[ "$n" -gt 0 ]] || { echo "restore test: no files to sample in snapshot $snap" >&2; exit 1; }
+inc=()
+while IFS=$'\t' read -r _ p; do inc+=(--include "$p"); done <"$list"
+restic restore "$snap" --target "$tmp" "${inc[@]}" >/dev/null
+
+bad=0 same=0 changed=0
+while IFS=$'\t' read -r size p; do
+  r="$tmp$p"
+  if [[ ! -f "$r" ]]; then echo "NOT RESTORED: $p" >&2; bad=$((bad + 1)); continue; fi
+  if [[ "$(stat -c %s "$r")" != "$size" ]]; then echo "WRONG SIZE: $p" >&2; bad=$((bad + 1)); continue; fi
+  if [[ -f "$p" && "$(stat -c %Y "$p")" -lt "$sepoch" ]]; then
+    if [[ "$(sha256sum <"$r")" == "$(sha256sum <"$p")" ]]; then same=$((same + 1)); else echo "DIFFERENT CONTENT: $p" >&2; bad=$((bad + 1)); fi
+  else
+    changed=$((changed + 1))   # changed or gone since the snapshot: restored with the right size is all we can ask
+  fi
+done <"$list"
+echo "restore test of snapshot $snap ($stime): $n files restored, $same identical to the originals, $changed changed since, $bad problem(s)"
+[[ $bad -eq 0 ]]
