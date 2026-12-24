@@ -245,8 +245,11 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/v1/status":
             return self.send(200, {"version": "x"})
         if path == "/api/v1/settings/public":
-            return self.send(200, {"initialized": js["initialized"]})
+            return self.send(200, {"initialized": js["initialized"], "mediaServerType": 2 if js.get("server_type") else 0})
         if path == "/api/v1/auth/jellyfin":
+            if js.get("server_type") and data.get("hostname"):
+                return self.send(500, {"error": "Jellyfin hostname already configured"})
+            js["server_type"] = js.get("server_type") or data.get("serverType")
             if data.get("username") == S["jf"]["user"] and data.get("password") == S["jf"]["pass"] and data.get("hostname") == "jellyfin":
                 js["logged"] = True
                 return self.send(200, {"id": 1}, headers={"Set-Cookie": "connect.sid=abc; Path=/"})
@@ -291,6 +294,16 @@ class H(BaseHTTPRequestHandler):
             return self.send(404, {})
         if self.headers.get("Cookie", "").find("connect.sid=abc") < 0:
             return self.send(403, {})
+        # Seerr's library API: sync, then each library enabled with a PUT
+        if path == "/api/v1/settings/jellyfin/library/sync" and m == "POST":
+            return self.send(200, [{"id": "lib1", "name": "Movies"}, {"id": "lib2", "name": "Shows"}])
+        lm = re.fullmatch(r"/api/v1/settings/jellyfin/library/(lib\d)", path)
+        if lm and m == "PUT":
+            on = [x for x in (js.get("libs") or "").split(",") if x]
+            if data.get("enabled") and lm.group(1) not in on:
+                on.append(lm.group(1))
+            js["libs"] = ",".join(sorted(on))
+            return self.send(200, {"id": lm.group(1), "enabled": True})
         if path == "/api/v1/settings/jellyfin/library":
             q = urllib.parse.parse_qs(u.query)
             if "enable" in q:

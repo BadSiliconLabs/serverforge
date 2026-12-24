@@ -59,6 +59,9 @@ has "hooked into OUTPUT"                        "iptables -t mangle -I OUTPUT 1 
 has "Jellyfin accepted on Wi-Fi"                "iptables -A SF-EXPOSE-NEW -p tcp -m conntrack --ctorigdstport 8096 --ctdir ORIGINAL -i wlan0 -j RETURN"
 has "Jellyfin accepted on the wire"             "iptables -A SF-EXPOSE-NEW -p tcp -m conntrack --ctorigdstport 8096 --ctdir ORIGINAL -i eth0 -j RETURN"
 has "Jellyfin dropped anywhere else"            "iptables -A SF-EXPOSE-NEW -p tcp -m conntrack --ctorigdstport 8096 --ctdir ORIGINAL -m conntrack --ctstate NEW -j DROP"
+first_drop="$(grep -n -- '-j DROP' "$T/cmds" | head -1 | cut -d: -f1)"; bridge="$(grep -n 'iptables -A SF-EXPOSE-NEW -i br-+ -j RETURN' "$T/cmds" | cut -d: -f1)"
+[[ -n "$bridge" && "$bridge" -lt "$first_drop" ]] && grep -q 'iptables -A SF-EXPOSE-NEW -i docker0 -j RETURN' "$T/cmds" \
+  && ok "containers reach each other (Jellyseerr -> Jellyfin): Docker's bridges pass before any drop" || bad "container traffic filtered"
 ! grep -q -- "--ctorigdstport 4533 --ctdir ORIGINAL -i eth0" "$T/cmds" && ok "Navidrome not accepted on the wire (lan only)" || bad "navidrome open on wan"
 new="$(grep -n 'iptables -I DOCKER-USER 1 -j SF-EXPOSE-NEW' "$T/cmds" | cut -d: -f1)"; old="$(grep -n 'iptables -F SF-EXPOSE$' "$T/cmds" | cut -d: -f1)"
 [[ -n "$new" && -n "$old" && "$new" -lt "$old" ]] && has "new filter switched in before the old one goes (no unfiltered moment)" "iptables -E SF-EXPOSE-NEW SF-EXPOSE" || bad "filter swap order"
@@ -97,6 +100,11 @@ set +e; run_links NET_LINKS="lan=wlan0 wan=eth0" EXPOSE_jellyfin="lan wan" EXPOS
 ( . "$R/etc/serverforge/links/links.env"; [[ "$LINKS" == "lan=wlan0 wan=eth0" && " $EXPOSE " == *" jellyfin=8096:lan,wan "* && " $EXPOSE " == *" navidrome=4533:lan "* ]] ) && ok "links.env: links and exposed apps" || bad "links.env: $(cat "$R/etc/serverforge/links/links.env")"
 grep -qx 'Before=docker.service' "$R/etc/systemd/system/sf-links.service" && grep -q 'ExecStart=/usr/local/sbin/sf-links watch' "$R/etc/systemd/system/sf-links.service" && ok "service starts before Docker" || bad "unit"
 grep -q "enable --now --quiet sf-links.service" "$T/calls.log" && ok "service enabled" || bad "not enabled"
+: >"$T/calls.log"; run_links NET_LINKS="lan=wlan0 wan=eth0" EXPOSE_jellyfin="lan wan" EXPOSE_navidrome="lan" >/dev/null 2>&1
+! grep -q "restart sf-links.service" "$T/calls.log" && ok "nothing changed: the service is not restarted" || bad "needless restart"
+echo "# an older version" >>"$R/usr/local/sbin/sf-links"; : >"$T/calls.log"
+run_links NET_LINKS="lan=wlan0 wan=eth0" EXPOSE_jellyfin="lan wan" EXPOSE_navidrome="lan" >/dev/null 2>&1
+grep -q "restart sf-links.service" "$T/calls.log" && ok "a new sf-links: the running service is restarted (the old one would put old rules back)" || bad "service not restarted after an update"
 for badcfg in "NET_LINKS=lan" "NET_LINKS=lan=wlan0 lan=eth0" "NET_LINKS=LAN=wlan0"; do
   set +e; run_links "$badcfg" >/dev/null 2>&1; rc=$?; set -e
   [[ $rc -ne 0 ]] && ok "refused: $badcfg" || bad "accepted: $badcfg"

@@ -328,9 +328,13 @@ $(_net audiobookshelf 13378 80)
       - $MEDIA_ROOT/audiobooks:/audiobooks
       - $MEDIA_ROOT/podcasts:/podcasts
 "; fi
+  # Jellyseerr's successor, Seerr (the same app and API; the jellyseerr image is deprecated and cannot sign in
+  # to current Jellyfin). It migrates an existing Jellyseerr config by itself on first start, runs as UID 1000
+  # (its config folder is handed over below) and wants an init process.
   if _svc_enabled jellyseerr; then compose+="  jellyseerr:
-    image: $(_img jellyseerr fallenbagel/jellyseerr:latest)
+    image: $(_img jellyseerr ghcr.io/seerr-team/seerr:v3.5.2)
     <<: *common
+    init: true
 $(_net jellyseerr 5055 5055)
     volumes:
       - $MEDIA_CONFIG_ROOT/jellyseerr:/app/config
@@ -421,6 +425,14 @@ name = "serverforge-status"
 routes = ["GET /v1/publicip/ip", "GET /v1/vpn/status"]
 auth = "none"
 EOF
+  fi
+  # Seerr runs as its own user (UID 1000): its config folder must be its own (from Jellyseerr it was root's)
+  if _svc_enabled jellyseerr; then
+    run install -d -m 0755 "$MEDIA_CONFIG_ROOT/jellyseerr"
+    # anything in it not Seerr's (Jellyseerr ran as root: its logs and database are root's)
+    if [[ "$DRY_RUN" != 1 && -n "$(find "$MEDIA_CONFIG_ROOT/jellyseerr" ! -uid 1000 -print -quit 2>/dev/null)" ]]; then
+      run chown -R 1000:1000 "$MEDIA_CONFIG_ROOT/jellyseerr"
+    fi
   fi
   write_file "$stack_dir/compose.yaml" 0644 < <(printf '%s' "$compose")
 

@@ -488,12 +488,7 @@ if [[ "$DRY_RUN" != "1" ]]; then
   mkdir -p "$STATE_DIR"
   SF_MANIFEST="$STATE_DIR/managed.tsv"; SF_RUN_ID="$(date +%s).$$"; export SF_MANIFEST SF_RUN_ID
   # the config this server runs with, kept with its settings (and so in the backups): --rebuild uses it
-  if [[ -n "$CONFIG_FILE" ]]; then
-    sf_cfg_copy="${SF_CONFIG_COPY:-/etc/serverforge/config.env}"
-    if [[ "$(readlink -f "$CONFIG_FILE")" != "$(readlink -f "$sf_cfg_copy" 2>/dev/null)" ]] && ! cmp -s "$CONFIG_FILE" "$sf_cfg_copy"; then
-      install -d -m 0700 "${sf_cfg_copy%/*}" && install -m 0600 "$CONFIG_FILE" "$sf_cfg_copy" || warn "could not keep a copy of the config in $sf_cfg_copy"
-    fi
-  fi
+  [[ -z "$CONFIG_FILE" ]] || keep_config_copy "$CONFIG_FILE" "${SF_CONFIG_COPY:-/etc/serverforge/config.env}"
   # the log is root-only: it records what was configured, and nothing in it is meant for other users
   ( umask 077; touch "$LOG_FILE" ); chmod 600 "$LOG_FILE"
   exec > >(tee -a "$LOG_FILE" 3>&-) 2>&1

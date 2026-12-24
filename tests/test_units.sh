@@ -97,4 +97,15 @@ grep -q "chown [0-9]*:[0-9]* $T/media/tv$" "$T/out" && ok "new folder handed to 
 MEDIA_SERVICES="jellyfin,plex" "$HERE/setup.sh" -n -m media >"$T/out" 2>&1 || true
 grep -q "unknown service in MEDIA_SERVICES: 'plex'" "$T/out" && ok "unknown media service refused" || bad "typo in MEDIA_SERVICES accepted"
 
+echo "== keep_config_copy (1.8.0 locked /etc/serverforge to 0700)"
+K="$T/kc/serverforge"; mkdir -p "$K/dashboard"; chmod 0700 "$K"; printf 'MODULES="base"\n' >"$T/kc.env"
+( . "$HERE/lib/common.sh"; keep_config_copy "$T/kc.env" "$K/config.env" )
+expect "the folder 0755 again (the dashboard can reach its config)" "$(stat -c %a "$K")" 755
+expect "the copy root-only" "$(stat -c %a "$K/config.env")" 600
+cmp -s "$T/kc.env" "$K/config.env" && ok "the copy is the config" || bad "copy differs"
+chmod 0750 "$K"; ( . "$HERE/lib/common.sh"; keep_config_copy "$T/kc.env" "$K/config.env" )
+expect "a mode you chose yourself is left alone" "$(stat -c %a "$K")" 750
+( . "$HERE/lib/common.sh"; keep_config_copy "$T/kc.env" "$T/kc2/new/config.env" )
+expect "a missing folder is made 0755" "$(stat -c %a "$T/kc2/new")" 755
+
 [[ $fail -eq 0 ]] && echo "UNIT TESTS PASSED" || { echo "UNIT TESTS FAILED"; exit 1; }

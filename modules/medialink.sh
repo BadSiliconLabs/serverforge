@@ -575,13 +575,26 @@ _ml_jellyseerr() {
     rm -f "$ML_JS_JAR"; return 0
   fi
   body="$(U="$JF_USER" P="$JF_PASS" jq -nc --argjson port "$(_ml_iport jellyfin)" \
-    '{username:$ENV.U, password:$ENV.P, hostname:"jellyfin", port:$port, useSsl:false, urlBase:"", email:"admin@localhost"}')"
+    '{username:$ENV.U, password:$ENV.P, hostname:"jellyfin", port:$port, useSsl:false, urlBase:"", email:"admin@localhost", serverType:2}')"
+  # serverType 2 = Jellyfin: Seerr (Jellyseerr's successor) otherwise takes the server for Emby and fails.
+  # Once a server is set (an earlier, unfinished run), a sign-in must not name it again: just the login
+  if [[ "$(jq -r '.mediaServerType // 0' <<<"$pub")" != 0 ]]; then
+    body="$(U="$JF_USER" P="$JF_PASS" jq -nc '{username:$ENV.U, password:$ENV.P}')"
+  fi
   { _ml_js POST /api/v1/auth/jellyfin "$body" >/dev/null || rc=1; }
   if [[ $rc -eq 0 ]]; then
-    libs="$(_ml_js GET "/api/v1/settings/jellyfin/library?sync=true")" || rc=1
-    if [[ $rc -eq 0 ]]; then
-      ids="$(jq -r '[.[].id] | join(",")' <<<"$libs")"
-      [[ -z "$ids" ]] || _ml_js GET "/api/v1/settings/jellyfin/library?enable=$(_ml_uri "$ids")" >/dev/null || rc=1
+    # Seerr: POST .../library/sync, then each library enabled with a PUT; older Jellyseerr: GET ?sync / ?enable
+    if libs="$(_ml_js POST /api/v1/settings/jellyfin/library/sync '{}' 2>/dev/null)"; then
+      local lid
+      for lid in $(jq -r '.[].id' <<<"$libs"); do
+        _ml_js PUT "/api/v1/settings/jellyfin/library/$(_ml_uri "$lid")" '{"enabled":true}' >/dev/null || rc=1
+      done
+    else
+      libs="$(_ml_js GET "/api/v1/settings/jellyfin/library?sync=true")" || rc=1
+      if [[ $rc -eq 0 ]]; then
+        ids="$(jq -r '[.[].id] | join(",")' <<<"$libs")"
+        [[ -z "$ids" ]] || _ml_js GET "/api/v1/settings/jellyfin/library?enable=$(_ml_uri "$ids")" >/dev/null || rc=1
+      fi
     fi
   fi
   if [[ $rc -eq 0 ]]; then

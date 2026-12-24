@@ -21,7 +21,19 @@
   arrives. Only unambiguous matches are added (otherwise: the candidates). Also as a "Wanted" box on the
   dashboard, and `/api/wanted` on medialib's API (JSON only). Synced every 15 minutes.
 
+### Changed
+- Jellyseerr is now **Seerr** (`ghcr.io/seerr-team/seerr`, pinned), its maintained successor: the
+  `fallenbagel/jellyseerr` image is deprecated and can no longer sign in to current Jellyfin. Same service
+  name (`jellyseerr` in `MEDIA_SERVICES`), port and API; Seerr migrates an existing Jellyseerr by itself
+  on first start (its folder is handed to its user, UID 1000). medialink speaks Seerr's setup API.
+
 ### Fixed
+- 1.8.0 set `/etc/serverforge` to mode 0700 on every run (keeping the config copy): the dashboard could
+  no longer read its config and stopped. The folder is 0755 again (its contents keep their own modes).
+- `links`: with `EXPOSE_*`, containers could not reach the exposed app any more (e.g. Jellyseerr ->
+  Jellyfin): Docker's own bridges now pass the per-link filter.
+- `links`: a new `sf-links` did not take over until a reboot (the running service kept the old one in
+  memory and put the old rules back); the service is restarted when it changes.
 - The crowdsec test assumed no Docker on the machine (failed on the CI runner).
 
 ## 1.8.0: CrowdSec, --remove, --rebuild (disaster recovery), Cloudflare Tunnel, VM end-to-end tests

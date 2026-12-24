@@ -73,6 +73,12 @@ rm -f "$T/bin/ip" "$T/bin/ufw"
 set +e; run_media JELLYFIN_BIND=0.0.0.0 >"$T/run3.log" 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && grep -q "internet" "$T/run3.log" && ok "0.0.0.0 refused (Docker would bypass the firewall)" || bad "0.0.0.0 accepted"
 
+echo "== Jellyseerr is Seerr now"
+set +e; run_media MEDIA_SERVICES="jellyfin,sonarr,jellyseerr" >"$T/js.log" 2>&1; rc=$?; set -e
+js="$(svc jellyseerr)"
+[[ $rc -eq 0 ]] && grep -q 'image: ghcr.io/seerr-team/seerr:v3' <<<"$js" && grep -q 'init: true' <<<"$js" && grep -q '"127.0.0.1:5055:5055"' <<<"$js" \
+  && ok "jellyseerr runs Seerr (its maintained successor), pinned, with an init process, same port" || bad "jellyseerr: rc=$rc $js $(tail -3 "$T/js.log")"
+
 echo "== JELLYFIN_DOMAIN: HTTPS through Caddy"
 set +e; run_media JELLYFIN_DOMAIN=watch.example.com >"$T/run4.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "domain run failed"; tail "$T/run4.log"; }
 grep -q 'reverse_proxy 127.0.0.1:8096' "$T/caddy/conf.d/jellyfin.caddy" 2>/dev/null && grep -q '^watch.example.com {' "$T/caddy/conf.d/jellyfin.caddy" && ok "Caddy site for the domain" || bad "no Caddy site"

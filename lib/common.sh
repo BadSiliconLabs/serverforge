@@ -153,6 +153,20 @@ write_file() {
   log "wrote $path"
 }
 
+# keep_config_copy CONFIG DEST : the config this server runs with, kept root-only at DEST (in the backups)
+# The folder is created only when missing: "install -d -m" on an existing folder changes its mode, and
+# 1.8.0 locked /etc/serverforge to 0700 that way (the dashboard could not read its config any more).
+# Its contents keep their own 0700/0600 modes; the folder is 0755 again.
+keep_config_copy() {
+  local cfg="$1" dest="$2" dir="${2%/*}"
+  [[ -d "$dir" ]] || install -d -m 0755 "$dir"
+  [[ "${dir##*/}" != serverforge || "$(stat -c %a "$dir")" != 700 ]] || chmod 0755 "$dir"
+  [[ "$(readlink -f "$cfg")" == "$(readlink -f "$dest" 2>/dev/null)" ]] && return 0
+  cmp -s "$cfg" "$dest" 2>/dev/null && return 0
+  install -m 0600 "$cfg" "$dest" || warn "could not keep a copy of the config in $dest"
+  return 0
+}
+
 # ufw_delete_comment COMMENT : delete the ufw rules serverforge added with that comment
 ufw_delete_comment() {
   have ufw || return 0

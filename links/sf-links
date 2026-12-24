@@ -104,6 +104,10 @@ apply_expose() {
   # build the new rules beside the old ones and switch over, so the ports are never unfiltered
   q iptables -F "$C"; q iptables -X "$C"
   x iptables -N "$C"
+  # the filter is for the outside: the containers talking to each other (Jellyseerr, the *arr apps,
+  # Bazarr reaching Jellyfin) come in on Docker's own bridges and pass
+  x iptables -A "$C" -i docker0 -j RETURN
+  x iptables -A "$C" -i br-+ -j RETURN
   for item in $EXPOSE; do
     app="${item%%=*}" rest="${item#*=}" port="${rest%%:*}" links="${rest#*:}"
     for l in ${links//,/ }; do

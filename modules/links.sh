@@ -58,6 +58,9 @@ module_links() {
 
   pkg_install iptables python3 || warn "iptables/python3 missing: sf-links needs them"
   write_file "$R/usr/local/sbin/sf-links" 0755 <"$FORGE_DIR/links/sf-links"
+  # the service runs "sf-links watch" for good: a new sf-links only takes over when it is restarted
+  # (else the old one, still in memory, puts the old rules back at the next network event)
+  local bin_changed=$FILE_CHANGED
   write_file "$etc/links.env" 0644 <<EOF
 # managed by serverforge (links): rewritten on every run, set NET_LINKS / EXPOSE_<app> in your config
 LINKS=$(printf '%q' "$NET_LINKS")
@@ -85,7 +88,7 @@ EOF
   if have systemctl; then
     [[ $unit_changed -eq 1 ]] && run systemctl daemon-reload
     run systemctl enable --now --quiet sf-links.service
-    if [[ $env_changed -eq 1 || $unit_changed -eq 1 ]]; then run systemctl restart sf-links.service; fi
+    if [[ $env_changed -eq 1 || $unit_changed -eq 1 || $bin_changed -eq 1 ]]; then run systemctl restart sf-links.service; fi
   fi
   # apply once now as well, so what follows (the media module) finds it in place
   if [[ "$DRY_RUN" != 1 ]]; then SF_LINKS_ENV="$etc/links.env" "$R/usr/local/sbin/sf-links" apply >/dev/null || warn "sf-links apply reported a problem (see: sudo sf-links status)"; fi

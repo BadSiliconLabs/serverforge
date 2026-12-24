@@ -121,6 +121,7 @@ check "arr login enabled (forms) for all 4"  '[.hostcfg[]|select(.authentication
 . "$T/etc/credentials.env"
 check "arr login uses stored credentials"    ".hostcfg.sonarr.username == \"$ARR_USER\" and .hostcfg.radarr.password == \"$ARR_PASS\" and .hostcfg.prowlarr.id == 1"
 check "jellyseerr initialized"               '.js.initialized == true and .js.logged == true and .js.libs == "lib1,lib2"'
+check "jellyseerr told the server is Jellyfin (Seerr would take it for Emby)" '.js.server_type == 2'
 check "jellyseerr wired to radarr+sonarr"    '(.js.radarr.hostname=="radarr" and .js.radarr.apiKey=="radarrkey" and .js.radarr.activeProfileId==4) and (.js.sonarr.hostname=="sonarr" and .js.sonarr.activeDirectory=="/data/x")'
 check "bazarr connected to sonarr + radarr (container names, their keys)" '.bz.settings.general.use_sonarr and .bz.settings.general.use_radarr and .bz.settings.sonarr.ip == "sonarr" and .bz.settings.sonarr.port == 8989 and .bz.settings.sonarr.apikey == "sonarrkey" and .bz.settings.radarr.apikey == "radarrkey"'
 check "bazarr languages profile (en, it) default for series and movies" '.bz.languages == ["en","it"] and (.bz.profiles | length == 1 and .[0].name == "serverforge" and ([.[0].items[].language] == ["en","it"])) and .bz.settings.general.serie_default_profile == 1 and .bz.settings.general.movie_default_enabled'
