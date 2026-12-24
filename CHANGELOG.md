@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+- The dashboard, redone for phones and desktops: four views (Overview, Media, Apps, System) with a
+  sidebar on wide screens and a bottom tab bar on phones; live tiles with small graphs; problems first;
+  app names as people say them; a light theme next to the dark one (follows the system); graphs sharp at
+  any size. Media: posters in a grid, status chips, "My list" filtered by status, franchises as a
+  checklist with a sticky "Get N" bar. Opened through a domain or tunnel, the other apps' links point at
+  the server's home address (and say so) instead of links that cannot work.
+
 ### New
 - The catalog (medialib): titles with a status (**have it**, **wanted**, **known**: recorded but not
   downloaded, **unavailable**), `know`, `want --entry`, `titles`.

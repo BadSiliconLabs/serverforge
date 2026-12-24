@@ -97,7 +97,9 @@ def human_ip_list():
         out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True, timeout=2).stdout
     except (OSError, subprocess.SubprocessError):
         return []
-    return [m.group(1) for m in re.finditer(r"inet (\d+\.\d+\.\d+\.\d+)/", out)]
+    # the server's own addresses; Docker's bridges (docker0, br-*, veth*) are not where anyone reaches it
+    return [m.group(2) for m in re.finditer(r"^\d+:\s+(\S+)\s+inet (\d+\.\d+\.\d+\.\d+)/", out, re.M)
+            if not m.group(1).startswith(("docker", "br-", "veth"))]
 
 
 def os_pretty():
@@ -957,6 +959,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.login_page()
         if path == "/static/style.css":
             return self.static("style.css", public=True)
+        if path == "/static/anvil.svg":   # the logo on the sign-in page
+            return self.static("anvil.svg", public=True)
         if not self.session_user():
             if path.startswith("/api/"):
                 return self.send_json({"error": "unauthorized"}, 401)

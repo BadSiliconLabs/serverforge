@@ -1,68 +1,97 @@
 "use strict";
-// All dynamic content is inserted with textContent / DOM APIs only (never innerHTML).
+// serverforge dashboard. Every dynamic text goes in with textContent / DOM APIs (never innerHTML).
 const $ = (id) => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; };
 const clear = (n) => { while (n.firstChild) n.removeChild(n.firstChild); };
+const icon = (name) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", "#i-" + name); s.append(u); return s; };
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
 const KB = 1024;
-function bytes(n) { if (!isFinite(n)) return "–"; const u = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]; let i = 0; while (n >= KB && i < u.length - 1) { n /= KB; i++; } return (n >= 100 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i]; }
+function bytes(n) { if (!isFinite(n)) return "–"; const u = ["B", "KB", "MB", "GB", "TB", "PB"]; let i = 0; while (n >= KB && i < u.length - 1) { n /= KB; i++; } return (n >= 100 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i]; }
 const rate = (n) => bytes(n) + "/s";
-function uptime(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + (d || h ? h + "h " : "") + m + "m"; }
-const tone = (p) => p >= 90 ? "c-bad" : p >= 70 ? "c-warn" : "c-ok";
+function uptime(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? d + "d " + h + "h" : h ? h + "h " + m + "m" : m + "m"; }
+const tone = (p) => p >= 90 ? "c-bad" : p >= 75 ? "c-warn" : "c-ok";
 
-let sortBy = "cpu", filter = "", slow = {}, live = {};
+let sortBy = "cpu", filter = "", slow = {}, live = {}, view = "overview";
 
-// ---------------------------------------------------------------- graphs
-function spark(canvas, series, opts) {
-  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
-  ctx.clearRect(0, 0, W, H);
-  ctx.strokeStyle = "#232b37"; ctx.lineWidth = 1;
-  for (let i = 1; i < 4; i++) { const y = Math.round(H * i / 4) + .5; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-  const max = opts.max || Math.max(1, ...series.flatMap((s) => s.data)) * 1.15;
-  series.forEach((s) => {
-    const d = s.data; if (d.length < 2) return;
-    const step = W / (Math.max(d.length, 120) - 1);
-    ctx.beginPath();
-    d.forEach((v, i) => { const x = W - (d.length - 1 - i) * step, y = H - Math.min(v / max, 1) * (H - 4) - 2; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-    ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.stroke();
-    ctx.lineTo(W, H); ctx.lineTo(W - (d.length - 1) * step, H); ctx.closePath();
-    ctx.fillStyle = s.color + "22"; ctx.fill();
-  });
-  ctx.fillStyle = "#8793a3"; ctx.font = "11px ui-monospace,monospace";
-  ctx.fillText(opts.label ? opts.label(max) : "", 6, 12);
+// ---------------------------------------------------------------- views (#overview, #media, #apps, #system)
+const VIEWS = ["overview", "media", "apps", "system"];
+function show(v) {
+  if (!VIEWS.includes(v) || (v === "media" && slow.info && !slow.library)) v = "overview";
+  view = v;
+  VIEWS.forEach((x) => { $("v-" + x).hidden = x !== v; });
+  document.querySelectorAll(".nav a").forEach((a) => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  try { localStorage.setItem("sf-view", v); } catch (e) { /* private mode */ }
+  if (v === "media" && !mStarted) { mStarted = true; setTab(mTab); }
+  if (live.cpu) renderLive(live);
+  if (slow.info) renderSlow(slow);
+  window.scrollTo(0, 0);
 }
+window.addEventListener("hashchange", () => show(location.hash.slice(1)));
 
+// ---------------------------------------------------------------- graphs (sharp at any size, theme colours)
+function spark(canvas, series, opts = {}) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (opts.grid) {
+    ctx.strokeStyle = css("--line"); ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) { const y = Math.round(h * i / 4) + .5; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  }
+  const max = opts.max || Math.max(1, ...series.flatMap((s) => s.data || [])) * 1.15;
+  series.forEach((s) => {
+    const d = s.data || []; if (d.length < 2) return;
+    const color = css(s.color), step = w / (Math.max(d.length, opts.fill ? 2 : (opts.points || 120)) - 1);
+    ctx.beginPath();
+    d.forEach((v, i) => { const x = w - (d.length - 1 - i) * step, y = h - Math.min(v / max, 1) * (h - 3) - 1.5; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.strokeStyle = color; ctx.lineWidth = opts.thin ? 1.5 : 2; ctx.lineJoin = "round"; ctx.stroke();
+    ctx.lineTo(w, h); ctx.lineTo(w - (d.length - 1) * step, h); ctx.closePath();
+    const g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, color + "40"); g.addColorStop(1, color + "00");
+    ctx.fillStyle = g; ctx.fill();
+  });
+  if (opts.label) { ctx.fillStyle = css("--faint"); ctx.font = "11px ui-sans-serif,system-ui,sans-serif"; ctx.fillText(opts.label(max), 4, 12); }
+}
 function barRow(label, right, segs) {
   const row = el("div", "bar-row"), top = el("div", "bar-label");
-  top.append(el("span", "", label), el("span", "muted", right));
+  top.append(el("span", "", label), el("span", "", right));
   const bar = el("div", "bar");
   segs.forEach((s) => { const i = el("i", s.cls); i.style.width = Math.max(0, Math.min(100, s.pct)) + "%"; bar.append(i); });
   row.append(top, bar); return row;
 }
 
-// ---------------------------------------------------------------- live panel
+// ---------------------------------------------------------------- live numbers (every 1.5 s)
 function renderLive(d) {
   if (!d.cpu) return;
-  $("cpu-sum").textContent = d.cpu.total.toFixed(0) + "% · " + d.ncpu + " cores";
-  spark($("cpu-graph"), [{ data: d.history.cpu, color: "#5eead4" }, { data: d.history.mem, color: "#a78bfa" }], { max: 100, label: () => "cpu (green) · memory (violet)  0–100%" });
+  const m = d.mem, mp = m.total ? 100 * m.used / m.total : 0;
+  $("t-cpu").textContent = d.cpu.total.toFixed(0) + "%";
+  $("t-cpu-sub").textContent = d.ncpu + " cores · load " + d.load[0].toFixed(2);
+  $("t-mem").textContent = mp.toFixed(0) + "%";
+  $("t-mem-sub").textContent = bytes(m.used) + " of " + bytes(m.total);
+  const tn = $("t-net"); clear(tn); tn.append(el("span", "", "↓ " + rate(d.net.rx)), el("span", "", "↑ " + rate(d.net.tx)));
+  $("t-net-sub").textContent = "down · up, now";
+  if (view === "overview") {
+    spark($("g-cpu-mini"), [{ data: d.history.cpu, color: "--accent" }], { max: 100, fill: true, thin: true });
+    spark($("g-mem-mini"), [{ data: d.history.mem, color: "--violet" }], { max: 100, fill: true, thin: true });
+    spark($("g-net-mini"), [{ data: d.history.rx, color: "--blue" }, { data: d.history.tx, color: "--warn" }], { fill: true, thin: true });
+  }
+  $("health").title = "up " + uptime(d.uptime);
+  if (view !== "system") return;
+  $("cpu-sum").textContent = d.cpu.total.toFixed(0) + "% of " + d.ncpu + " cores";
+  spark($("g-cpu"), [{ data: d.history.cpu, color: "--accent" }, { data: d.history.mem, color: "--violet" }], { max: 100, grid: true });
+  $("loadline").textContent = "load " + d.load.map((x) => x.toFixed(2)).join(" · ") + " · " + d.nprocs + " processes · up " + uptime(d.uptime);
   const cores = $("cores"); clear(cores);
-  d.cpu.cores.forEach((p, i) => {
-    const r = el("div"), l = el("div", "bar-label"); l.append(el("span", "", "cpu" + i), el("span", "muted", p.toFixed(0) + "%"));
-    const b = el("div", "bar"), f = el("i", tone(p)); f.style.width = p + "%"; b.append(f); r.append(l, b); cores.append(r);
-  });
-  $("loadline").textContent = "load " + d.load.map((x) => x.toFixed(2)).join("  ") + " · " + d.nprocs + " processes";
-  $("clock").textContent = "up " + uptime(d.uptime) + " · " + new Date().toLocaleTimeString();
-
-  const m = d.mem, pct = (x) => m.total ? 100 * x / m.total : 0;
-  const mb = $("mem-bars"); clear(mb);
+  d.cpu.cores.forEach((p, i) => cores.append(barRow("cpu" + i, p.toFixed(0) + "%", [{ pct: p, cls: tone(p) }])));
+  const pct = (x) => m.total ? 100 * x / m.total : 0, mb = $("mem-bars"); clear(mb);
   mb.append(barRow("RAM", bytes(m.used) + " / " + bytes(m.total), [{ pct: pct(m.used), cls: tone(pct(m.used)) }, { pct: pct(m.cached), cls: "c-mute" }]));
   if (m.swap_total) mb.append(barRow("Swap", bytes(m.swap_used) + " / " + bytes(m.swap_total), [{ pct: 100 * m.swap_used / m.swap_total, cls: "c-blue" }]));
-  $("mem-sum").textContent = pct(m.used).toFixed(0) + "% used · " + bytes(m.available) + " available";
-
-  $("net-sum").textContent = "↓ " + rate(d.net.rx) + "  ↑ " + rate(d.net.tx);
-  spark($("net-graph"), [{ data: d.history.rx, color: "#60a5fa" }, { data: d.history.tx, color: "#fbbf24" }], { label: (mx) => "down (blue) · up (yellow)  peak " + rate(mx) });
-  $("io-sum").textContent = "read " + rate(d.diskio.read) + "  write " + rate(d.diskio.write);
-  spark($("io-graph"), [{ data: d.history.dr, color: "#4ade80" }, { data: d.history.dw, color: "#f87171" }], { label: (mx) => "read (green) · write (red)  peak " + rate(mx) });
+  $("mem-sum").textContent = bytes(m.available) + " free";
+  $("net-sum").textContent = "↓ " + rate(d.net.rx) + " · ↑ " + rate(d.net.tx);
+  spark($("g-net"), [{ data: d.history.rx, color: "--blue" }, { data: d.history.tx, color: "--warn" }], { grid: true, label: (mx) => "peak " + rate(mx) });
+  $("io-sum").textContent = "read " + rate(d.diskio.read) + " · write " + rate(d.diskio.write);
+  spark($("g-io"), [{ data: d.history.dr, color: "--ok" }, { data: d.history.dw, color: "--bad" }], { grid: true, label: (mx) => "peak " + rate(mx) });
   renderProcs(d);
 }
 
@@ -72,13 +101,13 @@ function renderProcs(d) {
   const body = $("ptable").tBodies[0]; clear(body);
   rows.slice(0, 25).forEach((p) => {
     const tr = el("tr");
-    [[p.pid, ""], [p.name, ""], [p.user, ""], [p.cpu.toFixed(1), "num"], [bytes(p.rss), "num"], [p.cmd, "muted"]].forEach(([t, c]) => tr.append(el("td", c, String(t))));
+    [[p.pid, ""], [p.name, ""], [p.user, "hide-sm"], [p.cpu.toFixed(1), "num"], [bytes(p.rss), "num"], [p.cmd, "muted hide-sm"]].forEach(([t, c]) => tr.append(el("td", c, String(t))));
     body.append(tr);
   });
-  $("pcount").textContent = "Top " + Math.min(25, rows.length) + " of " + d.nprocs + " processes (CPU % is per core, like top)";
+  $("pcount").textContent = "Top " + Math.min(25, rows.length) + " of " + d.nprocs + " · CPU is per core, like top";
 }
 
-// ---------------------------------------------------------------- slow panel
+// ---------------------------------------------------------------- the slower picture (every 10 s)
 const host = location.hostname, viaLocal = ["127.0.0.1", "localhost", "[::1]"].includes(host);
 // opened through a proxy (HTTPS on the default port, by name: a domain, a Cloudflare link): that name only
 // leads to the dashboard, so the other apps' links use the server's own address (they work at home)
@@ -86,104 +115,161 @@ const viaProxy = !viaLocal && location.protocol === "https:" && !location.port &
 const isPrivate = (ip) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 
 function tunnelCmd() {
-  const a = slow.access || {}; const loop = (slow.services || []).filter((s) => s.scope === "loopback" && s.web).map((s) => s.port);
+  const a = slow.access || {}, loop = (slow.services || []).filter((s) => s.scope === "loopback" && s.web).map((s) => s.port);
   if (a.dashboard_port && !loop.includes(a.dashboard_port)) loop.push(a.dashboard_port);
-  const target = (viaLocal ? (a.public_host || "<server-ip>") : host);
+  const target = (viaLocal || viaProxy ? (a.public_host || "<server-ip>") : host);
   return "ssh -N " + loop.map((p) => "-L " + p + ":127.0.0.1:" + p).join(" ") + " -p " + (a.ssh_port || 22) + " " + (a.ssh_user || "admin") + "@" + target;
 }
-
+// a container name ("media-radarr-1") or a page title, as people say it ("Radarr")
+const NICE = { jellyseerr: "Jellyseerr", adguard: "AdGuard Home", vaultwarden: "Vaultwarden", audiobookshelf: "Audiobookshelf", qbittorrent: "qBittorrent", sabnzbd: "SABnzbd", authelia: "Authelia", forgejo: "Forgejo", paperless: "Paperless", syncthing: "Syncthing", portainer: "Portainer", navidrome: "Navidrome", jellyfin: "Jellyfin" };
+function appName(s) {
+  let n = s.name || s.title || "";
+  const tun = /-tunnel-([a-z0-9-]+?)-\d+$/.exec(n);
+  if (tun) return "VPN tunnel " + tun[1];
+  if (/^Caddy works/.test(n)) return "Caddy";
+  const m = /^(?:[a-z0-9]+-)?([a-z0-9]+?)(?:-tunnel-[a-z0-9]+)?-\d+$/.exec(n);
+  if (m) n = m[1];
+  if (/^tunnel/.test(n)) n = "VPN tunnel";
+  if (NICE[n.toLowerCase()]) return NICE[n.toLowerCase()];
+  if (!n || /^Port \d+$/.test(n)) return "Port " + s.port;
+  return /^[a-z]/.test(n) ? n.charAt(0).toUpperCase() + n.slice(1) : n;
+}
+function appUrl(s) {
+  const homeIp = ((slow.info || {}).ips || []).find(isPrivate) || ((slow.info || {}).ips || [])[0] || host;
+  const where = s.scope === "loopback" ? "127.0.0.1" : (s.scope === "addr" && /^\d+\.\d+\.\d+\.\d+$/.test(s.addr) ? s.addr : (viaProxy ? homeIp : host));
+  return { url: "http://" + where + ":" + s.port + "/", where, reachable: s.scope !== "loopback" || viaLocal };
+}
 function serviceCard(s) {
-  const reachable = s.scope !== "loopback" || viaLocal;
-  // a service bound to one specific IPv4 address is only reachable on that address
-  const home = ((slow.info || {}).ips || []).find(isPrivate) || ((slow.info || {}).ips || [])[0] || host;
-  const where = s.scope === "loopback" ? "127.0.0.1" : (s.scope === "addr" && /^\d+\.\d+\.\d+\.\d+$/.test(s.addr) ? s.addr : (viaProxy ? home : host));
-  const url = "http://" + where + ":" + s.port + "/";
+  const { url, where, reachable } = appUrl(s);
   const node = reachable ? el("a", "card") : el("div", "card off");
   if (reachable) { node.href = url; node.target = "_blank"; node.rel = "noopener noreferrer"; }
-  const t = el("div", "title"); const dot = el("span", "dot" + (s.status && s.status >= 500 ? " bad" : "")); t.append(dot, document.createTextNode(s.name || s.title || ("Port " + s.port)));
+  const t = el("div", "title"); t.append(el("span", "dot" + (s.status && s.status >= 500 ? " bad" : "")), document.createTextNode(appName(s)));
   const sub = el("div", "sub");
   sub.append(el("span", "", ":" + s.port));
-  sub.append(el("span", "badge " + (s.scope === "loopback" ? "local" : "lan"), s.scope === "loopback" ? "localhost only" : "network"));
-  if (s.status) sub.append(el("span", "", "HTTP " + s.status));
-  if (reachable && viaProxy && s.scope !== "loopback") sub.append(el("span", "badge local", "at home"));
+  if (s.scope === "loopback") sub.append(el("span", "tag local", "this server only"));
+  else if (viaProxy) sub.append(el("span", "tag home", "at home"));
+  else sub.append(el("span", "tag net", "network"));
   node.append(t, sub);
-  if (!reachable) node.title = "Listens on localhost only. Use the SSH tunnel button, then open this page via 127.0.0.1.";
+  if (!reachable) node.title = "Listens on the server only. Copy the SSH tunnel command, run it on your computer, then open http://127.0.0.1:" + s.port;
   else if (viaProxy && s.scope !== "loopback") node.title = "You opened the dashboard through " + host + ", which only leads to the dashboard. This app answers at " + where + ":" + s.port + " on your home network (or through a VPN / the SSH tunnel).";
   return node;
 }
 
+function problemsOf(d) {
+  const out = [];
+  (d.failed_units || []).forEach((u) => out.push(["bad", "Service failed: " + u]));
+  (d.raid || []).forEach((r) => { if (r.degraded) out.push(["bad", "RAID " + r.name + " is degraded [" + r.health + "]"]); else if (r.progress) out.push(["warn", "RAID " + r.name + ": " + r.progress]); });
+  (d.disks || []).forEach((k) => { const p = 100 * k.used / k.total; if (p >= 90) out.push([p >= 95 ? "bad" : "warn", k.mount + " is " + p.toFixed(0) + "% full"]); });
+  (d.docker || []).forEach((c) => { if (c.state !== "running" && !/Exited \(0\)/.test(c.status)) out.push(["warn", "Container " + c.name + ": " + c.status]); });
+  (d.tunnels || []).forEach((t) => { if (!t.up) out.push(["bad", "VPN tunnel " + t.name + " is down"]); });
+  (d.problems || []).forEach((p) => { if (!out.some(([, t]) => p.includes(t))) out.push(["bad", p]); });
+  if (d.gpu && d.gpu.reboot_pending) out.push(["warn", "Reboot once to finish the GPU setup (GuC/HuC)"]);
+  return out;
+}
+
 function renderSlow(d) {
   if (!d.info) return;
-  $("host").textContent = d.info.hostname;
-  $("osline").textContent = d.info.os + " · kernel " + d.info.kernel + ((d.info.ips || []).length ? " · " + d.info.ips.join(", ") : "");
+  document.querySelectorAll("[data-host]").forEach((n) => { n.textContent = d.info.hostname; n.classList.remove("loading"); });
+  $("health").hidden = false;
+  $("osline").textContent = d.info.os + ((d.info.ips || []).length ? " · " + d.info.ips.join(", ") : "");
   document.title = d.info.hostname + " · dashboard";
+  document.querySelector('.nav a[data-view="media"]').hidden = !d.library;
 
-  const web = (d.services || []).filter((s) => s.web), other = (d.services || []).filter((s) => !s.web);
-  const sv = $("services"); clear(sv);
-  web.forEach((s) => sv.append(serviceCard(s)));
-  if (!web.length) sv.append(el("div", "muted", "No web services detected yet."));
-  const pr = $("ports"); clear(pr);
-  other.forEach((s) => pr.append(el("span", "", ":" + s.port + (s.name ? " " + s.name : "") + " · " + (s.scope === "loopback" ? "local" : "network") + " · " + s.owner)));
-  const lw = $("links-wrap"), lk = $("links"); clear(lk); lw.hidden = !(d.links || []).length;
-  (d.links || []).forEach((l) => { const a = el("a", "card"); a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.append(el("div", "title", l.name || l.url), el("div", "sub", l.note || l.url)); lk.append(a); });
+  // health pill + alerts
+  const probs = problemsOf(d), pill = $("health");
+  pill.className = "pill" + (probs.some(([k]) => k === "bad") ? " bad" : probs.length ? " warn" : "");
+  pill.textContent = probs.length ? probs.length + (probs.length === 1 ? " problem" : " problems") : "All good";
+  const al = $("alerts"); clear(al); al.hidden = !probs.length;
+  probs.forEach(([k, t]) => al.append(el("div", "alert " + k, t)));
 
-  // alerts
-  const al = $("alerts"); clear(al); const alerts = [];
-  (d.failed_units || []).forEach((u) => alerts.push(["bad", "Failed service: " + u]));
-  (d.raid || []).forEach((r) => { if (r.degraded) alerts.push(["bad", "RAID " + r.name + " is DEGRADED [" + r.health + "]"]); else if (r.progress) alerts.push(["warn", "RAID " + r.name + ": " + r.progress]); });
-  (d.disks || []).forEach((k) => { const p = 100 * k.used / k.total; if (p >= 90) alerts.push([p >= 95 ? "bad" : "warn", k.mount + " is " + p.toFixed(0) + "% full"]); });
-  (d.docker || []).forEach((c) => { if (c.state !== "running" && !/Exited \(0\)/.test(c.status)) alerts.push(["warn", "Container " + c.name + ": " + c.status]); });
-  (d.problems || []).forEach((p) => { if (!alerts.some(([, t]) => p.includes(t))) alerts.push(["bad", p]); });
-  if (d.gpu && d.gpu.reboot_pending) alerts.push(["warn", "Reboot once to finish the GPU setup (GuC/HuC)"]);
-  al.hidden = !alerts.length; alerts.forEach(([k, t]) => al.append(el("div", "alert " + k, t)));
+  // disk tile: the root filesystem (else the fullest)
+  const disks = d.disks || [], root = disks.find((k) => k.mount === "/") || disks.slice().sort((a, b) => b.used / b.total - a.used / a.total)[0];
+  if (root) {
+    const p = 100 * root.used / root.total;
+    $("t-disk").textContent = p.toFixed(0) + "%";
+    $("t-disk-sub").textContent = bytes(root.total - root.used) + " free";
+    const bar = $("t-disk-bar"); bar.style.width = p + "%"; bar.className = p >= 90 ? "bad" : p >= 75 ? "warn" : "";
+  }
 
-  // this server: GPU, connections, library
+  // this server
   const srv = $("server"); clear(srv); let any = false;
-  const kv = (k, v) => { const r = el("div", "kv"); r.append(el("span", "muted", k), el("span", "", v)); srv.append(r); any = true; };
+  const fact = (k, v, cls) => { srv.append(el("dt", "", k), el("dd", cls || "", v)); any = true; };
   const codec = { h264: "H.264", hevc: "HEVC", hevc10: "HEVC 10-bit", av1: "AV1", vp9: "VP9" };
-  if (d.gpu) kv("GPU", d.gpu.model + " · " + String(d.gpu.method || "").toUpperCase() + " encodes " + (d.gpu.encode || []).map((c) => codec[c]).filter(Boolean).join(", "));
-  if (d.network) {
-    (d.network.links || []).forEach((l) => kv("Link " + l.name, l.dev + " · " + (l.state === "up" ? "up" : l.state) + (l.addr ? " · " + l.addr : "")));
-    (d.network.exposed || []).forEach((x) => kv(x.app, "port " + x.port + " on " + x.links.join(", ")));
-  }
-  (d.tunnels || []).forEach((t) => kv("VPN " + t.name, t.up
-    ? "up" + (t.public_ip ? " · exits at " + t.public_ip : "") + ([t.city, t.country].filter(Boolean).length ? " (" + [t.city, t.country].filter(Boolean).join(", ") + ")" : "")
-    : "DOWN · " + t.status));
+  if (live.uptime) fact("Up", uptime(live.uptime));
   if (d.library) {
-    const k = d.library.by_kind || {};
-    kv("Library", (k.movie || 0) + " movies · " + (k.episode || 0) + " episodes of " + (d.library.shows || 0) + " shows · " + (k.track || 0) + " tracks");
-    kv("", bytes(d.library.size_bytes || 0) + " · " + (d.library.hours || 0) + " hours" + (d.library.hdr ? " · " + d.library.hdr + " HDR" : ""));
+    const k = d.library.by_kind || {}, parts = [];
+    if (k.movie) parts.push(k.movie + " movies");
+    if (k.episode) parts.push(k.episode + " episodes");
+    if (k.track) parts.push(k.track + " tracks");
+    fact("Library", (parts.join(" · ") || "empty") + (d.library.size_bytes ? " · " + bytes(d.library.size_bytes) : ""));
   }
+  if (d.gpu) fact("GPU", d.gpu.model.replace(/^(Intel|Advanced Micro Devices).*?\[/, "").replace(/\]$/, "") + " · encodes " + (d.gpu.encode || []).map((c) => codec[c]).filter(Boolean).join(", "));
+  (d.tunnels || []).forEach((t) => fact("VPN " + t.name, t.up ? "up" + (t.public_ip ? " · " + t.public_ip : "") + ([t.city, t.country].filter(Boolean).length ? " · " + [t.city, t.country].filter(Boolean).join(", ") : "") : "down · " + t.status, t.up ? "" : "down"));
+  if (d.network) (d.network.links || []).forEach((l) => fact("Link " + l.name, l.dev + (l.addr ? " · " + l.addr : "") + " · " + l.state, l.state === "up" ? "" : "down"));
+  const running = (d.docker || []).filter((c) => c.state === "running").length;
+  if (d.docker) fact("Containers", running + " running" + (d.docker.length > running ? " · " + (d.docker.length - running) + " stopped" : ""));
   $("server-panel").hidden = !any;
 
-  // disks
+  // quick apps on the overview, all apps on Apps
+  const web = (d.services || []).filter((s) => s.web && s.port !== (d.access || {}).dashboard_port), other = (d.services || []).filter((s) => !s.web);
+  web.sort((a, b) => (/^Port /.test(appName(a)) - /^Port /.test(appName(b))) || appName(a).localeCompare(appName(b)));
+  const qa = $("quick-apps"); clear(qa);
+  web.slice(0, 12).forEach((s) => {
+    const { url, reachable } = appUrl(s), a = el(reachable ? "a" : "span", reachable ? "" : "off");
+    if (reachable) { a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    a.append(el("span", "dot" + (s.status && s.status >= 500 ? " bad" : "")), document.createTextNode(appName(s)));
+    qa.append(a);
+  });
+  if (!web.length) qa.append(el("p", "muted", "No web apps found yet."));
+  if (view === "apps") {
+    const sv = $("services"); clear(sv);
+    web.forEach((s) => sv.append(serviceCard(s)));
+    if (!web.length) sv.append(el("p", "muted", "No web apps found yet."));
+    const pr = $("ports"); clear(pr);
+    other.forEach((s) => pr.append(el("span", "", ":" + s.port + (s.name ? " " + s.name : "") + " · " + s.owner)));
+    const lw = $("links-wrap"), lk = $("links"); clear(lk); lw.hidden = !(d.links || []).length;
+    (d.links || []).forEach((l) => { const a = el("a", "card"); a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.append(el("div", "title", l.name || l.url), el("div", "sub", l.note || l.url)); lk.append(a); });
+  }
+  if (view !== "system") return;
+
+  // disks, raid, temperatures
   const dk = $("disks"); clear(dk);
-  (d.disks || []).forEach((k) => { const p = 100 * k.used / k.total; dk.append(barRow(k.mount + "  (" + k.fs + ", " + k.device + ")", bytes(k.used) + " / " + bytes(k.total) + " · " + p.toFixed(0) + "%", [{ pct: p, cls: tone(p) }])); });
-  if (!(d.disks || []).length) dk.append(el("div", "muted", "No mounted disks found."));
+  disks.forEach((k) => { const p = 100 * k.used / k.total; dk.append(barRow(k.mount + " · " + k.fs, bytes(k.used) + " / " + bytes(k.total), [{ pct: p, cls: tone(p) }])); });
+  if (!disks.length) dk.append(el("p", "muted", "No mounted disks found."));
   const rd = $("raid"); clear(rd);
-  (d.raid || []).forEach((r) => { const ok = !r.degraded; const row = el("div", "bar-row"); row.append(el("div", "bar-label", "")); row.firstChild.append(el("span", "", "RAID " + r.name + " " + r.level), el("span", ok ? "muted" : "", (r.health || r.state) + (r.progress ? " · " + r.progress : ""))); const b = el("div", "bar"), f = el("i", ok ? "c-ok" : "c-bad"); f.style.width = "100%"; b.append(f); row.append(b); rd.append(row); });
+  (d.raid || []).forEach((r) => rd.append(barRow("RAID " + r.name + " " + r.level, (r.health || r.state) + (r.progress ? " · " + r.progress : ""), [{ pct: 100, cls: r.degraded ? "c-bad" : "c-ok" }])));
   const tp = $("temps"); clear(tp); (d.temps || []).forEach((t) => tp.append(el("span", "", t.label + " " + t.c.toFixed(0) + "°C")));
 
-  // docker
+  // containers
   const dc = $("docker"); clear(dc);
-  if (d.docker === null || d.docker === undefined) { dc.append(el("div", "muted", "Docker not available to the dashboard.")); $("docker-sum").textContent = ""; }
+  if (d.docker === null || d.docker === undefined) { dc.append(el("p", "muted", "Docker is not available to the dashboard.")); $("docker-sum").textContent = ""; }
   else {
-    const running = d.docker.filter((c) => c.state === "running").length; $("docker-sum").textContent = running + " running / " + d.docker.length;
-    const tw = el("div", "table-wrap"), t = el("table"), hd = el("thead"), hr = el("tr");
-    ["Container", "State", "Ports", "Image"].forEach((h) => hr.append(el("th", "", h))); hd.append(hr); t.append(hd);
-    const tb = el("tbody");
-    d.docker.forEach((c) => { const tr = el("tr"); const st = el("td"); st.append(el("span", "dot" + (c.state === "running" ? "" : " bad")), document.createTextNode(c.status)); tr.append(el("td", "", c.name), st, el("td", "muted", c.ports.map((p) => p.host + "→" + p.container).join(" ")), el("td", "muted", c.image)); tb.append(tr); });
-    t.append(tb); tw.append(t); dc.append(tw);
+    $("docker-sum").textContent = running + " of " + d.docker.length + " running";
+    const list = el("div", "containers");
+    d.docker.forEach((c) => {
+      const r = el("div", "ctr");
+      r.append(el("span", "dot" + (c.state === "running" ? (/unhealthy/.test(c.status) ? " warn" : "") : " bad")), el("span", "name", c.name), el("span", "state", c.status), el("span", "img", c.image + (c.ports.length ? "  ·  " + c.ports.map((p) => p.host + "→" + p.container).join(" ") : "")));
+      list.append(r);
+    });
+    dc.append(list);
   }
 }
 
-// ---------------------------------------------------------------- media: find, library, list, franchise (medialib)
-let mTab = "find";
-const mStatus = { have: ["have it", "have"], wanted: ["wanted", "added"], pending: ["wanted", "added"], added: ["wanted", "added"],
-  known: ["known", "nf"], unavailable: ["unavailable", "error"], "not found": ["not found", "error"], error: ["problem", "error"] };
-function badge(st) { const [t, c] = mStatus[st] || [st || "", ""]; return st ? el("span", "st " + c, t) : el("span"); }
-function yr(x) { return x.year ? " (" + x.year + ")" : ""; }
-function btn(text, fn, ghost = true) { const b = el("button", ghost ? "ghost" : "", text); b.type = "button"; b.addEventListener("click", fn); return b; }
+// ---------------------------------------------------------------- media: find, library, my list, franchise
+let mTab = "find", mStarted = false, mListFilter = "", mSeq = 0;
+const ST = { have: ["have it", "have"], pending: ["wanted", "wanted"], added: ["wanted", "wanted"], wanted: ["wanted", "wanted"],
+  known: ["known", "known"], unavailable: ["unavailable", "problem"], "not found": ["not found", "problem"], error: ["problem", "problem"] };
+const statusChip = (st) => { const [t, c] = ST[st] || [st, ""]; return el("span", "st " + c, t); };
+const yearOf = (x) => x.year ? String(x.year) : "";
+const KIND = { movie: "Movie", show: "Show", album: "Album", episode: "Episode", track: "Track" };
+
+function toast(text, err) {
+  const t = $("toast"); t.textContent = text; t.className = "toast" + (err ? " err" : ""); t.hidden = false;
+  clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, 3800);
+}
+function say(text, err) { const m = $("m-msg"); m.textContent = text || ""; m.className = "msg" + (err ? " err" : ""); }
+function loading(text) { const m = $("m-msg"); clear(m); m.className = "msg"; m.append(el("span", "spin"), document.createTextNode(text)); }
+function button(text, cls, fn) { const b = el("button", cls, text); b.type = "button"; b.addEventListener("click", fn); return b; }
 async function mPost(path, body) {
   const r = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (r.status === 401) { location.href = "/login"; throw new Error("signed out"); }
@@ -191,107 +277,168 @@ async function mPost(path, body) {
   if (!r.ok) throw new Error(d.error || "Something went wrong.");
   return d;
 }
-function say(t) { $("m-msg").textContent = t || ""; }
-async function act(fn, done) { try { say("…"); const d = await fn(); say(done(d)); } catch (e) { say(e.message); } }
-
-function card(x, kind) {
-  const r = el("div", "mrow");
-  if (x.poster) { const i = el("img", "poster"); i.src = x.poster; i.alt = ""; i.loading = "lazy"; r.append(i); } else r.append(el("div", "poster none"));
-  const body = el("div", "mbody");
-  const head = el("div", "mhead"); head.append(el("strong", "", (x.artist ? x.artist + " - " : "") + x.title + yr(x)), badge(x.status));
-  body.append(head);
-  if (x.overview) body.append(el("div", "note", x.overview));
-  const acts = el("div", "actions");
-  if (!x.status || ["known", "unavailable", "not found"].includes(x.status)) {
-    acts.append(btn("Get it", () => act(() => mPost("/api/titles", { query: x.want, kind }), (d) => (d.wanted && d.wanted.note) || "On the list."), false));
-  }
-  if (!x.status) acts.append(btn("Know it", () => act(() => mPost("/api/titles", { query: x.want, kind, status: "known" }), () => "Recorded, not downloaded.")));
-  if (kind === "movie" && x.tmdb) acts.append(btn("Series", () => showRelated("tmdb:" + x.tmdb)));
-  body.append(acts); r.append(body);
-  return r;
+async function act(btn, fn, done, after) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "…";
+  try { const d = await fn(); toast(done(d)); if (after) after(); }
+  catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = label; }
 }
-async function showRelated(q) {
-  const out = $("m-out"); clear(out); say("Looking up the series…");
+function empty(title, text) { const e = el("div", "empty"); e.append(el("strong", "", title)); if (text) e.append(document.createTextNode(text)); return e; }
+
+function posterCard(x, kind) {
+  const c = el("div", "pcard"), art = el("div", "art");
+  if (x.poster) { const i = el("img"); i.src = x.poster; i.alt = ""; i.loading = "lazy"; i.addEventListener("error", () => { i.remove(); art.prepend(el("div", "ph", x.title)); }); art.append(i); }
+  else art.append(el("div", "ph", x.title));
+  if (x.status) art.append(statusChip(x.status));
+  c.append(art, el("div", "t", (x.artist ? x.artist + " – " : "") + x.title), el("div", "m", [yearOf(x), kind !== "movie" ? KIND[kind] : ""].filter(Boolean).join(" · ") || " "));
+  const acts = el("div", "acts");
+  if (!x.status || ["known", "unavailable", "not found"].includes(x.status)) {
+    acts.append(button("Get it", "primary", (e) => act(e.currentTarget, () => mPost("/api/titles", { query: x.want, kind }), (d) => x.title + ": " + ((d.wanted && d.wanted.note) || "on the list"), () => mRun(true))));
+  }
+  if (!x.status) acts.append(button("Know", "btn", (e) => act(e.currentTarget, () => mPost("/api/titles", { query: x.want, kind, status: "known" }), () => x.title + ": recorded, not downloaded", () => mRun(true))));
+  if (kind === "movie" && x.tmdb) { const b = button("Series", "btn", () => showRelated("tmdb:" + x.tmdb, x.title)); b.title = "Prequels and sequels"; acts.append(b); }
+  if (acts.childNodes.length) c.append(acts);
+  return c;
+}
+function thumb(x) {
+  if (x.poster) { const i = el("img", "thumb"); i.src = x.poster; i.alt = ""; i.loading = "lazy"; return i; }
+  const p = el("div", "thumb ph"); p.append(icon("media")); return p;
+}
+
+async function showRelated(q, title) {
+  const out = $("m-out"); clear(out); $("m-bar").hidden = true; loading("Looking up the series of " + title + "…");
   try {
     const d = await get("/api/related?" + new URLSearchParams({ q, kind: "movie" }));
-    if (d.error) { say(d.error); return; }
-    if (!d.collection) { say("Not part of a series."); return; }
-    say(""); out.append(el("h3", "", d.collection));
-    (d.items || []).forEach((x) => out.append(card(x, "movie")));
-  } catch (e) { say("The catalog did not answer."); }
+    if (d.error) { say(d.error, true); return; }
+    say("");
+    if (!d.collection) { out.append(empty(title + " is not part of a series")); return; }
+    const head = el("div", "section-title"); head.append(el("h2", "", d.collection), button("Back to results", "btn btn-sm", () => mRun()));
+    const grid = el("div", "posters"); (d.items || []).forEach((x) => grid.append(posterCard(x, "movie")));
+    out.append(head, grid);
+  } catch (e) { say("The catalog did not answer.", true); }
 }
-async function mRun() {
-  const out = $("m-out"), kind = $("m-kind").value, q = $("m-q").value.trim();
-  clear(out); say("…");
+
+async function mRun(quiet) {
+  const out = $("m-out"), kind = $("m-kind").value, q = $("m-q").value.trim(), seq = ++mSeq;
+  if (!quiet) { clear(out); $("m-bar").hidden = true; }
   try {
     if (mTab === "find") {
+      if (!q) { say(""); clear(out); out.append(empty("Find something to watch or hear", "Search by title. Results come with posters and what you already have.")); return; }
+      if (!quiet) loading("Searching…");
       const d = await get("/api/lookup?" + new URLSearchParams({ q, kind }));
-      if (d.error) { say(d.error); return; }
-      say(d.length ? "" : "Nothing found."); d.forEach((x) => out.append(card(x, kind)));
+      if (seq !== mSeq) return;
+      clear(out);
+      if (d.error) { say(d.error, true); return; }
+      say("");
+      if (!d.length) { out.append(empty("Nothing found", "Try another spelling, or the original title.")); return; }
+      const grid = el("div", "posters"); d.forEach((x) => grid.append(posterCard(x, kind))); out.append(grid);
     } else if (mTab === "library") {
+      if (!quiet) loading("Searching your library…");
       const d = await get("/api/library?" + new URLSearchParams({ q, kind }));
-      if (d.error) { say(d.error); return; }
-      say(d.length ? d.length + " file(s)" : "Not in the library.");
+      if (seq !== mSeq) return;
+      clear(out);
+      if (d.error) { say(d.error, true); return; }
+      say(d.length ? d.length + (d.length === 1 ? " file" : " files") : "");
+      if (!d.length) { out.append(empty(q ? "Not in your library" : "Your library is empty", q ? "Look for it under Find." : "")); return; }
+      const rows = el("div", "rows");
       d.slice(0, 200).forEach((x) => {
-        const r = el("div", "wrow"), what = x.kind === "episode" ? x.show + " S" + String(x.season || 0).padStart(2, "0") + "E" + String(x.episode || 0).padStart(2, "0") + " " + (x.title || "")
-          : x.kind === "track" ? (x.artist || "?") + " - " + (x.album || "?") + " - " + (x.title || "") : x.title + yr(x);
-        r.append(el("span", "st have", x.height ? x.height + "p" : x.kind), el("span", "", what), el("span", "note", [x.alangs && "audio " + x.alangs, (x.slangs || x.ext_subs) && "subs " + [x.slangs, x.ext_subs].filter(Boolean).join(",")].filter(Boolean).join(" · ")));
-        out.append(r);
+        const what = x.kind === "episode" ? x.show + " · S" + String(x.season || 0).padStart(2, "0") + "E" + String(x.episode || 0).padStart(2, "0") + (x.title ? " · " + x.title : "")
+          : x.kind === "track" ? (x.title || "?") : x.title + (x.year ? " (" + x.year + ")" : "");
+        const meta = x.kind === "track" ? [(x.artist || "?") + " – " + (x.album || "?")] : [x.height ? x.height + "p" + (x.hdr ? " HDR" : "") : "", x.vcodec ? x.vcodec.toUpperCase() : "", x.alangs ? "audio " + x.alangs : "", (x.slangs || x.ext_subs) ? "subs " + [x.slangs, x.ext_subs].filter(Boolean).join(",") : ""];
+        const r = el("div", "row compact"), b = el("div", "body"), end = el("div", "end");
+        b.append(el("div", "t", what), el("div", "m", meta.filter(Boolean).join(" · ") || KIND[x.kind]));
+        end.append(el("span", "tag", KIND[x.kind] || x.kind));
+        r.append(b, end); rows.append(r);
       });
+      out.append(rows);
     } else if (mTab === "list") {
-      const d = await get("/api/titles?" + new URLSearchParams({ status: $("m-status").value }));
-      say(d.length ? "" : "Nothing here yet.");
+      const d = await get("/api/titles?" + new URLSearchParams(mListFilter ? { status: mListFilter } : {}));
+      if (seq !== mSeq) return;
+      clear(out); say("");
+      if (!d.length) { out.append(empty(mListFilter ? "Nothing " + mListFilter : "Your list is empty", "Titles you want, or keep in mind, show up here.")); return; }
+      const rows = el("div", "rows");
       d.forEach((x) => {
-        const r = el("div", "wrow"), acts = el("span", "actions");
-        if (["known", "unavailable", "not found", "error"].includes(x.status)) acts.append(btn("Get", () => act(() => mPost("/api/titles/" + x.id, { status: "wanted" }), () => "Wanted.").then(mRun)));
-        if (["pending", "added"].includes(x.status)) acts.append(btn("Known", () => act(() => mPost("/api/titles/" + x.id, { status: "known" }), (d2) => (d2.title && d2.title.note) || "Known.").then(mRun)));
-        acts.append(btn("Forget", () => act(() => mPost("/api/titles/" + x.id + "/forget", {}), () => "Forgotten.").then(mRun)));
-        r.append(badge(x.status), el("span", "", (x.title || x.query) + yr(x) + (x.kind !== "movie" ? "  " + x.kind : "")),
-          el("span", "note", [x.collection_name, x.requested_by && "asked by " + x.requested_by, x.note].filter(Boolean).join(" · ")), acts);
-        out.append(r);
+        const r = el("div", "row"), b = el("div", "body"), end = el("div", "end");
+        const note = x.note && !/^in the library$/.test(x.note) ? x.note : "";
+        const asked = x.requested_by && !note.includes(x.requested_by) ? "asked by " + x.requested_by : "";
+        const meta = [yearOf(x), x.kind !== "movie" ? KIND[x.kind] : "", x.collection_name, asked, note].filter(Boolean).join(" · ");
+        b.append(el("div", "t", x.title || x.query), el("div", "m", meta));
+        end.append(statusChip(x.status));
+        if (["known", "unavailable", "not found", "error"].includes(x.status)) end.append(button("Get", "btn btn-sm", (e) => act(e.currentTarget, () => mPost("/api/titles/" + x.id, { status: "wanted" }), () => (x.title || x.query) + ": wanted", () => mRun(true))));
+        if (["pending", "added"].includes(x.status)) end.append(button("Don't download", "btn btn-sm", (e) => act(e.currentTarget, () => mPost("/api/titles/" + x.id, { status: "known" }), (d2) => (d2.title && d2.title.note) || "Marked as known", () => mRun(true))));
+        end.append(button("Remove", "btn btn-sm", (e) => act(e.currentTarget, () => mPost("/api/titles/" + x.id + "/forget", {}), () => (x.title || x.query) + ": removed", () => mRun(true))));
+        r.append(thumb(x), b, end); rows.append(r);
       });
+      out.append(rows);
     } else {
-      await showFranchise(q, "");
+      if (!q) { say(""); clear(out); out.append(empty("A whole franchise at once", "Type a name like MCU, Star Wars or Dune: you get every film and show, and pick the ones you want.")); return; }
+      await showFranchise(q, "", seq);
     }
-  } catch (e) { say("The catalog did not answer."); }
+  } catch (e) { if (seq === mSeq) say("The catalog did not answer.", true); }
 }
-async function showFranchise(q, source) {
-  const out = $("m-out"); clear(out); say("Looking it up…");
+
+async function showFranchise(q, source, seq) {
+  seq = seq || ++mSeq;
+  const out = $("m-out"), bar = $("m-bar"); clear(out); bar.hidden = true; loading("Looking up " + q + "…");
   const d = await get("/api/franchise?" + new URLSearchParams(source ? { q, source } : { q }));
-  if (d.error) { say(d.error); return; }
-  say(""); out.append(el("h3", "", d.name + " · " + (d.items || []).length + " titles"));
+  if (seq !== mSeq) return;   // a newer search is under way
+  clear(out);
+  if (d.error) { say(d.error, true); return; }
+  say("");
+  const items = d.items || [], have = items.filter((x) => x.status === "have").length;
+  const head = el("div", "section-title"); head.append(el("h2", "", d.name), el("span", "muted", items.length + " titles · you have " + have));
+  out.append(head);
   if ((d.alternatives || []).length) {
-    const alt = el("div", "note"); alt.append("Not this one? ");
-    d.alternatives.slice(0, 5).forEach((a) => { const b = btn(a.name, () => showFranchise(q, a.source)); alt.append(b, " "); });
-    out.append(alt);
+    const alts = el("div", "alts"); alts.append(el("span", "", "Not the one?"));
+    d.alternatives.slice(0, 5).forEach((a) => alts.append(button(a.name, "chip", () => showFranchise(q, a.source))));
+    out.append(alts);
   }
-  const boxes = [];
-  (d.items || []).forEach((x) => {
-    const r = el("label", "wrow"), cb = el("input"); cb.type = "checkbox"; cb.disabled = ["have", "wanted"].includes(x.status);
-    boxes.push([cb, x]);
-    r.append(cb, badge(x.status), el("span", "", x.title + yr(x) + (x.kind === "show" ? "  show" : "")));
-    out.append(r);
+  const rows = el("div", "rows"), boxes = [];
+  const update = () => {
+    const n = boxes.filter(([cb]) => cb.checked).length, missing = boxes.filter(([cb, x]) => !cb.disabled && !x.status).length;
+    clear(bar); bar.hidden = false;
+    bar.append(el("span", "count", n ? n + " selected" : missing + " you don't have"));
+    const right = el("div", "toolbar");
+    if (missing) right.append(button(n ? "Clear" : "Select missing", "btn btn-sm", () => { boxes.forEach(([cb, x]) => { if (!cb.disabled) cb.checked = !n && !x.status; }); update(); }));
+    const go = button(n ? "Get " + n : "Get selected", "primary btn-sm", (e) => {
+      const pick = boxes.filter(([cb]) => cb.checked).map(([, x]) => ({ kind: x.kind, tmdb: x.tmdb, title: x.title, year: x.year }));
+      act(e.currentTarget, () => mPost("/api/franchise", { items: pick }), (r) => (r.wanted || []).length + " title(s) on your list", () => showFranchise(q, d.source));
+    });
+    go.disabled = !n; right.append(go); bar.append(right);
+  };
+  items.forEach((x) => {
+    const locked = ["have", "wanted"].includes(x.status), r = el("label", "row compact" + (locked ? " locked" : ""));
+    const cb = el("input"); cb.type = "checkbox"; cb.disabled = locked; cb.setAttribute("aria-label", x.title);
+    cb.addEventListener("change", update); boxes.push([cb, x]);
+    const b = el("div", "body"); b.append(el("div", "t", x.title), el("div", "m", [yearOf(x), x.kind === "show" ? "Show" : ""].filter(Boolean).join(" · ")));
+    const end = el("div", "end"); if (x.status) end.append(statusChip(x.status));
+    r.append(cb, thumb(x), b, end); rows.append(r);
   });
-  const go = btn("Get selected", () => {
-    const items = boxes.filter(([cb]) => cb.checked).map(([, x]) => ({ kind: x.kind, tmdb: x.tmdb, title: x.title, year: x.year }));
-    if (!items.length) { say("Tick the ones you want."); return; }
-    act(() => mPost("/api/franchise", { items }), (r) => (r.wanted || []).length + " title(s) on the wanted list.").then(() => showFranchise(q, d.source));
-  }, false);
-  const all = btn("Tick everything missing", () => boxes.forEach(([cb, x]) => { if (!cb.disabled && !x.status) cb.checked = true; }));
-  const bar = el("div", "actions"); bar.append(go, all); out.append(bar);
+  out.append(rows);
+  update();
 }
-document.querySelectorAll("#media-panel [data-tab]").forEach((b) => b.addEventListener("click", () => {
-  mTab = b.dataset.tab;
-  document.querySelectorAll("#media-panel [data-tab]").forEach((x) => x.classList.toggle("on", x === b));
-  const list = mTab === "list";
-  $("m-q").hidden = list; $("m-q").required = !list; $("m-status").hidden = !list;
-  $("m-kind").hidden = list || mTab === "franchise"; $("m-year").hidden = true; $("m-artist").hidden = true;
-  $("m-q").placeholder = { find: "A title", library: "Search your library", franchise: "A franchise: MCU, Star Wars, Dune…" }[mTab] || "";
-  $("m-go").textContent = list ? "Show" : "Search";
-  clear($("m-out")); say("");
-  if (list) mRun();
-}));
-$("m-form").addEventListener("submit", (e) => { e.preventDefault(); mRun(); });
+
+const PLACEHOLDER = { library: "Search your library", franchise: "A franchise: MCU, Star Wars, Dune…" };
+const kindWord = () => ({ movie: "movies", show: "shows", album: "albums" }[$("m-kind").value]);
+function setTab(t) {
+  mTab = t; mSeq++;
+  document.querySelectorAll("#v-media [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
+  const list = t === "list";
+  $("m-form").hidden = list; $("m-chips").hidden = !list;
+  $("m-kind").hidden = t === "franchise";
+  $("m-q").placeholder = t === "find" ? "Search " + kindWord() : PLACEHOLDER[t];
+  $("m-bar").hidden = true; say("");
+  if (list) renderChips();
+  mRun();
+}
+function renderChips() {
+  const c = $("m-chips"); clear(c);
+  [["", "Everything"], ["wanted", "Wanted"], ["known", "Known"], ["unavailable", "Unavailable"], ["have", "Have it"], ["not found", "Not found"]].forEach(([v, label]) => {
+    const b = button(label, "chip", () => { mListFilter = v; renderChips(); mRun(); }); b.setAttribute("aria-pressed", String(mListFilter === v)); c.append(b);
+  });
+}
+document.querySelectorAll("#v-media [data-tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+$("m-kind").addEventListener("change", () => { if (mTab === "find") $("m-q").placeholder = "Search " + kindWord(); if ($("m-q").value.trim()) mRun(); });
+$("m-form").addEventListener("submit", (e) => { e.preventDefault(); $("m-q").blur(); mRun(); });
 
 // ---------------------------------------------------------------- polling
 async function get(path) {
@@ -303,21 +450,25 @@ async function get(path) {
 async function tickLive() { if (document.hidden) return; try { live = await get("/api/live"); renderLive(live); } catch (e) { /* retry next tick */ } }
 async function tickSlow() {
   if (document.hidden) return;
-  try { slow = await get("/api/slow"); renderSlow(slow); } catch (e) { return; /* retry next tick */ }
-  // the media catalog: shown where there is one
-  $("media-panel").hidden = !slow.library;
+  try { slow = await get("/api/slow"); } catch (e) { return; }
+  renderSlow(slow);
+  if (view === "media" && !slow.library) show("overview");
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tickLive(); tickSlow(); } });
+let resizeT; window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (live.cpu) renderLive(live); }, 150); });
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (live.cpu) renderLive(live); });
 
-$("sort-cpu").addEventListener("click", () => { sortBy = "cpu"; $("sort-cpu").classList.add("on"); $("sort-mem").classList.remove("on"); renderProcs(live); });
-$("sort-mem").addEventListener("click", () => { sortBy = "mem"; $("sort-mem").classList.add("on"); $("sort-cpu").classList.remove("on"); renderProcs(live); });
+$("sort-cpu").addEventListener("click", () => { sortBy = "cpu"; $("sort-cpu").setAttribute("aria-pressed", "true"); $("sort-mem").setAttribute("aria-pressed", "false"); renderProcs(live); });
+$("sort-mem").addEventListener("click", () => { sortBy = "mem"; $("sort-mem").setAttribute("aria-pressed", "true"); $("sort-cpu").setAttribute("aria-pressed", "false"); renderProcs(live); });
 $("pfilter").addEventListener("input", (e) => { filter = e.target.value.toLowerCase(); renderProcs(live); });
 $("copy-tunnel").addEventListener("click", async () => {
-  const b = $("copy-tunnel"), cmd = tunnelCmd();
-  try { await navigator.clipboard.writeText(cmd); b.textContent = "Copied ✓"; } catch (e) { window.prompt("Copy this command:", cmd); }
-  setTimeout(() => { b.textContent = "Copy SSH tunnel command"; }, 2000);
+  const cmd = tunnelCmd();
+  try { await navigator.clipboard.writeText(cmd); toast("Copied. Run it on your computer, then open the apps on 127.0.0.1"); } catch (e) { window.prompt("Copy this command:", cmd); }
 });
 
+let start = location.hash.slice(1);
+if (!VIEWS.includes(start)) { try { start = localStorage.getItem("sf-view") || "overview"; } catch (e) { start = "overview"; } }
+show(start);
 tickLive(); tickSlow();
 setInterval(tickLive, 1500);
 setInterval(tickSlow, 10000);

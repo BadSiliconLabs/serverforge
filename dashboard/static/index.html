@@ -2,91 +2,137 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
 <title>Server dashboard</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="icon" type="image/svg+xml" href="/static/anvil.svg">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><img class="logo" src="/static/anvil.svg" alt="" width="38" height="18"><span id="host" class="host">…</span><span id="osline" class="muted"></span></div>
-  <div class="top-right">
-    <span id="clock" class="muted"></span>
-    <form method="post" action="/logout"><button class="ghost" type="submit">Sign out</button></form>
-  </div>
-</header>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-overview" viewBox="0 0 24 24"><path d="M3.5 14a8.5 8.5 0 0 1 17 0"/><path d="M12 14l4.2-4.2"/><path d="M3 19h18"/></symbol>
+  <symbol id="i-media" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 4.5v15M16.5 4.5v15M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></symbol>
+  <symbol id="i-system" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 2.5v4M14.5 2.5v4M9.5 17.5v4M14.5 17.5v4M2.5 9.5h4M2.5 14.5h4M17.5 9.5h4M17.5 14.5h4"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M14.5 4H18a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3.5"/><path d="M10 16.5L14.5 12 10 7.5"/><path d="M14.5 12H4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+</svg>
 
-<main>
-  <section id="alerts" class="alerts" hidden></section>
+<div class="app">
+  <nav class="nav" aria-label="Sections">
+    <div class="brand"><img src="/static/anvil.svg" alt="" width="34" height="16"><span class="brand-host loading" data-host>Loading</span></div>
+    <a href="#overview" data-view="overview"><svg><use href="#i-overview"/></svg><span>Overview</span></a>
+    <a href="#media" data-view="media" hidden><svg><use href="#i-media"/></svg><span>Media</span></a>
+    <a href="#apps" data-view="apps"><svg><use href="#i-apps"/></svg><span>Apps</span></a>
+    <a href="#system" data-view="system"><svg><use href="#i-system"/></svg><span>System</span></a>
+    <form method="post" action="/logout" class="nav-out"><button class="link" type="submit"><svg><use href="#i-out"/></svg><span>Sign out</span></button></form>
+  </nav>
 
-  <section class="panel">
-    <div class="panel-head"><h2>Services</h2>
-      <div class="actions">
-        <button id="copy-tunnel" class="ghost" type="button" title="Copies an ssh command that forwards every localhost-only service to your computer">Copy SSH tunnel command</button>
+  <div class="main">
+    <header class="top">
+      <div class="top-title">
+        <img class="top-logo" src="/static/anvil.svg" alt="" width="30" height="14">
+        <div><h1 class="loading" data-host>Loading…</h1><p class="muted" id="osline"></p></div>
       </div>
-    </div>
-    <div id="services" class="cards"></div>
-    <details class="more"><summary>Other listening ports</summary><div id="ports" class="ports"></div></details>
-    <div id="links-wrap" hidden><h3>Your links</h3><div id="links" class="cards"></div></div>
-  </section>
-
-  <section class="grid2">
-    <div class="panel">
-      <div class="panel-head"><h2>CPU</h2><span id="cpu-sum" class="muted"></span></div>
-      <canvas id="cpu-graph" class="graph" width="600" height="110"></canvas>
-      <div id="cores" class="cores"></div>
-      <div id="loadline" class="muted small"></div>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Memory</h2><span id="mem-sum" class="muted"></span></div>
-      <div id="mem-bars"></div>
-      <div class="panel-head sub"><h2>Network</h2><span id="net-sum" class="muted"></span></div>
-      <canvas id="net-graph" class="graph" width="600" height="90"></canvas>
-      <div class="panel-head sub"><h2>Disk I/O</h2><span id="io-sum" class="muted"></span></div>
-      <canvas id="io-graph" class="graph" width="600" height="70"></canvas>
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head"><h2>Processes</h2>
-      <div class="actions">
-        <input id="pfilter" type="search" placeholder="filter…" aria-label="Filter processes">
-        <button id="sort-cpu" class="ghost on" type="button">CPU</button>
-        <button id="sort-mem" class="ghost" type="button">Memory</button>
+      <div class="top-right">
+        <a id="health" class="pill" href="#overview" hidden>…</a>
+        <form method="post" action="/logout" class="top-out"><button class="icon-btn" type="submit" aria-label="Sign out"><svg><use href="#i-out"/></svg></button></form>
       </div>
-    </div>
-    <div class="table-wrap"><table id="ptable"><thead><tr><th>PID</th><th>Name</th><th>User</th><th class="num">CPU %</th><th class="num">Memory</th><th>Command</th></tr></thead><tbody></tbody></table></div>
-    <div id="pcount" class="muted small"></div>
-  </section>
+    </header>
 
-  <section class="grid2">
-    <div class="panel" id="server-panel" hidden><div class="panel-head"><h2>This server</h2></div><div id="server"></div></div>
-    <div class="panel" id="media-panel" hidden>
-      <div class="panel-head"><h2>Media</h2>
-        <div class="actions" role="tablist">
-          <button class="ghost on" data-tab="find" type="button">Find</button>
-          <button class="ghost" data-tab="library" type="button">Library</button>
-          <button class="ghost" data-tab="list" type="button">List</button>
-          <button class="ghost" data-tab="franchise" type="button">Franchise</button>
+    <main>
+      <!-- Overview -->
+      <section id="v-overview" class="view" aria-label="Overview">
+        <div id="alerts" class="alerts" hidden></div>
+        <div class="tiles">
+          <div class="tile"><div class="tile-head"><span>CPU</span></div><div class="tile-num" id="t-cpu">–</div><div class="tile-sub muted" id="t-cpu-sub"></div><canvas class="mini" id="g-cpu-mini"></canvas></div>
+          <div class="tile"><div class="tile-head"><span>Memory</span></div><div class="tile-num" id="t-mem">–</div><div class="tile-sub muted" id="t-mem-sub"></div><canvas class="mini" id="g-mem-mini"></canvas></div>
+          <div class="tile"><div class="tile-head"><span>Disk</span></div><div class="tile-num" id="t-disk">–</div><div class="tile-sub muted" id="t-disk-sub"></div><div class="meter"><i id="t-disk-bar"></i></div></div>
+          <div class="tile"><div class="tile-head"><span>Network</span></div><div class="tile-num tile-num-sm" id="t-net">–</div><div class="tile-sub muted" id="t-net-sub"></div><canvas class="mini" id="g-net-mini"></canvas></div>
         </div>
-      </div>
-      <form id="m-form" class="want">
-        <input id="m-q" placeholder="A title" maxlength="200" autocomplete="off" required>
-        <input id="m-year" placeholder="Year" inputmode="numeric" maxlength="4" size="5">
-        <select id="m-kind"><option value="movie">Movies</option><option value="show">Shows</option><option value="album">Albums</option></select>
-        <input id="m-artist" placeholder="Artist" maxlength="200" hidden>
-        <select id="m-status" hidden><option value="">Everything</option><option value="wanted">Wanted</option><option value="known">Known</option><option value="unavailable">Unavailable</option><option value="have">Have</option><option value="not found">Not found</option></select>
-        <button type="submit" id="m-go">Search</button>
-      </form>
-      <div id="m-msg" class="muted small"></div>
-      <div id="m-out"></div>
-    </div>
-    <div class="panel"><div class="panel-head"><h2>Disks</h2></div><div id="disks"></div><div id="raid"></div><div id="temps" class="temps"></div></div>
-    <div class="panel"><div class="panel-head"><h2>Docker</h2><span id="docker-sum" class="muted"></span></div><div id="docker"></div></div>
-  </section>
-</main>
-<footer class="muted small">Read-only view · refreshes automatically</footer>
+        <div class="cols">
+          <section class="panel" id="server-panel" hidden><h2>This server</h2><dl id="server" class="facts"></dl></section>
+          <section class="panel">
+            <div class="panel-head"><h2>Apps</h2><a class="more-link" href="#apps">All apps <svg><use href="#i-arrow"/></svg></a></div>
+            <div id="quick-apps" class="quick"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- Media -->
+      <section id="v-media" class="view" aria-label="Media" hidden>
+        <div class="seg" role="tablist" aria-label="Media">
+          <button role="tab" data-tab="find" aria-selected="true">Find</button>
+          <button role="tab" data-tab="library" aria-selected="false">Library</button>
+          <button role="tab" data-tab="list" aria-selected="false">My list</button>
+          <button role="tab" data-tab="franchise" aria-selected="false">Franchise</button>
+        </div>
+        <form id="m-form" class="searchbar" role="search">
+          <label class="search-field"><svg><use href="#i-search"/></svg><input id="m-q" type="search" placeholder="Search movies" maxlength="200" autocomplete="off" enterkeyhint="search" aria-label="Search"></label>
+          <select id="m-kind" aria-label="What"><option value="movie">Movies</option><option value="show">Shows</option><option value="album">Albums</option></select>
+          <button type="submit" id="m-go" class="primary">Search</button>
+        </form>
+        <div id="m-chips" class="chips" hidden></div>
+        <p id="m-msg" class="msg" aria-live="polite"></p>
+        <div id="m-out"></div>
+        <div id="m-bar" class="actionbar" hidden></div>
+      </section>
+
+      <!-- Apps -->
+      <section id="v-apps" class="view" aria-label="Apps" hidden>
+        <section class="panel">
+          <div class="panel-head"><h2>Web apps</h2>
+            <button id="copy-tunnel" class="btn" type="button" title="Copies an ssh command that forwards every localhost-only app to your computer"><svg><use href="#i-copy"/></svg><span>SSH tunnel command</span></button>
+          </div>
+          <div id="services" class="cards"></div>
+          <div id="links-wrap" hidden><h3>Your links</h3><div id="links" class="cards"></div></div>
+          <details class="more"><summary>Other listening ports</summary><div id="ports" class="ports"></div></details>
+        </section>
+      </section>
+
+      <!-- System -->
+      <section id="v-system" class="view" aria-label="System" hidden>
+        <div class="cols">
+          <section class="panel">
+            <div class="panel-head"><h2>CPU</h2><span id="cpu-sum" class="muted"></span></div>
+            <canvas class="graph" id="g-cpu"></canvas>
+            <p class="legend"><i class="k-accent"></i>CPU <i class="k-violet"></i>Memory <span class="muted" id="loadline"></span></p>
+            <details class="more"><summary>Each core</summary><div id="cores" class="cores"></div></details>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>Memory</h2><span id="mem-sum" class="muted"></span></div>
+            <div id="mem-bars"></div>
+            <div class="panel-head sub"><h2>Network</h2><span id="net-sum" class="muted"></span></div>
+            <canvas class="graph graph-sm" id="g-net"></canvas>
+            <p class="legend"><i class="k-blue"></i>Down <i class="k-warn"></i>Up</p>
+            <div class="panel-head sub"><h2>Disk I/O</h2><span id="io-sum" class="muted"></span></div>
+            <canvas class="graph graph-sm" id="g-io"></canvas>
+            <p class="legend"><i class="k-ok"></i>Read <i class="k-bad"></i>Write</p>
+          </section>
+          <section class="panel"><h2>Disks</h2><div id="disks"></div><div id="raid"></div><div id="temps" class="temps"></div></section>
+          <section class="panel"><div class="panel-head"><h2>Containers</h2><span id="docker-sum" class="muted"></span></div><div id="docker"></div></section>
+        </div>
+        <section class="panel">
+          <div class="panel-head"><h2>Processes</h2>
+            <div class="toolbar">
+              <input id="pfilter" type="search" placeholder="Filter" aria-label="Filter processes">
+              <div class="seg seg-sm" role="group" aria-label="Sort by">
+                <button id="sort-cpu" type="button" aria-pressed="true">CPU</button>
+                <button id="sort-mem" type="button" aria-pressed="false">Memory</button>
+              </div>
+            </div>
+          </div>
+          <div class="table-wrap"><table id="ptable"><thead><tr><th>PID</th><th>Name</th><th class="hide-sm">User</th><th class="num">CPU</th><th class="num">Mem</th><th class="hide-sm">Command</th></tr></thead><tbody></tbody></table></div>
+          <p id="pcount" class="muted small"></p>
+        </section>
+      </section>
+    </main>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
 <script src="/static/app.js"></script>
 </body>
 </html>
