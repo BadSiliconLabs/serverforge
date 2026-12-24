@@ -57,6 +57,7 @@ run_test "dns (adguard)"        tests/test_dns.sh
 run_test "sso (authelia)"       tests/test_sso.sh
 run_test "notify + health"      tests/test_notify.sh
 run_test "pool (mergerfs+snapraid)" tests/test_pool.sh
+run_test "ups (nut)"            tests/test_ups.sh
 run_test "gpu (intel/amd)"      tests/test_gpu.sh
 run_test "media (compose, routes)" tests/test_media.sh
 run_test "medialib (catalog)"   tests/test_medialib.sh

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- `ups` module: NUT for a USB UPS, clean shutdown on low battery, every power event as a message; the
+  unprivileged upsmon hands events to a root service through a spool. Verified with NUT's simulated UPS.
 - `pool` module: mergerfs + SnapRAID: disks of any size as one folder, nightly parity sync that holds
   back (and tells you) after mass deletions, weekly scrub. Disks with data are never formatted.
   Verified on a VM: a "dead" disk's files restored from parity, checksums identical.
