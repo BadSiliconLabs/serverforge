@@ -90,7 +90,7 @@ Details:
 | `cloud`    | your own Google Drive / Microsoft 365: Nextcloud (files, sync, calendar, contacts, tasks, notes) + Collabora office, see below |
 | `photos`   | your own Google Photos: Immich (phone backup, timeline, albums, sharing, faces, search), see below |
 | `apps`     | Vaultwarden (passwords), Syncthing (file sync), Paperless-ngx (documents): `APPS="vaultwarden syncthing paperless"` |
-| `dashboard`| **optional**, password-protected home page: every service/port on the box, status, disks, live btop-style view |
+| `dashboard`| **optional**, password-protected home page: every service/port on the box, status, disks, live btop-style view, the GPU, connections, library numbers and open health problems |
 | `sso`      | one login (Authelia) in front of the admin pages at home: the *arr apps, qBittorrent, AdGuard, Portainer, see below |
 | `dns`      | DNS for your home network with ad blocking (AdGuard Home), names like `jellyfin.home.arpa` for your apps, optional HTTPS at home, see below |
 | `backup`   | restic with systemd timer, retention policy, weekly data verification |

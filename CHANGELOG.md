@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### New
+- Dashboard: a "This server" panel with the GPU (and what it encodes), the named connections (up/down,
+  address, which apps answer where) and the library catalog's numbers; the problems sf-health is
+  tracking show in the alert bar, and a GPU reboot still pending is flagged.
+
 ## 1.6.0: single sign-on, storage pool, UPS, apps, --status
 
 ### New: apps

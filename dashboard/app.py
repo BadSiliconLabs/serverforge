@@ -32,6 +32,7 @@ from collections import deque
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -279,6 +280,81 @@ def raid_status():
             if pr:
                 cur["progress"] = "%s %s%%" % (pr.group(1), pr.group(2))
     return arrays
+
+
+def gpu_info(path):
+    """what the gpu module recorded (model, method, codecs), or None"""
+    try:
+        g = json.loads(read(path) or "null")
+    except ValueError:
+        return None
+    if not isinstance(g, dict):
+        return None
+    return {k: g.get(k) for k in ("model", "vendor", "method", "device", "encode", "decode", "reboot_pending", "other_gpus")}
+
+
+def env_value(path, key):
+    """KEY=value from a shell-style env file written by serverforge (values may be shell-quoted)"""
+    import shlex
+    for line in (read(path) or "").splitlines():
+        if line.startswith(key + "="):
+            try:
+                parts = shlex.split(line[len(key) + 1:])
+            except ValueError:
+                return ""
+            return parts[0] if parts else ""
+    return ""
+
+
+def links_info(path):
+    """the named connections (links module): interface, up/down, IPv4 address; and where apps answer"""
+    links = env_value(path, "LINKS")
+    if not links:
+        return None
+    out = []
+    for pair in links.split():
+        name, _, dev = pair.partition("=")
+        state = (read(f"/sys/class/net/{dev}/operstate") or "missing").strip()
+        addr = ""
+        try:
+            r = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", dev, "scope", "global"], capture_output=True, text=True, timeout=3)
+            m = re.search(r"inet (\S+)", r.stdout)
+            addr = m.group(1) if m else ""
+        except (OSError, subprocess.SubprocessError):
+            pass
+        out.append({"name": name, "dev": dev, "state": state, "addr": addr})
+    exposed = []
+    for item in env_value(path, "EXPOSE").split():
+        app, _, rest = item.partition("=")
+        port, _, on = rest.partition(":")
+        exposed.append({"app": app, "port": port, "links": on.split(",") if on else []})
+    return {"links": out, "exposed": exposed}
+
+
+def library_stats(url):
+    """the library catalog's numbers (medialib's API on localhost), or None"""
+    try:
+        with urllib.request.urlopen(url, timeout=2) as r:
+            s = json.loads(r.read().decode())
+        return {k: s.get(k) for k in ("total", "by_kind", "size_bytes", "hours", "shows", "artists", "albums", "by_resolution", "hdr")}
+    except Exception:
+        return None
+
+
+def health_problems(directory):
+    """the problems sf-health (notify module) is tracking right now"""
+    out = []
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return None
+    for n in names:
+        if n.startswith("digest-"):
+            continue
+        lines = (read(os.path.join(directory, n)) or "").splitlines()
+        if len(lines) >= 2:
+            out.append(lines[1])
+    return out
 
 
 def failed_units():
@@ -598,6 +674,10 @@ class Collector(threading.Thread):
                 },
                 "disks": disk_usage(), "raid": raid_status(), "temps": read_temps(), "failed_units": failed_units(),
                 "docker": containers, "services": services, "links": self.cfg.get("links", []),
+                "gpu": gpu_info(self.cfg.get("gpu_json", "/etc/serverforge/gpu/gpu.json")),
+                "network": links_info(self.cfg.get("links_env", "/etc/serverforge/links/links.env")),
+                "library": library_stats(self.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats")),
+                "problems": health_problems(self.cfg.get("health_dir", "/var/lib/serverforge/health")),
                 "access": {
                     "ssh_user": self.cfg.get("ssh_user", "admin"), "ssh_port": self.cfg.get("ssh_port", 22),
                     "public_host": self.cfg.get("public_host", ""), "dashboard_port": self.cfg.get("port"),

@@ -126,7 +126,25 @@ function renderSlow(d) {
   (d.raid || []).forEach((r) => { if (r.degraded) alerts.push(["bad", "RAID " + r.name + " is DEGRADED [" + r.health + "]"]); else if (r.progress) alerts.push(["warn", "RAID " + r.name + ": " + r.progress]); });
   (d.disks || []).forEach((k) => { const p = 100 * k.used / k.total; if (p >= 90) alerts.push([p >= 95 ? "bad" : "warn", k.mount + " is " + p.toFixed(0) + "% full"]); });
   (d.docker || []).forEach((c) => { if (c.state !== "running" && !/Exited \(0\)/.test(c.status)) alerts.push(["warn", "Container " + c.name + ": " + c.status]); });
+  (d.problems || []).forEach((p) => { if (!alerts.some(([, t]) => p.includes(t))) alerts.push(["bad", p]); });
+  if (d.gpu && d.gpu.reboot_pending) alerts.push(["warn", "Reboot once to finish the GPU setup (GuC/HuC)"]);
   al.hidden = !alerts.length; alerts.forEach(([k, t]) => al.append(el("div", "alert " + k, t)));
+
+  // this server: GPU, connections, library
+  const sv = $("server"); clear(sv); let any = false;
+  const kv = (k, v) => { const r = el("div", "kv"); r.append(el("span", "muted", k), el("span", "", v)); sv.append(r); any = true; };
+  const codec = { h264: "H.264", hevc: "HEVC", hevc10: "HEVC 10-bit", av1: "AV1", vp9: "VP9" };
+  if (d.gpu) kv("GPU", d.gpu.model + " · " + String(d.gpu.method || "").toUpperCase() + " encodes " + (d.gpu.encode || []).map((c) => codec[c]).filter(Boolean).join(", "));
+  if (d.network) {
+    (d.network.links || []).forEach((l) => kv("Link " + l.name, l.dev + " · " + (l.state === "up" ? "up" : l.state) + (l.addr ? " · " + l.addr : "")));
+    (d.network.exposed || []).forEach((x) => kv(x.app, "port " + x.port + " on " + x.links.join(", ")));
+  }
+  if (d.library) {
+    const k = d.library.by_kind || {};
+    kv("Library", (k.movie || 0) + " movies · " + (k.episode || 0) + " episodes of " + (d.library.shows || 0) + " shows · " + (k.track || 0) + " tracks");
+    kv("", bytes(d.library.size_bytes || 0) + " · " + (d.library.hours || 0) + " hours" + (d.library.hdr ? " · " + d.library.hdr + " HDR" : ""));
+  }
+  $("server-panel").hidden = !any;
 
   // disks
   const dk = $("disks"); clear(dk);

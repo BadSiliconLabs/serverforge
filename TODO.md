@@ -40,7 +40,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
       QuickSync in Jellyfin through its API (with the codecs the GPU can decode and encode), use it
       in Tunarr/ErsatzTV and Immich, check it with `vainfo`, and show the GPU and its load
       (`intel_gpu_top`) in the anvil screen and the dashboard.
-- [ ] GPU load (intel_gpu_top) in the dashboard.
+- [x] The GPU in the dashboard.
+- [ ] GPU load (intel_gpu_top needs root: a small root helper like the Docker snapshot).
 - [ ] NVIDIA GPUs (driver + container toolkit) for Jellyfin transcoding and Immich machine learning.
 - [x] AMD GPUs (Mesa VA-API) checked the same way.
 
@@ -62,7 +63,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
       (connmark + `ip rule fwmark` + a routing table per link).
 - [ ] Per-app egress through a host connection (`MEDIA_ROUTES="sonarr=link:wan"`), next to `app=<tunnel>`.
 - [x] A `connections` view: links, addresses, which apps listen and route where (`sf-links status`).
-- [ ] The connections view in the dashboard.
+- [x] The connections view in the dashboard.
 - [ ] VPN port forwarding (ProtonVPN/PIA via gluetun) kept in sync with qBittorrent's listening port.
 - [ ] Tunnel health in the anvil screen and the dashboard (up/down, exit address, country).
 - [ ] Jellyfin client discovery on the LAN (UDP 7359) and DLNA when `JELLYFIN_BIND=lan`.
@@ -85,7 +86,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
     `medialink`; a folder watch catches files added by hand; a nightly rescan catches the rest;
   - a CLI (`medialib search`, `stats`, `missing-subs`), a JSON API on localhost, CSV export; backed
     up with the rest.
-- [ ] medialib page in the dashboard (search, stats, missing subtitles).
+- [x] Library numbers in the dashboard.
+- [ ] A library search page in the dashboard (search, missing subtitles).
 - [x] Navidrome (music server for `MEDIA_ROOT/music`, Subsonic apps), wired like Jellyfin.
 - [ ] Pin the media images (today `:latest`) with a tested set per release, plus an update check.
 - [x] Disk-space guard: pause downloads when the disk is nearly full.

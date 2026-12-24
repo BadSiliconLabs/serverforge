@@ -44,3 +44,5 @@ footer{text-align:center;padding:18px}
 .login h1{margin:0 0 4px;font-size:20px;color:var(--accent)}.login form{display:flex;flex-direction:column;gap:12px;margin-top:14px}
 .login label{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:12px}.login input{font-size:15px}
 .error{color:var(--bad);min-height:1.2em;margin:0}
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.15)); }
+.kv span:last-child { text-align: right; min-width: 0; overflow-wrap: anywhere; }

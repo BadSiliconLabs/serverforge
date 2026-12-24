@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; PORT="${DASH_TEST_PORT:-18880}"
-trap 'kill "${PID:-0}" "${FAKE:-0}" "${PID2:-0}" "${SNAP:-0}" "${DOCK:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
+trap 'kill "${PID:-0}" "${FAKE:-0}" "${PID2:-0}" "${SNAP:-0}" "${DOCK:-0}" "${ML:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
 fail=0
 ok()   { echo "  ok   $1"; }
 bad()  { echo "  FAIL $1"; fail=1; }
@@ -16,8 +16,22 @@ printf '%s' 'correct horse battery' | python3 "$HERE/dashboard/app.py" --set-pas
 grep -q 'correct horse' "$T/auth.json" && bad "password stored in clear text" || ok "password is hashed, not stored"
 printf '%s' 'short' | python3 "$HERE/dashboard/app.py" --set-password --auth-file "$T/x.json" >/dev/null 2>&1 && bad "accepted a short password" || ok "short passwords are rejected"
 
+# what the other modules leave for the dashboard: GPU, connections, health problems, the library API
+mkdir -p "$T/health"
+printf '%s' '{"model":"Intel Arrow Lake-S","vendor":"intel","method":"qsv","encode":["h264","hevc","av1"],"reboot_pending":true}' >"$T/gpu.json"
+printf 'LINKS=lan=lo\\ wan=nonexist9\nEXPOSE=jellyfin=8096:lan,wan\n' >"$T/links.env"
+printf 'disk:/srv\ndisk /srv is 95%% full (/dev/sdb1)\n' >"$T/health/disk__srv"; printf '2026-12-24\n' >"$T/health/digest-day"
+MLPORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+python3 -c 'import http.server,sys,json
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        b=json.dumps({"total":12,"by_kind":{"movie":2,"episode":10},"shows":1,"size_bytes":5e9,"hours":9.5,"hdr":1}).encode()
+        self.send_response(200); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self,*a): pass
+http.server.HTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' "$MLPORT" & ML=$!
+
 cat >"$T/config.json" <<JSON
-{"bind":"127.0.0.1","port":$PORT,"title":"Test <b>Box</b>","auth_file":"$T/auth.json","ssh_user":"boss","ssh_port":2222,"public_host":"203.0.113.9",
+{"bind":"127.0.0.1","port":$PORT,"gpu_json":"$T/gpu.json","links_env":"$T/links.env","health_dir":"$T/health","medialib_url":"http://127.0.0.1:$MLPORT/api/stats","title":"Test <b>Box</b>","auth_file":"$T/auth.json","ssh_user":"boss","ssh_port":2222,"public_host":"203.0.113.9",
  "names":{"$PORT":"Dashboard"},"links":[{"name":"Router","url":"http://192.168.1.1","note":"gateway"}],"docker_socket":"/nonexistent.sock",
  "allowed_hosts":["localhost","127.0.0.1","::1"]}
 JSON
@@ -55,6 +69,11 @@ jq -e '.cpu.total >= 0 and (.cpu.cores|length) >= 1 and .mem.total > 0 and (.pro
 # the slow collector probes every listening port: on a busy machine the first round takes a while
 for _ in $(seq 1 120); do S="$(curl -s -b "$JAR" "$U/api/slow")"; jq -e '.info.hostname != null' <<<"$S" >/dev/null 2>&1 && break; sleep 0.5; done
 jq -e '.info.hostname != null and (.disks|type)=="array" and (.services|type)=="array"' <<<"$S" >/dev/null && ok "slow stats: info, disks, services" || { bad "slow stats incomplete"; echo "$S" | head -c 400; }
+jq -e '.gpu.model == "Intel Arrow Lake-S" and .gpu.method == "qsv" and (.gpu.encode | index("av1"))' <<<"$S" >/dev/null && ok "GPU from the gpu module" || bad "gpu: $(jq -c .gpu <<<"$S")"
+jq -e '.network.links[0] == {"name":"lan","dev":"lo","state":"unknown","addr":""} and .network.links[1].state == "missing" and .network.exposed[0] == {"app":"jellyfin","port":"8096","links":["lan","wan"]}' <<<"$S" >/dev/null \
+  && ok "connections: links with their state, where apps answer" || bad "network: $(jq -c .network <<<"$S")"
+jq -e '.problems == ["disk /srv is 95% full (/dev/sdb1)"]' <<<"$S" >/dev/null && ok "health problems from sf-health (the digest marker is not one)" || bad "problems: $(jq -c .problems <<<"$S")"
+jq -e '.library.total == 12 and .library.by_kind.episode == 10 and .library.hours == 9.5' <<<"$S" >/dev/null && ok "library numbers from medialib's API" || bad "library: $(jq -c .library <<<"$S")"
 jq -e --argjson p "$PORT" '[.services[] | select(.port==$p and .web==true and .name=="Dashboard")] | length == 1' <<<"$S" >/dev/null && ok "own port detected as a web service" || bad "own port not listed"
 jq -e '.docker == null' <<<"$S" >/dev/null && ok "missing docker socket handled gracefully" || bad "docker handling"
 jq -e '.links[0].name=="Router" and .access.ssh_user=="boss" and .access.ssh_port==2222' <<<"$S" >/dev/null && ok "custom links + tunnel info passed to the UI" || bad "links/access info"
