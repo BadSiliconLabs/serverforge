@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### New
+- `tests/vm/e2e.sh` and the `vm-e2e` workflow: every release is set up for real on a fresh Debian 12 VM
+  (dry run, run, SSH on the new port, a second run with no drift, login screen, status, Docker).
 - Disaster recovery: `setup.sh --rebuild REPOSITORY` on a new machine restores the old server's
   settings, generated passwords, restic settings, WireGuard and SSH host keys, registered app data
   and /home from its backups, and its config (disk-erasing switches off); then you dry-run and run.

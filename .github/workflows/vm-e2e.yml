@@ -1,0 +1,38 @@
+name: vm-e2e
+# serverforge run for real on a fresh Debian 12 VM (QEMU/KVM on the runner): the release check.
+# Only on release tags and by hand: it takes a while, and every push already runs ci.yml.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: "MODULES for the test config"
+        default: "base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,notify,docker"
+
+jobs:
+  debian12:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: QEMU and tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils jq
+          # the runner offers KVM; let this user use it
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: End to end
+        env:
+          E2E_MODULES: ${{ inputs.modules }}
+        run: tests/vm/e2e.sh "$RUNNER_TEMP/e2e"
+      - name: Logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-e2e-logs
+          path: |
+            ${{ runner.temp }}/e2e/*.json
+            ${{ runner.temp }}/e2e/*.log
+            ${{ runner.temp }}/e2e/anvil.txt

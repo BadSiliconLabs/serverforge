@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# End-to-end test on a real Debian VM (QEMU): a fresh cloud image, serverforge run for real, the way a
+# user would. Used by .github/workflows/vm-e2e.yml (release tags, or by hand) and runnable locally.
+#
+#   tests/vm/e2e.sh [WORKDIR]
+#
+# Checks: the dry run and the real run answer per their JSON schemas and succeed; SSH answers on the
+# new port with the key and no longer on 22; a second run succeeds and --drift finds nothing; the
+# login screen and --status work; the Docker module runs a container.
+# Needs: qemu-system-x86_64, qemu-img, one of cloud-localds / genisoimage / xorrisofs, ssh, jq, curl.
+# QEMU, QEMU_IMG, QEMU_FW (firmware dir), E2E_IMAGE (a local Debian 12 genericcloud qcow2), E2E_MODULES.
+set -Eeuo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+W="${1:-$(mktemp -d)}"; mkdir -p "$W"
+QEMU="${QEMU:-qemu-system-x86_64}" QEMU_IMG="${QEMU_IMG:-qemu-img}"
+MODULES="${E2E_MODULES:-base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,notify,docker}"
+PORT=2222 NEWPORT=2200 SSH_PORT_NEW=2200
+fail=0; QPID=""
+ok()  { echo "  ok   $1"; }
+bad() { echo "  FAIL $1"; fail=1; }
+cleanup() { [[ -n "$QPID" ]] && kill "$QPID" 2>/dev/null; return 0; }
+trap cleanup EXIT
+
+# ---- the image (Debian 12 genericcloud, checksum verified) and a throwaway disk on top of it
+IMG="${E2E_IMAGE:-$W/debian-12-genericcloud-amd64.qcow2}"
+if [[ ! -s "$IMG" ]]; then
+  base=https://cloud.debian.org/images/cloud/bookworm/latest
+  curl -fsSL -o "$IMG" "$base/debian-12-genericcloud-amd64.qcow2"
+  curl -fsSL -o "$W/SHA512SUMS" "$base/SHA512SUMS"
+  (cd "$(dirname "$IMG")" && grep " debian-12-genericcloud-amd64.qcow2\$" "$W/SHA512SUMS" | sha512sum -c -) || { echo "image checksum mismatch"; exit 1; }
+fi
+rm -f "$W/disk.qcow2"; "$QEMU_IMG" create -q -f qcow2 -b "$IMG" -F qcow2 "$W/disk.qcow2" 20G
+
+# ---- cloud-init: user admin with a fresh key
+rm -f "$W/key" "$W/key.pub"; ssh-keygen -q -t ed25519 -N "" -f "$W/key"
+mkdir -p "$W/seed"
+printf 'instance-id: e2e\nlocal-hostname: e2e01\n' >"$W/seed/meta-data"
+printf '#cloud-config\nhostname: e2e01\nusers:\n  - name: admin\n    shell: /bin/bash\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    ssh_authorized_keys:\n      - %s\nssh_pwauth: false\n' "$(cat "$W/key.pub")" >"$W/seed/user-data"
+if command -v cloud-localds >/dev/null; then cloud-localds "$W/seed.iso" "$W/seed/user-data" "$W/seed/meta-data"
+else iso="$(command -v genisoimage || command -v xorrisofs)"; "$iso" -quiet -o "$W/seed.iso" -V cidata -J -r "$W/seed/user-data" "$W/seed/meta-data"; fi
+
+# ---- boot (KVM when there is one)
+accel=(-machine accel=tcg); [[ -w /dev/kvm ]] && accel=(-enable-kvm -cpu host)
+"$QEMU" "${accel[@]}" -smp 2 -m 3072 ${QEMU_FW:+-L "$QEMU_FW"} \
+  -drive "file=$W/disk.qcow2,if=virtio" -drive "file=$W/seed.iso,if=virtio,media=cdrom" \
+  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22,hostfwd=tcp:127.0.0.1:$NEWPORT-:$SSH_PORT_NEW" -device virtio-net-pci,netdev=n0 \
+  -display none -serial "file:$W/serial.log" &
+QPID=$!
+vm() { local p="$1"; shift; ssh -q -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -i "$W/key" -p "$p" admin@127.0.0.1 "$@"; }
+for _ in $(seq 1 120); do vm "$PORT" true 2>/dev/null && break; sleep 5; done
+vm "$PORT" true || { echo "the VM did not come up"; tail -20 "$W/serial.log"; exit 1; }
+vm "$PORT" 'cloud-init status --wait >/dev/null 2>&1 || true'
+ok "Debian 12 VM up"
+
+# ---- serverforge in, a config like a user would write
+tar -C "$HERE" --exclude=.git -czf - . | vm "$PORT" 'mkdir -p ~/serverforge && tar -xzf - -C ~/serverforge'
+vm "$PORT" "cd ~/serverforge && cat >config.env <<EOF
+MODULES=\"$MODULES\"
+SSH_PORT=\"$SSH_PORT_NEW\"
+ADMIN_USER=\"admin\"
+ADMIN_SSH_PUBKEY=\"$(cat "$W/key.pub")\"
+TIMEZONE=\"UTC\"
+EOF
+chmod 600 config.env"
+
+# ---- dry run, then the real run
+vm "$PORT" 'cd ~/serverforge && sudo ./setup.sh -c config.env -n --json' >"$W/plan.json" 2>"$W/plan.log" || true
+python3 "$HERE/schema/check.py" "$HERE/schema/report.schema.json" <"$W/plan.json" && jq -e '.ok and .dry_run' "$W/plan.json" >/dev/null \
+  && ok "dry run: ok, matches the report schema" || { bad "dry run: $(head -c 600 "$W/plan.json")"; tail -20 "$W/plan.log"; }
+vm "$PORT" 'cd ~/serverforge && sudo ./setup.sh -c config.env -y --json' >"$W/run1.json" 2>"$W/run1.log" || true
+python3 "$HERE/schema/check.py" "$HERE/schema/report.schema.json" <"$W/run1.json" && jq -e '.ok and (.failed == [])' "$W/run1.json" >/dev/null \
+  && ok "real run: every module ok ($(jq -r '.plan | join(",")' "$W/run1.json"))" || { bad "real run: $(jq -c '{failed, error}' "$W/run1.json" 2>/dev/null)"; jq -r '.modules[] | select(.status != "ok") | .output_tail[]?' "$W/run1.json" 2>/dev/null | tail -20; }
+
+# ---- SSH: the new port with the key; 22 closed
+vm "$NEWPORT" true && ok "SSH answers on $SSH_PORT_NEW with the key" || bad "no SSH on $SSH_PORT_NEW"
+vm "$PORT" true 2>/dev/null && bad "SSH still answers on 22" || ok "SSH no longer on 22"
+
+# ---- idempotent: a second run succeeds and nothing has drifted
+vm "$NEWPORT" 'cd ~/serverforge && sudo ./setup.sh -c config.env -y --json' >"$W/run2.json" 2>"$W/run2.log" || true
+jq -e '.ok' "$W/run2.json" >/dev/null && ok "second run ok" || bad "second run: $(jq -c '{failed, error}' "$W/run2.json" 2>/dev/null)"
+vm "$NEWPORT" 'cd ~/serverforge && sudo ./setup.sh --drift --json' >"$W/drift.json" 2>/dev/null || true
+jq -e '.ok and .tracked > 0' "$W/drift.json" >/dev/null && ok "no drift ($(jq .tracked "$W/drift.json") managed files)" || bad "drift: $(cat "$W/drift.json")"
+
+# ---- what the user sees
+vm "$NEWPORT" 'anvil --plain' >"$W/anvil.txt" 2>&1 || true
+grep -q 'Anvil Debian' "$W/anvil.txt" && ok "login screen: Anvil Debian" || bad "anvil: $(head -5 "$W/anvil.txt")"
+vm "$NEWPORT" 'cd ~/serverforge && sudo ./setup.sh --status --json' >"$W/status.json" 2>/dev/null || true
+python3 "$HERE/schema/check.py" "$HERE/schema/status.schema.json" <"$W/status.json" && ok "--status matches its schema" || bad "status: $(head -c 300 "$W/status.json")"
+if [[ ",$MODULES," == *",docker,"* ]]; then
+  grep -q 'Hello from Docker' <<<"$(vm "$NEWPORT" 'sudo docker run --rm hello-world' 2>&1)" && ok "Docker runs a container" || bad "docker"
+fi
+vm "$NEWPORT" 'sudo systemctl poweroff' 2>/dev/null || true
+[[ $fail -eq 0 ]] && echo "VM E2E PASSED" || { echo "VM E2E FAILED (files in $W)"; exit 1; }

@@ -714,6 +714,11 @@ check the compose files they generate against the compose schema, and their Cadd
 
 CI (`.github/workflows/ci.yml`) installs both (and zsh, for the theme) and runs `sudo tests/run_all.sh --system` on Ubuntu 24.04.
 
+`tests/vm/e2e.sh` is the real thing: a fresh Debian 12 cloud image under QEMU, serverforge run on it
+as a user would (dry run, real run, SSH moved to a new port and logged into again, a second run with
+no drift, the login screen, `--status`, Docker). `.github/workflows/vm-e2e.yml` runs it for every
+release tag and on demand; it also runs locally (`QEMU`, `QEMU_IMG`, `E2E_IMAGE`, `E2E_MODULES`).
+
 The mocks follow the Sonarr/Radarr/Prowlarr v3/v1, qBittorrent v2, SABnzbd, Jellyfin 10.x,
 Jellyseerr, Portainer, Nextcloud `occ` and Immich v3 APIs (the last two checked against their
 current source); real versions can differ, in which case the module fails loudly with the HTTP
