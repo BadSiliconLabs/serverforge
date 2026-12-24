@@ -51,6 +51,7 @@ sudo ./setup.sh -c config.env -y --json > report.json
 
 # 5. tell the user: what ran, what failed (with "output_tail"), the manual steps (verbatim), reboot
 sudo ./setup.sh --steps --json             # the manual steps still waiting, any time
+sudo ./setup.sh --status --json            # health problems, connections, containers, pending steps
 anvil --plain                              # a short status report of the machine
 ```
 

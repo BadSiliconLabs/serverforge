@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+- `setup.sh --status` (and `--status --json`): one look at the server: system summary, open health
+  problems, connections, containers and their health, pending manual steps.
+
 ## 1.5.0: hardware transcoding, alerts, library catalog, Navidrome, connections, home DNS, agents
 
 ### New: media extras

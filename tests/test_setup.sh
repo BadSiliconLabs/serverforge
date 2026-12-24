@@ -99,6 +99,9 @@ if command -v jq >/dev/null; then
   jq -e '.error == "unknown module: nosuch (see --list)"' "$T/err.json" >/dev/null && ok "early errors answer in JSON too" || bad "error report: $(cat "$T/err.json")"
   set +e; "$HERE/setup.sh" --wizard --json 2>/dev/null >"$T/wiz.json"; set -e
   jq -e '.error | test("wizard")' "$T/wiz.json" >/dev/null && ok "the wizard is refused in JSON mode" || bad "wizard in JSON mode"
+  "$HERE/setup.sh" --status --json 2>/dev/null | jq -e '(.serverforge | type) == "string" and (.host | type) == "string" and (.health | has("ok")) and (.containers | type) == "array" and (.pending_steps | type) == "array"' >/dev/null \
+    && ok "--status --json: host, health, containers, pending steps" || bad "--status --json: $("$HERE/setup.sh" --status --json 2>&1 | head -3)"
+  "$HERE/setup.sh" --status >"$T/status.txt" 2>&1 && grep -q "^== Manual steps" "$T/status.txt" && ok "--status works even before the first run" || bad "--status: $(head -5 "$T/status.txt")"
   "$HERE/setup.sh" -V --json | jq -e '.serverforge | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' >/dev/null && ok "--version --json" || bad "--version --json"
 else
   echo "  skip --json checks (jq not installed)"

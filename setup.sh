@@ -69,6 +69,7 @@ SHOW_STEPS=0
 WIZARD=0
 JSON=0
 SHOW_VERSION=0
+SHOW_STATUS=0
 
 # ---------- --json: one machine-readable document on stdout, for scripts and AI agents ----------
 # json_str STRING : a JSON string literal
@@ -153,6 +154,7 @@ Options:
   -y, --yes             don't prompt (generate what would be asked, list it at the end)
   -l, --list            list available modules
   -s, --steps           show the manual steps still pending from earlier runs
+  -S, --status          how the server is doing: system, health problems, connections, containers, steps
   -V, --version         print the version
   -j, --json            machine-readable: one JSON document on stdout, the log on stderr
                         (for scripts and AI agents; a run needs -n or -y, see AGENTS.md)
@@ -178,6 +180,7 @@ while [[ $# -gt 0 ]]; do
     -y|--yes)     ASSUME_YES=1; shift ;;
     -l|--list)    LIST_ONLY=1; shift ;;
     -s|--steps)   SHOW_STEPS=1; shift ;;
+    -S|--status)  SHOW_STATUS=1; shift ;;
     -w|--wizard|-i|--interactive) WIZARD=1; shift ;;
     -V|--version) SHOW_VERSION=1; shift ;;
     -j|--json)    JSON=1; shift ;;
@@ -206,6 +209,37 @@ if [[ $SHOW_STEPS -eq 1 ]]; then
   if [[ $JSON -eq 1 ]]; then json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"manual_steps\":$(json_steps "${ALL_MODULES[@]}")}"; exit 0; fi
   out="$(collect_steps "${ALL_MODULES[@]}")"
   if [[ -n "$out" ]]; then printf '%s\n' "$out"; else echo "No manual steps pending."; fi
+  exit 0
+fi
+
+# ---------- --status: one look at the whole server, from the tools the modules installed ----------
+if [[ $SHOW_STATUS -eq 1 ]]; then
+  host="$(hostname 2>/dev/null || echo server)"
+  os="$( (. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-unknown}") )"
+  health="" health_rc=0 links_out="" containers="" pending=()
+  if have sf-health; then health="$(sf-health --status 2>/dev/null)"; health_rc=$?; fi
+  if have sf-links && [[ -r /etc/serverforge/links/links.env ]]; then links_out="$(sf-links status 2>/dev/null)"; fi
+  if have docker; then containers="$(timeout 10 docker ps -a --format '{{.Names}}\t{{.Status}}' 2>/dev/null | sort)"; fi
+  for m in "${ALL_MODULES[@]}"; do [[ -s "$STEPS_DIR/$m.txt" ]] && pending+=("$m"); done
+  last_run="$(stat -c %y /var/log/serverforge.log 2>/dev/null | cut -c1-16)" || last_run=""
+  if [[ $JSON -eq 1 ]]; then
+    problems=(); if [[ $health_rc -ne 0 ]]; then mapfile -t problems <<<"$health"; fi
+    clist=""
+    while IFS=$'\t' read -r cn cs; do [[ -n "$cn" ]] && clist+="${clist:+,}{\"name\":$(json_str "$cn"),\"status\":$(json_str "$cs"),\"healthy\":$(json_bool "$([[ "$cs" == Up* && "$cs" != *unhealthy* ]] && echo 1)")}"; done <<<"$containers"
+    json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"host\":$(json_str "$host"),\"os\":$(json_str "$os"),\
+\"health\":{\"checked\":$(json_bool "$(have sf-health && echo 1)"),\"ok\":$(json_bool "$((health_rc == 0 ? 1 : 0))"),\"problems\":$(json_list "${problems[@]}")},\
+\"links\":$(json_str "$links_out"),\"containers\":[$clist],\"pending_steps\":$(json_list "${pending[@]}"),\
+\"last_run\":$( [[ -n "$last_run" ]] && json_str "$last_run" || echo null)}"
+    exit 0
+  fi
+  echo "serverforge $SERVERFORGE_VERSION on $host ($os)${last_run:+, last run $last_run}"
+  if have anvil; then echo; anvil --plain | sed -n '2,$p'; fi
+  echo; echo "== Health"
+  if have sf-health; then [[ $health_rc -eq 0 ]] && echo "all good" || printf '%s\n' "$health"; else echo "(add the notify module for health checks)"; fi
+  if [[ -n "$links_out" ]]; then echo; echo "== Connections"; printf '%s\n' "$links_out"; fi
+  if [[ -n "$containers" ]]; then echo; echo "== Containers"; printf '%s\n' "$containers" | column -t -s $'\t' 2>/dev/null || printf '%s\n' "$containers"; fi
+  echo; echo "== Manual steps"
+  if [[ ${#pending[@]} -gt 0 ]]; then echo "pending for: ${pending[*]}  (sudo $0 --steps)"; else echo "none pending"; fi
   exit 0
 fi
 

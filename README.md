@@ -21,6 +21,12 @@ sudo ./setup.sh -c config.env -n      # dry run: shows exactly what would happen
 sudo ./setup.sh -c config.env         # do it
 ```
 
+How the server is doing, any time (system, health problems, connections, containers, pending steps):
+
+```bash
+sudo ./setup.sh --status          # or --status --json
+```
+
 One-off module runs without a config file:
 
 ```bash

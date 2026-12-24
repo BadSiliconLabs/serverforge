@@ -115,7 +115,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 ## Operations
 
-- [ ] `serverforge status`: every module's state, drift from config.env, pending steps, versions.
+- [x] `setup.sh --status`: system, health problems, connections, containers, pending steps.
+- [ ] Versions of every installed app in `--status` (and what is newer).
 - [ ] Drift detection: `-n` reports what a re-run would change because a managed file was edited.
 - [ ] Removing a module cleanly (`--remove media`).
 - [ ] Periodic restore test of the backups (restore a sample, compare checksums).
