@@ -366,14 +366,18 @@ class H(BaseHTTPRequestHandler):
         return self.send(404, {})
 
 
-def serve(app, port):
-    cls = type("H_" + app, (H,), {"app": app})
-    ThreadingHTTPServer(("127.0.0.1", port), cls).serve_forever()
-
-
 if __name__ == "__main__":
     dump()
+    # bind every port first: a port already taken (another program, an earlier mock) must stop the
+    # tests with a clear message, not let them talk to whatever is listening there
+    servers = []
     for a, p in PORTS.items():
-        threading.Thread(target=serve, args=(a, p), daemon=True).start()
+        try:
+            servers.append(ThreadingHTTPServer(("127.0.0.1", p), type("H_" + a, (H,), {"app": a})))
+        except OSError as e:
+            print(f"mock: cannot listen on 127.0.0.1:{p} for {a}: {e}", file=sys.stderr, flush=True)
+            sys.exit(1)
+    for srv in servers:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
     print("mock ready", flush=True)
     threading.Event().wait()
