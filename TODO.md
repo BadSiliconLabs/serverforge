@@ -95,7 +95,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] Disk-space guard: pause downloads when the disk is nearly full.
 - [ ] Optional cleanup of old watched media (Maintainerr / Janitorr).
 - [x] Download schedules (bandwidth by time of day) and seeding ratio/time limits.
-- [ ] Bazarr wiring (subtitle languages, Sonarr/Radarr connections).
+- [x] Bazarr wiring (subtitle languages, Sonarr/Radarr connections).
 - [ ] Quality profiles from TRaSH guides (Recyclarr).
 - [x] Unpackerr for archived releases.
 - [ ] Tdarr to re-encode the library and save space.

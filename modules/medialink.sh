@@ -40,6 +40,7 @@ _ml_port() {
   case "$1" in
     sonarr) echo 8989 ;; radarr) echo 7878 ;; lidarr) echo 8686 ;; prowlarr) echo 9696 ;;
     qbittorrent) echo 8080 ;; sabnzbd) echo 8085 ;; jellyfin) echo 8096 ;; jellyseerr) echo 5055 ;; navidrome) echo 4533 ;;
+    bazarr) echo 6767 ;;
     *) return 1 ;;
   esac
 }
@@ -819,6 +820,50 @@ EOF
   return 0
 }
 
+# Bazarr (subtitles): connected to Sonarr and Radarr, and, the first time (no languages profile yet), a
+# profile "serverforge" with BAZARR_LANGUAGES as the default for series and movies. The subtitle
+# providers stay yours to pick: most want an account of your own. Bazarr takes form fields named
+# settings-<section>-<key>, like its own web UI sends them.
+_ml_bazarr() {
+  local base yaml="$MEDIA_CONFIG_ROOT/bazarr/config/config.yaml" key="" i hdr pairs profiles out
+  base="http://$ML_HOST:$(_ml_port bazarr)"
+  _ml_wait "$base/" || { warn "Bazarr did not come up"; return 1; }
+  for ((i = 0; i < ML_WAIT; i++)); do
+    key="$(sed -n '/^auth:/,/^[^ ]/s/^  apikey: *//p' "$yaml" 2>/dev/null | tr -d "\"' ")"
+    [[ -n "$key" ]] && break; sleep "$ML_SLEEP"
+  done
+  [[ -n "$key" ]] || { warn "Bazarr: no API key in $yaml"; return 1; }
+  pairs='[]'
+  local app
+  for app in sonarr radarr; do
+    _ml_has "$app" && [[ -n "${ML_KEY[$app]:-}" ]] || continue
+    pairs="$(AK="${ML_KEY[$app]}" jq -c --arg a "$app" --arg p "$(_ml_iport "$app")" \
+      '. + [["settings-general-use_\($a)", "true"], ["settings-\($a)-ip", $a], ["settings-\($a)-port", $p],
+            ["settings-\($a)-base_url", "/"], ["settings-\($a)-ssl", "false"], ["settings-\($a)-apikey", $ENV.AK]]' <<<"$pairs")"
+  done
+  profiles="$(_ml_http GET "$base/api/system/languages/profiles" "X-API-KEY: $key")" || return 1
+  if [[ "$(jq 'length' <<<"$profiles")" == 0 ]]; then
+    # ISO 639-1 codes; the profile asks for each of them, normal subtitles (not forced, not hearing-impaired)
+    pairs="$(jq -c --arg l "$BAZARR_LANGUAGES" '($l | split(" ") | map(select(. != ""))) as $langs
+      | . + ($langs | map(["languages-enabled", .]))
+          + [["languages-profiles", ([{profileId: 1, name: "serverforge", cutoff: null, mustContain: [], mustNotContain: [], originalFormat: false,
+               items: ($langs | to_entries | map({id: (.key + 1), language: .value, audio_exclude: "False", audio_only_include: "False", hi: "False", forced: "False"}))}] | tojson)],
+             ["settings-general-serie_default_enabled", "true"], ["settings-general-serie_default_profile", "1"],
+             ["settings-general-movie_default_enabled", "true"], ["settings-general-movie_default_profile", "1"]]' <<<"$pairs")"
+    log "bazarr: languages profile 'serverforge' ($BAZARR_LANGUAGES) for new series and movies"
+  else
+    log "bazarr: keeping your languages profiles"
+  fi
+  [[ "$(jq 'length' <<<"$pairs")" -gt 0 ]] || return 0
+  # form-encoded, on stdin (the API keys never reach a command line)
+  hdr="$(mktemp)"; chmod 600 "$hdr"; printf 'X-API-KEY: %s\n' "$key" >"$hdr"
+  out="$(jq -r 'map("\(.[0] | @uri)=\(.[1] | @uri)") | join("&")' <<<"$pairs" \
+    | curl -sS -o /dev/null -w '%{http_code}' --max-time 60 -X POST -H "@$hdr" -H 'Content-Type: application/x-www-form-urlencoded' --data-binary @- "$base/api/system/settings" || true)"
+  rm -f "$hdr"
+  [[ "$out" == 204 || "$out" == 200 ]] || { warn "bazarr: saving the settings failed (HTTP ${out:-000})"; return 1; }
+  log "bazarr: connected to$(_ml_has sonarr && echo " sonarr")$(_ml_has radarr && echo " radarr")"
+}
+
 # Navidrome: the admin account (first start only) and, with Lidarr, its Subsonic connection so new
 # albums show up right after import instead of at the next scheduled scan.
 _ml_navidrome() {
@@ -933,6 +978,8 @@ module_medialink() {
   cfg JELLYFIN_UI_CULTURE "en-US"
   cfg JELLYFIN_COUNTRY "US"
   cfg JELLYFIN_METADATA_LANG "en"
+  cfg BAZARR_LANGUAGES "$JELLYFIN_METADATA_LANG"
+  [[ "$BAZARR_LANGUAGES" =~ ^[a-z]{2}( [a-z]{2})*$ ]] || die "BAZARR_LANGUAGES: two-letter language codes separated by spaces (e.g. \"en it\")"
 
   ML_FAILS=0
   ML_SKIPPED=()
@@ -966,6 +1013,7 @@ module_medialink() {
   if _ml_has prowlarr && [[ -n "${ML_KEY[prowlarr]:-}" ]]; then _ml_step prowlarr _ml_prowlarr; fi
   _ml_has jellyfin && _ml_step jellyfin _ml_jellyfin
   _ml_has navidrome && _ml_step navidrome _ml_navidrome
+  _ml_has bazarr && _ml_step bazarr _ml_bazarr
   for app in sonarr radarr lidarr prowlarr; do
     [[ -n "${ML_KEY[$app]:-}" ]] && _ml_step "$app login" _ml_arr_auth "$app"
   done

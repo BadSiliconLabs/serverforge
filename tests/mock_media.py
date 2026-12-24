@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 STATE_FILE = sys.argv[1]
 LOCK = threading.Lock()
 PORTS = {"sonarr": 18989, "radarr": 17878, "lidarr": 18686, "prowlarr": 19696,
-         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533}
+         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533, "bazarr": 16767}
 KEYS = {"sonarr": "sonarrkey", "radarr": "radarrkey", "lidarr": "lidarrkey", "prowlarr": "prowlarrkey"}
 SABKEY = "sabkey123"
 
@@ -59,6 +59,8 @@ S = {
     "hostcfg": {a: {"id": 1, "authenticationMethod": "none", "authenticationRequired": "disabledForLocalAddresses", "username": "", "password": ""} for a in ("sonarr", "radarr", "lidarr", "prowlarr")},
     "portainer": {"admin": None, "init_calls": 0, "fail_first": True, "setup_token": "5e7up70k3n"},
     "nd": {"users": [], "creates": 0},
+    "bz": {"settings": {"general": {"use_sonarr": False, "use_radarr": False}, "sonarr": {"ip": "127.0.0.1", "port": 8989, "apikey": ""},
+                        "radarr": {"ip": "127.0.0.1", "port": 7878, "apikey": ""}}, "profiles": [], "languages": [], "posts": 0},
     "immich": {"users": [], "sessions": 0, "logouts": 0, "config": {
         "server": {"externalDomain": "", "loginPageMessage": "", "publicUsers": True},
         "machineLearning": {"enabled": True, "urls": ["http://immich-machine-learning:3003"]},
@@ -299,6 +301,35 @@ class H(BaseHTTPRequestHandler):
                 return self.send(400, {"message": "password too short"})
             pt["admin"] = {"user": data["Username"], "pass": data["Password"]}
             return self.send(200, {"Id": 1, "Username": data["Username"]})
+        return self.send(404, {})
+
+    # ---------------- bazarr (form-encoded settings, like its web UI: settings-<section>-<key>)
+    def h_bazarr(self, m):
+        bz = S["bz"]
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/":
+            return self.send(200, raw=b"<html>bazarr</html>")
+        if self.headers.get("X-API-KEY") != "bazarrkey":
+            return self.send(401, {"message": "unauthorized"})
+        if path == "/api/system/settings" and m == "GET":
+            return self.send(200, bz["settings"])
+        if path == "/api/system/settings" and m == "POST":
+            if not (self.headers.get("Content-Type") or "").startswith("application/x-www-form-urlencoded"):
+                return self.send(400, {"message": "form expected"})
+            form = urllib.parse.parse_qs(self.body(), keep_blank_values=True)
+            bz["posts"] += 1
+            for k, vals in form.items():
+                if k == "languages-enabled":
+                    bz["languages"] = vals
+                elif k == "languages-profiles":
+                    bz["profiles"] = json.loads(vals[0])
+                elif k.startswith("settings-"):
+                    _, sec, key = k.split("-", 2)
+                    v = vals[0]
+                    bz["settings"].setdefault(sec, {})[key] = {"true": True, "false": False}.get(v, int(v) if v.isdigit() else v)
+            return self.send(204)
+        if path == "/api/system/languages/profiles":
+            return self.send(200, bz["profiles"])
         return self.send(404, {})
 
     # ---------------- navidrome

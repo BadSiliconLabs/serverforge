@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### New
+- `medialink`: Bazarr is wired up: connected to Sonarr and Radarr, and (the first time) a languages
+  profile with `BAZARR_LANGUAGES` as the default for series and movies. Only the subtitle providers
+  are left to you (most want an account of your own).
 - The anvil logo in the dashboard header (and as its tab icon), and in fastfetch: a system-wide
   `/etc/xdg/fastfetch/config.jsonc` with the anvil (`anvil --logo`), unless one is already there.
 - Dashboard: each VPN tunnel, up or down, and where it comes out (address, city, country), asked from

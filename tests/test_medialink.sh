@@ -10,6 +10,7 @@ for a in sonarr radarr lidarr prowlarr; do
   printf '<Config>\n  <ApiKey>%skey</ApiKey>\n</Config>\n' "$a" >"$T/appdata/$a/config.xml"
 done
 printf '[misc]\napi_key = sabkey123\n' >"$T/appdata/sabnzbd/sabnzbd.ini"
+mkdir -p "$T/appdata/bazarr/config" && printf 'analytics:\n  enabled: true\nauth:\n  allow_iframe_embedding: false\n  apikey: bazarrkey\n  type: null\n' >"$T/appdata/bazarr/config/config.yaml"
 mkdir -p "$T/appdata/medialib" && printf '#!/bin/sh\n' >"$T/appdata/medialib/hook.sh" && chmod +x "$T/appdata/medialib/hook.sh"   # medialib installed
 
 cat >"$T/bin/docker" <<'EOS'
@@ -56,7 +57,8 @@ run_module() {
     export DRY_RUN=0 ASSUME_YES=1 ML_NONINTERACTIVE=1 ML_SLEEP=0 ML_WAIT=5
     export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker" GPU_ETC="$T/gpu" FORGE_DIR="$HERE" ML_SYSROOT="$T/sys" BACKUP_DIR="$T/backups"
     export MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_ROOT="$T/media"
-    export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome,unpackerr"
+    export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome,unpackerr,bazarr"
+    export BAZARR_LANGUAGES="en it" ML_PORT_BAZARR=16767
     export JELLYFIN_PLUGIN_REPOS="Extra Repo|https://repo.example/manifest.json"
     export QBIT_UP_LIMIT_KB=500 QBIT_SLOW_HOURS="08:30-23:00" QBIT_SLOW_DL_KB=2048 QBIT_SEED_RATIO=2 QBIT_SEED_DAYS=14
     export ML_PORT_SONARR=18989 ML_PORT_RADARR=17878 ML_PORT_LIDARR=18686 ML_PORT_PROWLARR=19696
@@ -119,6 +121,8 @@ check "arr login enabled (forms) for all 4"  '[.hostcfg[]|select(.authentication
 check "arr login uses stored credentials"    ".hostcfg.sonarr.username == \"$ARR_USER\" and .hostcfg.radarr.password == \"$ARR_PASS\" and .hostcfg.prowlarr.id == 1"
 check "jellyseerr initialized"               '.js.initialized == true and .js.logged == true and .js.libs == "lib1,lib2"'
 check "jellyseerr wired to radarr+sonarr"    '(.js.radarr.hostname=="radarr" and .js.radarr.apiKey=="radarrkey" and .js.radarr.activeProfileId==4) and (.js.sonarr.hostname=="sonarr" and .js.sonarr.activeDirectory=="/data/x")'
+check "bazarr connected to sonarr + radarr (container names, their keys)" '.bz.settings.general.use_sonarr and .bz.settings.general.use_radarr and .bz.settings.sonarr.ip == "sonarr" and .bz.settings.sonarr.port == 8989 and .bz.settings.sonarr.apikey == "sonarrkey" and .bz.settings.radarr.apikey == "radarrkey"'
+check "bazarr languages profile (en, it) default for series and movies" '.bz.languages == ["en","it"] and (.bz.profiles | length == 1 and .[0].name == "serverforge" and ([.[0].items[].language] == ["en","it"])) and .bz.settings.general.serie_default_profile == 1 and .bz.settings.general.movie_default_enabled'
 
 cp "$T/state.json" "$T/state1.json"
 echo "== run 2 (idempotency)"; run_module; echo "exit=$?"
@@ -126,6 +130,7 @@ check "no duplicate clients/apps/indexers"   '(.sonarr.downloadclient|length)==2
 check "no reinstall / extra restart"         '(.jf.installs|length)==2 and .jf.restarts==1 and (.jf.libraries|length)==3'
 check "hardware transcoding not written again" '.jf.encoding_posts == 1'
 check "Navidrome admin not created twice"    '.nd.creates == 1'
+check "bazarr: an existing languages profile is kept" '.bz.posts == 2 and (.bz.profiles | length == 1) and .bz.languages == ["en","it"]'
 check "medialib connection updated, not duplicated" '[[.sonarr, .radarr][] | .notification | length == 1] | all'
 check "second run used PUT (update in place)" '[.prowlarr.calls[]|select(startswith("PUT "))]|length > 0'
 
@@ -146,7 +151,11 @@ run_steps() { # module
 run_steps media; run_steps medialink
 grep -q "ssh -N -L 8096:127.0.0.1:8096" "$STEPS_T/media.txt" && echo "  ok   tunnel command lists enabled ports" || { echo "  FAIL tunnel"; fail=1; }
 grep -q -- "-p 2222 root@" "$STEPS_T/media.txt" && echo "  ok   uses configured ssh port/user" || { echo "  FAIL ssh port"; fail=1; }
-grep -q "Bazarr" "$STEPS_T/medialink.txt" && echo "  ok   bazarr instructions present" || { echo "  FAIL bazarr"; fail=1; }
+grep -q "Settings > Sonarr: enable" "$STEPS_T/medialink.txt" && echo "  ok   bazarr: full instructions while not connected" || { echo "  FAIL bazarr"; fail=1; }
+printf 'general:\n  use_radarr: true\n  use_sonarr: true\n' >>"$T/appdata/bazarr/config/config.yaml"
+run_steps medialink
+grep -q "Bazarr (http://127.0.0.1:6767) is connected to Sonarr/Radarr" "$STEPS_T/medialink.txt" && ! grep -q "Settings > Sonarr: enable" "$STEPS_T/medialink.txt" \
+  && echo "  ok   bazarr connected: only the providers are left" || { echo "  FAIL bazarr linked steps"; fail=1; }
 grep -q "Jellyseerr" "$STEPS_T/medialink.txt" && { echo "  FAIL jellyseerr wizard shown although it is set up"; fail=1; } || echo "  ok   jellyseerr wizard hidden (automated)"
 grep -q "ARR_USER" "$STEPS_T/medialink.txt" && echo "  ok   arr login pointer present" || { echo "  FAIL arr login pointer"; fail=1; }
 grep -q "Authentication = Forms" "$STEPS_T/medialink.txt" && { echo "  FAIL arr login step shown although enabled"; fail=1; } || echo "  ok   arr login step hidden (automated)"

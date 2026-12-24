@@ -475,6 +475,9 @@ _s_jellyseerr_done() {
   [[ "$(curl -s --max-time 5 "http://${ML_HOST:-127.0.0.1}:$port/api/v1/settings/public" 2>/dev/null | jq -r '.initialized // false' 2>/dev/null)" == "true" ]]
 }
 
+# Bazarr was connected by medialink (its settings file says it uses Sonarr or Radarr)
+_s_bazarr_linked() { grep -qE '^  use_(sonarr|radarr): true$' "${MEDIA_CONFIG_ROOT:-/srv/appdata}/bazarr/config/config.yaml" 2>/dev/null; }
+
 steps_medialink() {
   local body="" ports app creds pend="" n=0 s_login=0
   ML_DIR="${ML_DIR:-/etc/serverforge/media}"; creds="$ML_DIR/credentials.env"
@@ -515,7 +518,11 @@ steps_medialink() {
        e. Finish. Requests made here now flow to Radarr/Sonarr > downloaders > Jellyfin automatically.
 "
   fi
-  if _s_has bazarr; then
+  if _s_has bazarr && _s_bazarr_linked; then
+    n=$((n+1)); body+="  $n. Bazarr (http://127.0.0.1:6767) is connected to Sonarr/Radarr and looks for subtitles in: ${BAZARR_LANGUAGES:-${JELLYFIN_METADATA_LANG:-en}}.
+     One thing left: Settings > Providers > add at least one (most want your own free account, e.g. OpenSubtitles.com).
+"
+  elif _s_has bazarr; then
     n=$((n+1)); body+="  $n. Bazarr (http://127.0.0.1:6767) - subtitles:
        a. Settings > Sonarr: enable, Address  sonarr  Port  8989  API key  ($(_s_keycmd sonarr)) > Test > Save.
        b. Settings > Radarr: enable, Address  radarr  Port  7878  API key  ($(_s_keycmd radarr)) > Test > Save.
