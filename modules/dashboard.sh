@@ -251,3 +251,11 @@ CADDY
   fi
   return 0
 }
+
+# setup.sh --remove dashboard: its firewall rule for the LAN (the files and units go with the manifest)
+remove_dashboard() {
+  ufw_delete_comment 'dashboard (LAN only)'
+  # its code (a copy made at install; its password in /etc/serverforge/dashboard stays, like every secret)
+  [[ -d /opt/serverforge-dashboard ]] && run rm -rf /opt/serverforge-dashboard
+  return 0
+}

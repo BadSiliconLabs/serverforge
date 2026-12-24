@@ -28,6 +28,18 @@ sudo ./setup.sh --status          # or --status --json
 sudo ./setup.sh --drift           # files serverforge manages that someone edited by hand (exit 1 if any)
 ```
 
+Taking a module out again (its services, containers, Caddy site and the files it wrote; your data,
+the generated passwords and the packages stay). Look first, then take it out of `MODULES` too:
+
+```bash
+sudo ./setup.sh --remove photos -n    # what would happen
+sudo ./setup.sh --remove photos -y
+```
+
+It works for the app-like modules (media, medialink, medialib, iptv, cloud, photos, apps, dashboard,
+dns, sso, dockerui, ddns, notify, backup, crowdsec) and refuses the ones that hold the machine together
+or edit package settings (ssh, firewall, users, disks, Samba, Caddy, Docker ...).
+
 One-off module runs without a config file:
 
 ```bash

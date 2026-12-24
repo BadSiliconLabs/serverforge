@@ -153,6 +153,15 @@ write_file() {
   log "wrote $path"
 }
 
+# ufw_delete_comment COMMENT : delete the ufw rules serverforge added with that comment
+ufw_delete_comment() {
+  have ufw || return 0
+  local n
+  for n in $(ufw status numbered 2>/dev/null | grep -F "# $1" | sed -n 's/^\[ *\([0-9]*\)\].*/\1/p' | sort -rn); do
+    run ufw --force delete "$n"
+  done
+}
+
 # qbit_port_forwarded : the tunnel qBittorrent is routed through (MEDIA_ROUTES) has the VPN provider
 # forward a port (VPN_PORT_FORWARDING=on in its settings); prints that tunnel's name
 qbit_port_forwarded() {

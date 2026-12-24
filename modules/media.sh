@@ -524,3 +524,6 @@ EOF
   log "Jellyfin apps on $net find the server by themselves (answers with http://$ip:8096)"
   return 0
 }
+
+# setup.sh --remove media: what is not in the recorded files (LAN discovery's firewall rule)
+remove_media() { _media_discovery ""; }

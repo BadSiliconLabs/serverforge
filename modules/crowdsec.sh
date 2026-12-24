@@ -114,3 +114,10 @@ EOF
   ok "CrowdSec on: SSH brute force and known attackers banned for 4 hours${CROWDSEC_WHITELIST:+ (never: $CROWDSEC_WHITELIST)}"
   return 0
 }
+
+# setup.sh --remove crowdsec: stop it (the packages stay: apt remove crowdsec crowdsec-firewall-bouncer-iptables
+# if you want them gone), and never leave SSH unguarded: fail2ban comes back when it is installed
+remove_crowdsec() {
+  run systemctl disable --now crowdsec-firewall-bouncer crowdsec || true
+  if have fail2ban-client; then run systemctl enable --now fail2ban && { [[ "$DRY_RUN" == 1 ]] || log "fail2ban is on again"; }; else warn "no fail2ban either: add it to MODULES (SSH brute force is not banned now)"; fi
+}

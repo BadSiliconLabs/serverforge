@@ -126,7 +126,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] `setup.sh --status`: system, health problems, connections, containers, pending steps.
 - [x] Versions of every installed app in `--status` (and whether a newer image is downloaded).
 - [x] Drift detection: `setup.sh --drift`, an sf-health alert and an MCP tool.
-- [ ] Removing a module cleanly (`--remove media`).
+- [x] Removing a module cleanly (`--remove media`), for the app-like modules.
 - [x] Periodic restore test of the backups (restore a sample, compare checksums).
 - [ ] Several servers from one config (an inventory), and config templates for common setups.
 - [ ] Encrypted `config.env` (sops / age), so it can be committed to git.

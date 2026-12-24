@@ -71,6 +71,7 @@ JSON=0
 SHOW_VERSION=0
 SHOW_STATUS=0
 SHOW_DRIFT=0
+REMOVE_MOD=""
 
 # ---------- --json: one machine-readable document on stdout, for scripts and AI agents ----------
 # json_str STRING : a JSON string literal
@@ -157,6 +158,8 @@ Options:
   -s, --steps           show the manual steps still pending from earlier runs
   -S, --status          how the server is doing: system, health problems, connections, containers, steps
   -D, --drift           managed files changed or removed since serverforge wrote them (exit 1 if any)
+  -R, --remove MODULE   take a module out: stop its services and containers, delete the files it wrote
+                        (backed up first). Data, secrets and packages stay. Use -n first.
   -V, --version         print the version
   -j, --json            machine-readable: one JSON document on stdout, the log on stderr
                         (for scripts and AI agents; a run needs -n or -y, see AGENTS.md)
@@ -184,6 +187,7 @@ while [[ $# -gt 0 ]]; do
     -s|--steps)   SHOW_STEPS=1; shift ;;
     -S|--status)  SHOW_STATUS=1; shift ;;
     -D|--drift)   SHOW_DRIFT=1; shift ;;
+    -R|--remove)  REMOVE_MOD="${2:?missing module}"; shift 2 ;;
     -w|--wizard|-i|--interactive) WIZARD=1; shift ;;
     -V|--version) SHOW_VERSION=1; shift ;;
     -j|--json)    JSON=1; shift ;;
@@ -266,6 +270,77 @@ if [[ $SHOW_STATUS -eq 1 ]]; then
   fi
   echo; echo "== Manual steps"
   if [[ ${#pending[@]} -gt 0 ]]; then echo "pending for: ${pending[*]}  (sudo $0 --steps)"; else echo "none pending"; fi
+  exit 0
+fi
+
+# ---------- --remove MODULE: undo what a module set up, from the files it is recorded to have written ----------
+if [[ -n "$REMOVE_MOD" ]]; then
+  m="$REMOVE_MOD" manifest="$STATE_DIR/managed.tsv"
+  found=0; for a in "${ALL_MODULES[@]}"; do [[ "$a" == "$m" ]] && found=1; done
+  [[ $found -eq 1 ]] || die "unknown module: $m (see --list)"
+  # only modules whose whole footprint is known: their recorded files, plus a remove_<module> hook in the
+  # module where something else needs undoing. The rest reach into package configs (Samba, Caddy, SSH),
+  # the network or the other modules.
+  case "$m" in
+    media|medialink|medialib|iptv|cloud|photos|apps|dashboard|dns|sso|dockerui|ddns|notify|backup|crowdsec) ;;
+    base|user|ssh|ssh2fa|firewall|links|raid|pool)
+      die "$m cannot be removed with --remove: it would leave the machine unreachable or touch disks. Change its settings in the config instead." ;;
+    *) die "$m cannot be removed with --remove yet: it changes package or system settings that serverforge does not record. Turn it off in the config, or undo it by hand." ;;
+  esac
+  [[ $JSON -eq 1 || "$DRY_RUN" == 1 || "${ASSUME_YES:-0}" == 1 || -t 0 ]] || die "--remove needs -n (show what would happen) or -y"
+  [[ "$DRY_RUN" == 1 || -n "${SF_TEST_NOROOT:-}" ]] || require_root
+  [[ $JSON -eq 0 ]] || [[ "$DRY_RUN" == 1 || "${ASSUME_YES:-0}" == 1 ]] || die "--json needs -n (dry run: change nothing) or -y (make the changes, no prompts)"
+  # the config's module list, only to warn when it would set the module up again
+  cf="$CONFIG_FILE"; [[ -z "$cf" && -r "$FORGE_DIR/config.env" ]] && cf="$FORGE_DIR/config.env"
+  cfg_mods=""
+  if [[ -n "$cf" && -r "$cf" ]]; then
+    # shellcheck disable=SC1090
+    cfg_mods="$( set +u; . "$cf" >/dev/null 2>&1; printf '%s' "${MODULES:-}" )"
+  fi
+  mapfile -t files < <(awk -F'\t' -v m="$m" '$3 == m { print $1 }' "$manifest" 2>/dev/null)
+  if [[ ${#files[@]} -eq 0 ]]; then
+    msg="nothing recorded for $m: either it never ran, or it last ran before 1.7.0 (run it once with this version, then remove it)"
+    if [[ $JSON -eq 1 ]]; then json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"ok\":true,\"module\":$(json_str "$m"),\"dry_run\":$(json_bool "$DRY_RUN"),\"stopped\":[],\"removed\":[],\"note\":$(json_str "$msg")}"; else echo "$msg"; fi
+    exit 0
+  fi
+  units=() composes=() caddy=0 f=""
+  for f in "${files[@]}"; do
+    case "$f" in
+      */systemd/system/*.service|*/systemd/system/*.timer|*/systemd/system/*.path) units+=("${f##*/}") ;;
+      */compose.yaml) composes+=("$f") ;;
+      */caddy/conf.d/*.caddy) caddy=1 ;;
+    esac
+  done
+  if [[ "$DRY_RUN" != 1 && $JSON -eq 0 && "${ASSUME_YES:-0}" != 1 ]]; then
+    printf 'Removing %s: %d unit(s), %d compose project(s), %d file(s). Data, secrets and packages stay.\n' "$m" "${#units[@]}" "${#composes[@]}" "${#files[@]}"
+    confirm "Go ahead?" || die "aborted"
+  fi
+  CURRENT_MODULE="$m"
+  # the module's own undo for what is not in its files (firewall rules, package services)
+  # shellcheck disable=SC1090
+  . "$FORGE_DIR/modules/$m.sh"
+  if declare -F "remove_$m" >/dev/null; then "remove_$m" || warn "remove_$m reported a problem (see above)"; fi
+  # timers and path units first, so nothing starts again what is being stopped
+  for u in $(printf '%s\n' "${units[@]}" | awk -F. '{ print ($NF == "service" ? 1 : 0) "\t" $0 }' | sort | cut -f2); do run systemctl disable --now "$u" || true; done
+  for f in "${composes[@]}"; do [[ -f "$f" ]] && { run docker compose -f "$f" down --remove-orphans || warn "could not stop the containers of $f"; }; done
+  removed=()
+  for f in "${files[@]}"; do
+    [[ -e "$f" ]] || continue
+    backup_file "$f"; run rm -f "$f"; removed+=("$f")
+  done
+  if [[ "$DRY_RUN" != 1 ]]; then
+    systemctl daemon-reload 2>/dev/null || true
+    [[ $caddy -eq 1 ]] && { svc_reload caddy || true; }
+    ( umask 077; awk -F'\t' -v m="$m" '$3 != m' "$manifest" >"$manifest.tmp" && mv -f "$manifest.tmp" "$manifest" )
+    rm -f "$STEPS_DIR/$m.txt"
+  fi
+  still=""; [[ ",${cfg_mods// /}," == *",$m,"* ]] && still="$m is still in MODULES of $cf: take it out, or the next run sets it up again"
+  if [[ $JSON -eq 1 ]]; then
+    json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"ok\":true,\"module\":$(json_str "$m"),\"dry_run\":$(json_bool "$DRY_RUN"),\"stopped\":$(json_list "${units[@]}" "${composes[@]}"),\"removed\":$(json_list "${removed[@]}"),\"note\":$(json_str "${still:-data, generated secrets and packages were kept}")}"
+  else
+    [[ "$DRY_RUN" == 1 ]] && ok "dry run: the above is what --remove $m would do" || ok "$m removed (${#removed[@]} files; backups in $BACKUP_DIR). Its data, generated secrets and packages were kept."
+    [[ -n "$still" ]] && warn "$still"
+  fi
   exit 0
 fi
 

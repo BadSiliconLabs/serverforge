@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### New
+- `setup.sh --remove MODULE` (`-n` first, `--json` too): stops the module's services and containers,
+  takes its Caddy site out and deletes the files it wrote (backed up first); data, generated secrets
+  and packages stay. For the app-like modules; refused for the ones that hold the machine together or
+  edit package settings. Removing crowdsec turns fail2ban back on.
 - `crowdsec` module: CrowdSec from its own signed repository with the firewall bouncer, SSH read from
   the journal, `CROWDSEC_WHITELIST`, Docker's published ports guarded too (DOCKER-USER), its API moved
   off qBittorrent's port. Replacing fail2ban: take it out of MODULES and this module switches it off.
