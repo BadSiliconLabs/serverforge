@@ -465,6 +465,28 @@ class Api(BaseHTTPRequestHandler):
     def app(self, c, m, p, q, me):
         admin = me["role"] == "admin"
         devname = (c.execute("SELECT name FROM devices WHERE id = ?", (me["device"],)).fetchone() or ["?"])[0]
+        if p == "/api/v1/me/password" and m == "POST":
+            # your own password: the current one first (rate-limited like sign-ins); your other devices
+            # are signed out, this one stays signed in
+            if self.limited():
+                return self.send(429, {"error": "too many failed attempts: wait a few minutes"})
+            d = self.body()
+            cur, new = str(d.get("current", "")), str(d.get("new", ""))
+            row = c.execute("SELECT pw FROM users WHERE name = ?", (me["user"],)).fetchone()
+            if not row or not check_pw(cur, row["pw"]):
+                self.failed()
+                audit(c, me["user"], devname, self.ip(), "password change failed")
+                time.sleep(0.5)
+                return self.send(403, {"error": "the current password is not right"})
+            if len(new) < 10 or len(new) > 200:
+                raise ValueError("the new password: 10 to 200 characters")
+            if new == cur:
+                raise ValueError("the new password is the same as the old one")
+            c.execute("UPDATE users SET pw = ? WHERE name = ?", (hash_pw(new), me["user"]))
+            c.execute("DELETE FROM tokens WHERE user = ? AND device != ?", (me["user"], me["device"]))
+            c.commit()
+            audit(c, me["user"], devname, self.ip(), "password changed")
+            return self.send(200, {"ok": True, "other_devices_signed_out": True})
         if p == "/api/v1/me" and m == "GET":
             devs = [dict(r) for r in c.execute("SELECT name, created, last_seen, revoked FROM devices WHERE user = ? ORDER BY name", (me["user"],))]
             return self.send(200, {"user": me["user"], "role": me["role"], "device": devname, "devices": devs, "server": {"id": server_id(c), "name": CFG["server_name"]}})

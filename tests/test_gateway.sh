@@ -134,13 +134,14 @@ set +e; printf 'short\n' | gw user add bob >/dev/null 2>&1; rc=$?; set -e; [[ $r
 
 # a tiny client: challenge, sign, login / refresh
 cat >"$T/client.py" <<'EOS'
-import base64, json, sys, urllib.request, urllib.error
+import base64, json, os, sys, urllib.request, urllib.error
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 B = sys.argv[1]
 def b64(b): return base64.urlsafe_b64encode(b).decode().rstrip("=")
 def unb64(s): return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 def call(path, body=None, token=None, method=None, ctype="application/json"):
     h = {"Content-Type": ctype}
+    if os.environ.get("XFF"): h["X-Forwarded-For"] = os.environ["XFF"]   # another client, as Caddy reports it
     if token: h["Authorization"] = "Bearer " + token
     req = urllib.request.Request(B + path, data=json.dumps(body).encode() if body is not None else None, headers=h, method=method)
     try:
@@ -261,6 +262,18 @@ grep -qF 'config|navidrome|lyrics|--set|--record|' "$T/sfp.log" && grep -qF 'std
 r="$(cl POST /api/v1/plugins/jellyfin/install "$A" '{"id":"Bad one"}')"
 [[ "$(jq -r '"\(.code) \(.body.error)"' <<<"$r")" == "409 not in the catalog" ]] && ok "sf-plugins' error comes back as it is" || bad "plugins error: $r"
 grep -q 'plugins install jellyfin.*Bad one failed' < <(gw audit 20) && ok "audit: plugin changes, failures marked" || bad "plugins audit"
+
+echo "== your own password"
+(cd "$T" && gw device add maria phone2 --no-qr >/dev/null)
+F2="$(cl login "$T/maria-phone2.sfkey" 'family password 1' | jq -r .access)"
+[[ "$(XFF=192.0.2.7 cl POST /api/v1/me/password "$F" '{"current":"wrong one!!","new":"a new password 2"}' | jq .code)" == 403 ]] && ok "password change: the current one must be right" || bad "pw change without current"
+[[ "$(cl POST /api/v1/me/password "$F" '{"current":"family password 1","new":"short"}' | jq .code)" == 400 ]] && ok "password change: at least 10 characters" || bad "short password accepted"
+[[ "$(cl POST /api/v1/me/password "$F" '{"current":"family password 1","new":"a new password 2"}' | jq .code)" == 200 ]] \
+  && [[ "$(cl GET /api/v1/me "$F" | jq .code)" == 200 && "$(cl GET /api/v1/me "$F2" | jq .code)" == 401 ]] \
+  && ok "password changed: this device stays signed in, the others are signed out" || bad "pw change sessions"
+[[ "$(XFF=192.0.2.7 cl login "$T/maria-phone2.sfkey" 'family password 1' | jq .code)" == 401 && "$(cl login "$T/maria-phone2.sfkey" 'a new password 2' | jq .code)" == 200 ]] \
+  && ok "the new password signs in, the old one no longer" || bad "pw after change"
+grep -q "password change failed" < <(gw audit 30) && grep -q "password changed" < <(gw audit 30) && ok "audit: password changes" || bad "pw audit"
 
 echo "== the rest"
 ch="$(curl -s -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked' --data-binary '{"user":"admin","device_id":"x"}' "$B/api/v1/auth/challenge" | jq -r '.challenge | length')"
