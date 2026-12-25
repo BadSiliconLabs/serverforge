@@ -9,6 +9,10 @@
   Nothing changes in what they do.
 
 ### Added
+- One login for the *arr apps (`ARR_AUTH="sso"`): Sonarr, Radarr, Lidarr and Prowlarr trust the single
+  sign-on in front of them (External authentication) instead of asking for their own login after
+  Authelia's. Only for the apps the sso module guards and that answer on 127.0.0.1 only (an `EXPOSE_<app>`
+  keeps the app's own login, with a warning). `ARR_AUTH="forms"` (the default) turns their logins back on.
 - IPv6 in the firewall: ufw is made to filter IPv6 too (`IPV6=yes`; with "no" every service would have
   been open over IPv6), `FW_ALLOW_FROM_LAN=auto` adds the LAN's IPv6 prefixes next to its IPv4 subnet,
   and firewalld rules use the right family for each prefix.

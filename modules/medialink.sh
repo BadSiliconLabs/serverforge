@@ -66,6 +66,8 @@ _ml_plan() {
 }
 
 module_medialink() {
+  cfg ARR_AUTH "forms"   # forms: their own login; sso: one login through the single sign-on (sso module)
+  [[ "$ARR_AUTH" =~ ^(forms|sso)$ ]] || die "ARR_AUTH must be forms or sso"
   cfg MEDIA_ROOT "/srv/media"
   cfg MEDIA_CONFIG_ROOT "/srv/appdata"
   cfg MEDIA_SERVICES "jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd"

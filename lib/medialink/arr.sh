@@ -76,13 +76,52 @@ _ml_arr_auth() { # app
   base="$(_ml_arr_base "$app")"; key="${ML_KEY[$app]}"
   cur="$(_ml_api GET "$base/config/host" "$key")" || return 1
   method="$(jq -r '(.authenticationMethod // "none") | tostring | ascii_downcase' <<<"$cur")"
-  case "$method" in none|0|"") ;; *) log "$app: login already configured ($method)"; return 0 ;; esac
+  if [[ "${ARR_AUTH:-forms}" == sso ]]; then
+    _ml_arr_sso "$app" "$base" "$method"
+    return $?
+  fi
+  # back from single sign-on: their own login again
+  case "$method" in none|0|""|external) ;; *) log "$app: login already configured ($method)"; return 0 ;; esac
   [[ -n "${ARR_USER:-}" ]] || _ml_save ARR_USER admin
   [[ -n "${ARR_PASS:-}" ]] || _ml_save ARR_PASS "$(_ml_genpass)"
   body="$(U="$ARR_USER" P="$ARR_PASS" jq -c '. + {authenticationMethod:"forms", authenticationRequired:"enabled",
       username:$ENV.U, password:$ENV.P, passwordConfirmation:$ENV.P}' <<<"$cur")"
   _ml_api PUT "$base/config/host" "$key" "$body" >/dev/null || return 1
   ok "$app: web login enabled (user '$ARR_USER'; password in $ML_DIR/credentials.env)"
+}
+
+# _ml_arr_sso APP BASE METHOD : ARR_AUTH=sso: the app trusts the single sign-on in front of it (Authelia),
+# so there is one login, not two. Only when that is safe: the sso module guards the app's local name, and
+# its port answers on 127.0.0.1 only (EXPOSE_<app> unset), so the only way in from outside is through Authelia.
+_ml_arr_sso() {
+  local app="$1" base="$2" method="$3" f="$MEDIA_CONFIG_ROOT/$1/config.xml" exp="EXPOSE_$1"
+  if [[ " $(_ml_sso_protected) " != *" $app "* ]]; then
+    warn "$app: ARR_AUTH=sso, but the single sign-on does not guard it (sso and dns modules, SSO_PROTECT): it keeps its own login"
+    return 0
+  fi
+  if [[ -n "${!exp:-}" ]]; then
+    warn "$app: ARR_AUTH=sso, but $exp makes it reachable without the single sign-on: it keeps its own login"
+    return 0
+  fi
+  [[ "$method" == external ]] && { log "$app: login through the single sign-on already"; return 0; }
+  [[ -w "$f" ]] || { warn "$app: $f is not there to change"; return 1; }
+  # the *arr apps take "External" only from config.xml (not through their API): change it, restart
+  if grep -q '<AuthenticationMethod>' "$f"; then
+    write_file "$f" 0644 < <(sed 's|<AuthenticationMethod>[^<]*</AuthenticationMethod>|<AuthenticationMethod>External</AuthenticationMethod>|' "$f")
+  else
+    write_file "$f" 0644 < <(sed 's|</Config>|  <AuthenticationMethod>External</AuthenticationMethod>\n</Config>|' "$f")
+  fi
+  [[ "$DRY_RUN" == 1 ]] && return 0
+  chown --reference="$(dirname "$f")" "$f" 2>/dev/null || true
+  _ml_compose restart "$app" >/dev/null 2>&1 || { warn "$app: could not restart it"; return 1; }
+  _ml_wait_restart "$base/system/status?apikey=${ML_KEY[$app]}"
+  ok "$app: one login, through the single sign-on (Authelia); its own login is off"
+}
+
+# _ml_sso_protected : the apps the single sign-on guards (the dns module's list)
+_ml_sso_protected() {
+  # shellcheck source=modules/dns.sh
+  ( . "$FORGE_DIR/modules/dns.sh" && _dns_sso_protect ) 2>/dev/null || true
 }
 
 # ---------------------------------------------------------------- Jellyseerr (best effort)

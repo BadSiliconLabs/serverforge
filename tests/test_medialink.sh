@@ -217,4 +217,13 @@ check "NVENC, with AV1 encoding (Ada)"           '.jf.encoding.HardwareAccelerat
 check "no Intel low-power encoders on NVIDIA"    '(.jf.encoding.EnableIntelLowPowerH264HwEncoder | not) and (.jf.encoding.EnableIntelLowPowerHevcHwEncoder | not)'
 check "decodes what the card decodes"            '.jf.encoding.HardwareDecodingCodecs == ["av1","h264","hevc","mpeg2video","vc1","vp9"]'
 
+echo "== one login through the single sign-on (ARR_AUTH=sso)"
+ARR_AUTH=sso MODULES="media,medialink,sso,dns" SSO_PROTECT="sonarr radarr" EXPOSE_radarr="lan" run_module >"$T/run-sso.log" 2>&1 || { echo "  FAIL medialink with ARR_AUTH=sso"; tail -5 "$T/run-sso.log"; fail=1; }
+grep -q "<AuthenticationMethod>External</AuthenticationMethod>" "$T/appdata/sonarr/config.xml" && grep -q "sonarr: one login, through the single sign-on" "$T/run-sso.log" \
+  && echo "  ok   Sonarr (guarded, on 127.0.0.1 only): its own login off, the single sign-on's instead" || { echo "  FAIL sonarr external: $(grep -i auth "$T/appdata/sonarr/config.xml")"; fail=1; }
+! grep -q "External" "$T/appdata/radarr/config.xml" && grep -q "radarr: ARR_AUTH=sso, but EXPOSE_radarr" "$T/run-sso.log" \
+  && echo "  ok   Radarr reachable without it (EXPOSE_radarr): keeps its own login" || { echo "  FAIL radarr kept"; fail=1; }
+! grep -q "External" "$T/appdata/lidarr/config.xml" && grep -q "lidarr: ARR_AUTH=sso, but the single sign-on does not guard it" "$T/run-sso.log" \
+  && echo "  ok   Lidarr not guarded: keeps its own login" || { echo "  FAIL lidarr kept"; fail=1; }
+
 if [[ $fail -eq 0 ]]; then echo "ALL PASSED"; else echo "SOME CHECKS FAILED"; exit 1; fi
