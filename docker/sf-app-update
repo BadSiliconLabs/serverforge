@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# sf-app-update - update one of serverforge's apps to the newer image already downloaded (by sf-image-updates),
+# and go back to the old image by itself when the new one does not come up.
+#
+#   sudo sf-app-update media-jellyfin-1          # a container name (docker ps)
+#   sudo sf-app-update --json media-jellyfin-1   # one JSON document on stdout (the gateway and the app use this)
+#
+# Only containers of compose projects whose file says "managed by serverforge". The container is recreated
+# with its own compose project and file (docker compose up -d --no-deps <service>); it has to be running
+# (healthy, if it has a health check) within SF_UPDATE_WAIT seconds (90; longer when its health check needs
+# longer: its start period plus two intervals) and still running, without a restart, SF_UPDATE_SETTLE seconds
+# (8) later. Otherwise the old image gets its name back and the app is recreated on it.
+#
+# The old image is kept as serverforge-rollback/<container>:previous while this runs (sf-image-updates keeps
+# it there before it pulls): with Docker's containerd image store an image whose tag moved is deleted at once.
+#
+# Exit: 0 updated, 3 nothing newer, 4 not one of serverforge's apps (or no such container), 5 the old image
+# cannot be found (nothing to go back to; not updated), 6 the new one failed and the old one runs again,
+# 7 the new one failed and going back failed too. 2: usage.
+# SF_DOCKER for tests.
+set -uo pipefail
+D="${SF_DOCKER:-docker}"
+WAIT="${SF_UPDATE_WAIT:-90}" SETTLE="${SF_UPDATE_SETTLE:-8}"
+json=0
+[[ "${1:-}" == "--json" ]] && { json=1; shift; }
+name="${1:-}"
+[[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ && $# -eq 1 ]] || { echo "usage: sf-app-update [--json] CONTAINER" >&2; exit 2; }
+
+ref="" log=()
+finish() {   # exit code, result, message
+  if [[ $json -eq 1 ]]; then
+    local l; l="$(printf '%s\n' "${log[@]}" | jq -R . | jq -sc 'map(select(. != ""))')"
+    jq -nc --arg n "$name" --arg r "$2" --arg m "$3" --arg i "$ref" --argjson l "${l:-[]}" \
+      '{name: $n, result: $r, message: $m, image: $i, log: $l}'
+  else
+    echo "sf-app-update: $3"
+    [[ ${#log[@]} -gt 0 ]] && printf '  | %s\n' "${log[@]}"
+  fi
+  exit "$1"
+}
+
+info="$("$D" inspect -f '{{.Image}}	{{.Config.Image}}	{{index .Config.Labels "com.docker.compose.project"}}	{{index .Config.Labels "com.docker.compose.service"}}	{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$name" 2>/dev/null)" \
+  || finish 4 not_found "there is no container $name"
+IFS=$'\t' read -r old ref project service files <<<"$info"
+[[ -n "$project" && -n "$service" && -n "$files" && "$project" != "<no value>" ]] || finish 4 not_managed "$name is not a compose app: update it by hand"
+args=()
+IFS=',' read -ra fl <<<"$files"
+for f in "${fl[@]}"; do
+  [[ -n "$f" ]] || continue
+  grep -q "managed by serverforge" < <(head -c 4096 "$f" 2>/dev/null) || finish 4 not_managed "$name is not one of serverforge's apps (its compose file is yours): update it by hand"
+  args+=(-f "$f")
+done
+new="$("$D" image inspect -f '{{.Id}}' "$ref" 2>/dev/null)"
+[[ -n "$new" && "$new" != "$old" ]] || finish 3 current "$name already runs the newest $ref downloaded (the weekly check downloads newer ones)"
+
+keep="serverforge-rollback/${name,,}:previous"
+if ! "$D" tag "$old" "$keep" >/dev/null 2>&1 && [[ "$("$D" image inspect -f '{{.Id}}' "$keep" 2>/dev/null)" != "$old" ]]; then
+  finish 5 no_way_back "$name's current image cannot be found any more (so there would be nothing to go back to): it was not updated. Update it with its module (sudo ./setup.sh -m <module>)"
+fi
+
+up() { "$D" compose -p "$project" "${args[@]}" up -d --no-deps "$service" >/dev/null 2>&1; }
+state() { "$D" inspect -f '{{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$name" 2>/dev/null; }
+hc_wait() {    # seconds a health check needs to say "healthy" at the latest: its start period and two intervals
+  "$D" inspect -f '{{json .Config.Healthcheck}}' "$name" 2>/dev/null \
+    | jq -r 'if type == "object" and (.Test // []) != ["NONE"] then (((.StartPeriod // 0) + 2 * ((.Interval // 0) | if . > 0 then . else 30e9 end)) / 1e9 | floor) + 15 else 0 end' 2>/dev/null \
+    || echo 0
+}
+comes_up() {   # running (healthy, with a health check), and still running without a restart a moment later
+  local w st c h st2 c2 end
+  w="$(hc_wait)"; [[ "$w" =~ ^[0-9]+$ && $w -gt $WAIT ]] || w=$WAIT
+  end=$((SECONDS + w))
+  while :; do
+    read -r st c h <<<"$(state)"
+    if [[ "$st" == running && ( -z "$h" || "$h" == healthy ) ]]; then
+      sleep "$SETTLE"; read -r st2 c2 _ <<<"$(state)"
+      [[ "$st2" == running && "$c2" == "$c" ]]; return
+    fi
+    [[ "$st" == exited || "$st" == dead || "$h" == unhealthy || $SECONDS -ge $end ]] && return 1
+    sleep 3
+  done
+}
+
+if up && comes_up; then
+  "$D" rmi "$keep" >/dev/null 2>&1 || true
+  finish 0 updated "$name now runs the new $ref"
+fi
+mapfile -t log < <("$D" logs --tail 20 "$name" 2>&1 | tail -n 5)
+if "$D" tag "$keep" "$ref" >/dev/null 2>&1 && up && comes_up; then
+  "$D" rmi "$keep" >/dev/null 2>&1 || true
+  finish 6 rolled_back "$name did not come up on the new image: it runs the old one again"
+fi
+finish 7 rollback_failed "$name did not come up on the new image, and going back to the old one failed too: look at it on the server (the old image is kept as $keep)"

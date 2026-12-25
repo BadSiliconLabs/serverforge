@@ -107,20 +107,25 @@ EOF
     fi
   done
 
-  # weekly: download newer images for serverforge's apps, restart nothing, tell you (DOCKER_UPDATE_CHECK)
+  # an app to its newer image, back to the old one by itself if the new one fails (the app and the weekly check use it)
+  write_file "${DOCKER_SBIN:-/usr/local/sbin}/sf-app-update" 0755 <"$FORGE_DIR/docker/sf-app-update"
+  # weekly: download newer images for serverforge's apps and tell you (DOCKER_UPDATE_CHECK); with
+  # DOCKER_AUTO_UPDATE also update them, each going back to its old image if the new one does not come up
   cfg DOCKER_UPDATE_CHECK "yes"
-  local sd="${DOCKER_UNITS:-/etc/systemd/system}"
+  cfg DOCKER_AUTO_UPDATE "no"
+  local sd="${DOCKER_UNITS:-/etc/systemd/system}" what="download newer app images (nothing is restarted) and report them" apply=""
+  if is_true "$DOCKER_AUTO_UPDATE"; then what="download newer app images and update the apps (each goes back if it fails)"; apply=" --apply"; fi
   if is_true "$DOCKER_UPDATE_CHECK"; then
     write_file "${DOCKER_SBIN:-/usr/local/sbin}/sf-image-updates" 0755 <"$FORGE_DIR/docker/sf-image-updates"
-    write_file "$sd/sf-image-updates.service" 0644 <<'EOF'
+    write_file "$sd/sf-image-updates.service" 0644 <<EOF
 # managed by serverforge (docker)
 [Unit]
-Description=serverforge: download newer app images (nothing is restarted) and report them
+Description=serverforge: $what
 After=docker.service network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/sf-image-updates
+ExecStart=/usr/local/sbin/sf-image-updates$apply
 Nice=10
 EOF
     write_file "$sd/sf-image-updates.timer" 0644 <<'EOF'

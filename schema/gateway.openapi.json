@@ -1276,7 +1276,46 @@
   },
   "/api/v1/containers/{name}/update": {
    "post": {
-    "summary": "Recreate one of serverforge's apps on the newer image the weekly check downloaded (admin accounts only; audited). If the new container does not come up running (and healthy, with a health check) within update_wait seconds, the old image is put back and the container recreated on it.",
+    "summary": "Start updating one of serverforge's apps to the newer image the weekly check downloaded, through sf-app-update (admin accounts only; audited when it ends). It runs in the background (a health check can take minutes): ask GET for how it is going. If the new container does not come up running (and healthy, with a health check) and stay up, the old image is put back and the container recreated on it.",
+    "tags": [
+     "server"
+    ],
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Started",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "started": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such container"
+     },
+     "409": {
+      "description": "It is being updated already"
+     }
+    }
+   },
+   "get": {
+    "summary": "How the last update of this container (since the gateway started) is going, or how it ended (admin accounts only)",
     "tags": [
      "server"
     ],
@@ -1292,33 +1331,27 @@
     ],
     "responses": {
      "200": {
-      "description": "Updated",
+      "description": "running: true while it runs; then code (200 updated, 409 not a serverforge app / nothing newer / failed, 500 the old image is gone so nothing was done, 501 sf-app-update missing, 502 no answer) with updated + image, or error (+ rolled_back and log when the new image failed)",
       "content": {
        "application/json": {
         "schema": {
          "type": "object",
          "properties": {
+          "name": {
+           "type": "string"
+          },
+          "running": {
+           "type": "boolean"
+          },
+          "code": {
+           "type": "integer"
+          },
           "updated": {
            "type": "string"
           },
           "image": {
            "type": "string"
-          }
-         }
-        }
-       }
-      }
-     },
-     "404": {
-      "description": "No such container"
-     },
-     "409": {
-      "description": "Not a serverforge compose app, nothing newer downloaded, or the new image failed (rolled_back says whether the old one runs again; log has the last lines)",
-      "content": {
-       "application/json": {
-        "schema": {
-         "type": "object",
-         "properties": {
+          },
           "error": {
            "type": "string"
           },
@@ -1336,8 +1369,8 @@
        }
       }
      },
-     "500": {
-      "description": "The image it runs now cannot be found (nothing to go back to): not updated"
+     "404": {
+      "description": "Not updated since the gateway started"
      }
     }
    }

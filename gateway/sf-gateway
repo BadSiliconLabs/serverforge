@@ -105,6 +105,7 @@ def load_config():
     c.setdefault("proc", "/proc")
     c.setdefault("history_disk", "/")       # the filesystem whose fill the history follows
     c.setdefault("history_every", 300)      # seconds between samples; 30 days are kept
+    c.setdefault("app_update_cmd", "/usr/local/sbin/sf-app-update")
     c.setdefault("update_wait", 90)         # seconds an updated container has to come up healthy
     c.setdefault("update_settle", 8)        # ... and then stay up, without restarting
     return c
@@ -332,6 +333,43 @@ def run_job(job_id, user, candidate_text, modules=""):
 
 LIMIT = {}          # ip -> [failed attempt times]
 LIMIT_LOCK = threading.Lock()
+
+
+# ---------------------------------------------------------------- app updates (sf-app-update, in the background)
+
+UPDATES = {}                 # container -> {"running": True} or the last result: {"running": False, "code", "updated"/"error", ...}
+UPDATES_LOCK = threading.Lock()
+
+
+def run_update(name, user, devname, ip):
+    env = dict(os.environ, SF_DOCKER=CFG["docker_cmd"], SF_UPDATE_WAIT=str(CFG["update_wait"]), SF_UPDATE_SETTLE=str(CFG["update_settle"]))
+    out = None
+    try:
+        r = subprocess.run([CFG["app_update_cmd"], "--json", name], capture_output=True, timeout=1800, stdin=subprocess.DEVNULL, env=env)
+        out = json.loads(r.stdout or b"null")
+        if not isinstance(out, dict):
+            out = None
+    except FileNotFoundError:
+        out = {"result": "missing", "message": "updates from the app need sf-app-update: re-run the docker module (sudo ./setup.sh -m docker)"}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        out = None
+    out = out or {"result": "unknown", "message": f"the update of {name} gave no answer: look at it on the server"}
+    res, msg, image = out.get("result"), out.get("message") or "", out.get("image") or ""
+    if res == "updated":
+        doc = {"code": 200, "updated": name, "image": image}
+    elif res in ("rolled_back", "rollback_failed"):
+        doc = {"code": 409, "error": msg, "rolled_back": res == "rolled_back", "log": out.get("log") or []}
+    else:
+        doc = {"code": {"not_found": 404, "no_way_back": 500, "missing": 501, "unknown": 502}.get(res, 409), "error": msg}
+    if res in ("updated", "rolled_back", "rollback_failed"):
+        c = db()
+        try:
+            audit(c, user, devname, ip, "container update", f"{name}: {image}" + ("" if res == "updated" else
+                  " failed, " + ("rolled back" if res == "rolled_back" else "rollback failed too")))
+        finally:
+            c.close()
+    with UPDATES_LOCK:
+        UPDATES[name] = dict(doc, running=False, finished=time.time())
 
 
 class Api(BaseHTTPRequestHandler):
@@ -1013,79 +1051,23 @@ class Api(BaseHTTPRequestHandler):
             if r.returncode != 0:
                 return self.send(502, {"error": (r.stderr.decode(errors="replace").strip() or "docker restart failed")[-300:]})
             return self.send(200, {"restarted": name})
-        if action == "update" and m == "POST":
-            return self.container_update(c, me, devname, name, docker)
+        if action == "update" and m in ("POST", "GET"):
+            return self.container_update(m, me, devname, name)
         return self.send(405, {"error": "method not allowed"})
 
-    def container_update(self, c, me, devname, name, docker):
-        """Recreate one of serverforge's apps on the newer image the weekly check downloaded; when the new
-        container does not come up (running, healthy if it has a health check), the old image is put back."""
-        try:
-            info = json.loads(docker("inspect", "-f", "{{json .}}", name).stdout or b"null")
-        except ValueError:
-            info = None
-        if not isinstance(info, dict):
-            return self.send(404, {"error": f"cannot inspect {name}"})
-        labels = (info.get("Config") or {}).get("Labels") or {}
-        ref, old = (info.get("Config") or {}).get("Image", ""), info.get("Image", "")
-        project, service = labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
-        files = [f for f in (labels.get("com.docker.compose.project.config_files") or "").split(",") if f]
-        if not (project and service and files):
-            return self.send(409, {"error": f"{name} is not a compose app: update it by hand"})
-        try:
-            managed = all("managed by serverforge" in open(f, encoding="utf-8", errors="replace").read(4096) for f in files)
-        except OSError:
-            managed = False
-        if not managed:
-            return self.send(409, {"error": f"{name} is not one of serverforge's apps (its compose file is yours): update it by hand"})
-        new = docker("image", "inspect", "-f", "{{.Id}}", ref).stdout.decode(errors="replace").strip()
-        if not new or new == old:
-            return self.send(409, {"error": f"{name} already runs the newest {ref} downloaded (the weekly check downloads newer ones)"})
-        compose = ["compose", "-p", project] + [x for f in files for x in ("-f", f)]
-
-        def up():
-            return docker(*compose, "up", "-d", "--no-deps", service, timeout=600)
-
-        def state():   # [status, restart count, health if it has a health check]
-            return docker("inspect", "-f", "{{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{end}}",
-                          name).stdout.decode(errors="replace").split()
-
-        def comes_up():
-            end = time.time() + int(CFG["update_wait"])
-            while True:
-                st = state()
-                if len(st) >= 2 and st[0] == "running" and (len(st) == 2 or st[2] == "healthy"):
-                    time.sleep(int(CFG["update_settle"]))     # and still up a moment later, not restarting in a loop
-                    again = state()
-                    return len(again) >= 2 and again[0] == "running" and again[1] == st[1]
-                if (st and st[0] in ("exited", "dead")) or (len(st) > 2 and st[2] == "unhealthy") or time.time() > end:
-                    return False
-                time.sleep(3)
-
-        # the old image under a name of its own first: once its tag moves to another image, Docker may delete it
-        # (the containerd image store does), and then there would be nothing to go back to. sf-image-updates keeps
-        # it under that name before it pulls; when the old image can still be found, it is (re)kept here.
-        keep = f"serverforge-rollback/{name.lower()}:previous"
-        if docker("tag", old, keep).returncode != 0 and \
-                docker("image", "inspect", "-f", "{{.Id}}", keep).stdout.decode(errors="replace").strip() != old:
-            return self.send(500, {"error": f"{name}'s current image cannot be found any more (so there would be nothing to go back to): "
-                                            "it was not updated. Update it on the server (sudo ./setup.sh -m <its module>)"})
-        r = up()
-        if r.returncode == 0 and comes_up():
-            docker("rmi", keep)
-            audit(c, me["user"], devname, self.ip(), "container update", f"{name}: {ref}")
-            return self.send(200, {"updated": name, "image": ref})
-        tail = docker("logs", "--tail", "20", name, timeout=30)
-        why = ((tail.stdout + tail.stderr).decode(errors="replace").strip().splitlines() or [r.stderr.decode(errors="replace").strip()])[-5:]
-        back = docker("tag", keep, ref).returncode == 0 and up().returncode == 0 and comes_up()
-        if back:
-            docker("rmi", keep)
-        audit(c, me["user"], devname, self.ip(), "container update",
-              f"{name}: {ref} failed, " + ("rolled back" if back else f"rollback failed too (the old image is {keep})"))
-        return self.send(409, {"error": f"{name} did not come up on the new image: it runs the old one again" if back
-                               else f"{name} did not come up on the new image, and going back to the old one failed too: "
-                                    f"look at it on the server (the old image is kept as {keep})",
-                               "rolled_back": back, "log": why})
+    def container_update(self, m, me, devname, name):
+        """POST starts updating one of serverforge's apps (through sf-app-update, the docker module's helper, which
+        goes back to the old image by itself when the new one does not come up); GET says how it is going. It runs
+        in the background: waiting for a health check can take minutes, longer than a phone or a tunnel waits."""
+        with UPDATES_LOCK:
+            job = UPDATES.get(name)
+            if m == "GET":
+                return self.send(200, dict(job, name=name)) if job else self.send(404, {"error": f"{name} has not been updated since the gateway started"})
+            if job and job.get("running"):
+                return self.send(409, {"error": f"{name} is being updated already"})
+            UPDATES[name] = {"running": True, "started": time.time()}
+        threading.Thread(target=run_update, args=(name, me["user"], devname, self.ip()), daemon=True).start()
+        return self.send(202, {"started": name})
 
     # --- the services' plugins, through sf-plugins (what the app changes is recorded in /etc/serverforge/plugins)
     def plugins(self, c, m, p, q, me, devname):

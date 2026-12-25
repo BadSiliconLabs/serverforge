@@ -431,7 +431,9 @@ has a GPU.
 - **Archived releases**: `unpackerr` unpacks them for Sonarr/Radarr/Lidarr (`medialink` gives it their keys).
 - **Image versions**: the apps follow `:latest`; `MEDIA_IMAGE_<APP>` pins one to a version you trust.
   Every week `sf-image-updates` (docker module) downloads newer images for serverforge's apps, restarts
-  nothing, and tells you which apps can be updated (`DOCKER_UPDATE_CHECK`).
+  nothing, and tells you which apps can be updated (`DOCKER_UPDATE_CHECK`). Update one from the app (the
+  app's page > Update) or with `sudo sf-app-update <container>`: if the new one does not come up healthy,
+  the old image is put back by itself. `DOCKER_AUTO_UPDATE="yes"` lets the weekly check do that for every app.
 - **Disk-space guard**: below `MEDIA_MIN_FREE_GB` free on `MEDIA_ROOT` (default 20), qBittorrent and
   SABnzbd are paused (and you are told, with `notify`); they resume by themselves above 25% more.
 - **Download schedules and seeding limits**: `QBIT_SLOW_HOURS="08:00-23:00"` with `QBIT_SLOW_DL_KB` /

@@ -3,11 +3,15 @@
 # and tell you which apps now run an older image than the one downloaded (sf-notify).
 #
 # Only compose projects whose file says "managed by serverforge" are touched (yours are left alone).
-# To update an app: from the app (Overview > the app > Update: it goes back to the old image by itself if the new
-# one does not come up), re-run its module (sudo ./setup.sh -m media), or docker compose up -d in its folder.
+# To update an app: from the app (Overview > the app > Update), or sudo sf-app-update <container>: both go back to
+# the old image by itself if the new one does not come up. Or re-run its module (sudo ./setup.sh -m media).
 # Pin an app to a version you trust with MEDIA_IMAGE_<APP> (e.g. MEDIA_IMAGE_QBITTORRENT).
-# SF_DOCKER / SF_NOTIFY_BIN for tests.
+# --apply (DOCKER_AUTO_UPDATE="yes"): then update each of them with sf-app-update, which goes back to the old
+# image by itself when the new one does not come up; you are told what was updated and what went back.
+# SF_DOCKER / SF_NOTIFY_BIN / SF_APP_UPDATE for tests.
 set -uo pipefail
+apply=0; [[ "${1:-}" == "--apply" ]] && apply=1
+APP_UPDATE="${SF_APP_UPDATE:-/usr/local/sbin/sf-app-update}"
 D="${SF_DOCKER:-docker}"
 NOTIFY="${SF_NOTIFY_BIN:-/usr/local/sbin/sf-notify}"
 files=()
@@ -29,16 +33,36 @@ done < <("$D" ps -a --filter label=com.docker.compose.project --format '{{.Names
   "$D" inspect -f '{{.Name}} {{.Config.Image}} {{.Image}} {{index .Config.Labels "com.docker.compose.project.config_files"}}' "$c" 2>/dev/null | sed 's|^/||'
 done)
 for f in "${files[@]}"; do "$D" compose -f "$f" pull --quiet --ignore-pull-failures >/dev/null 2>&1 || true; done
-updates=()
+updates=() names=()
 for a in "${apps[@]}"; do
   read -r name ref running <<<"$a"
   latest="$("$D" image inspect -f '{{.Id}}' "$ref" 2>/dev/null)" || latest=""
-  if [[ -n "$latest" && "$latest" != "$running" ]]; then updates+=("$name ($ref)")
+  if [[ -n "$latest" && "$latest" != "$running" ]]; then updates+=("$name ($ref)"); names+=("$name")
   else "$D" rmi "serverforge-rollback/${name,,}:previous" >/dev/null 2>&1 || true; fi     # nothing newer: nothing to go back to
 done
 if [[ ${#updates[@]} -eq 0 ]]; then echo "sf-image-updates: everything is up to date"; exit 0; fi
+if [[ $apply -eq 1 ]]; then
+  done_=() back=() failed=()
+  for n in "${names[@]}"; do
+    out="$("$APP_UPDATE" "$n" 2>&1)"; rc=$?
+    case $rc in
+      0) done_+=("$n") ;;
+      3) ;;                                     # updated meanwhile (from the app)
+      6) back+=("$n: ${out#sf-app-update: }") ;;
+      *) failed+=("$n: ${out#sf-app-update: }") ;;
+    esac
+  done
+  echo "sf-image-updates: updated ${#done_[@]}, went back ${#back[@]}, failed ${#failed[@]}"
+  msg="$( [[ ${#done_[@]} -gt 0 ]] && printf 'Updated: %s\n' "${done_[*]}"
+          for l in "${back[@]}" "${failed[@]}"; do printf '%s\n' "$l"; done )"
+  pri=low; [[ ${#back[@]} -gt 0 ]] && pri=default; [[ ${#failed[@]} -gt 0 ]] && pri=high
+  title="${#done_[@]} app(s) updated"; [[ ${#back[@]} -gt 0 ]] && title+=", ${#back[@]} kept on the old version"
+  [[ ${#failed[@]} -gt 0 ]] && title="${#failed[@]} app update(s) need you"
+  [[ -x "$NOTIFY" && -n "$msg" ]] && printf '%s\n' "$msg" | "$NOTIFY" -t "$title" -p "$pri" -T package >/dev/null 2>&1
+  exit 0
+fi
 msg="$(printf '%s\n' "${updates[@]}")
-Newer images are downloaded; nothing was restarted. Update from the app (it goes back by itself if the new one fails), or with: sudo ./setup.sh -m <module>."
+Newer images are downloaded; nothing was restarted. Update from the app (it goes back by itself if the new one fails), or with: sudo sf-app-update <name>."
 echo "sf-image-updates: ${#updates[@]} app(s) can be updated:"; printf '  %s\n' "${updates[@]}"
 [[ -x "$NOTIFY" ]] && printf '%s\n' "$msg" | "$NOTIFY" -t "${#updates[@]} app update(s) ready" -p low -T package >/dev/null 2>&1
 exit 0

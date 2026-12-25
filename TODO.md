@@ -201,7 +201,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [x] CrowdSec as an alternative to fail2ban (shared blocklists). Caddy logs: later (Caddy keeps no access log yet).
 - [x] A Docker socket proxy for Portainer (`DOCKERUI_ACCESS=readonly`; managing Docker needs writes, so full access stays the default).
 - [x] A weekly digest of available container updates (sf-image-updates).
-- [ ] Unattended container updates with rollback.
+- [x] Unattended container updates with rollback (`sf-app-update`, from the app, `DOCKER_AUTO_UPDATE`).
 
 ## Operations
 

@@ -3,11 +3,17 @@
 ## Unreleased
 
 ### Added
-- App updates from the app: `POST /api/v1/containers/<name>/update` recreates one of serverforge's
-  apps on the newer image the weekly check already downloaded (only containers whose compose file says
-  "managed by serverforge"). If it does not come up running (and healthy, if it has a health check) and
-  stay up within `update_wait` seconds (90), the old image is put back and the app runs on it again; the
-  answer says so, with the new one's last log lines. Audited; admins only.
+- App updates with automatic rollback: `sf-app-update <container>` (installed by the docker module)
+  recreates one of serverforge's apps on the newer image the weekly check already downloaded (only
+  containers whose compose file says "managed by serverforge"). If it does not come up running (and
+  healthy, if it has a health check) and stay up without restarting, within 90 seconds, the old image gets
+  its name back and the app runs on it again; it says so, with the new one's last log lines. The app does
+  this from the container's page (`POST /api/v1/containers/<name>/update` starts it in the background,
+  `GET` the same path says how it is going; admins only, audited). It waits longer for an app whose health
+  check needs longer (its start period plus two intervals).
+- `DOCKER_AUTO_UPDATE="yes"`: the weekly check also updates the apps it found newer images for, each
+  going back to its old image by itself if the new one fails, and tells you what was updated and what
+  went back (off by default).
 - The weekly image check (`sf-image-updates`) keeps the image each app runs as
   `serverforge-rollback/<container>:previous` before it pulls (dropped again when nothing newer came):
   with Docker's containerd image store the old image is otherwise deleted as soon as the pull takes its
