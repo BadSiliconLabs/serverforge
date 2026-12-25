@@ -76,7 +76,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] A local name for the dashboard (allowed host + the proxy secret on the dns module's Caddy site).
 - [x] Publishing without port forwarding: Cloudflare Tunnel (`cftunnel`). Tailscale Funnel: later.
 - [x] Dynamic DNS for home connections whose public address changes (`ddns`: DuckDNS, Cloudflare).
-- [ ] Full IPv6 in the firewall and the VPN.
+- [x] Full IPv6 in the firewall and the VPN.
 
 ## Media
 

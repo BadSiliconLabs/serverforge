@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Added
+- IPv6 in the firewall: ufw is made to filter IPv6 too (`IPV6=yes`; with "no" every service would have
+  been open over IPv6), `FW_ALLOW_FROM_LAN=auto` adds the LAN's IPv6 prefixes next to its IPv4 subnet,
+  and firewalld rules use the right family for each prefix.
+- IPv6 in the WireGuard tunnel (`WG_ADDRESS6`: `auto` for a unique local /64 of this machine's own, or
+  your own prefix): the server's IPv6 address, forwarding and NAT66 for the tunnel's subnet (router
+  advertisements still accepted on the uplink, so the server keeps its own IPv6 route), an IPv6 address
+  for every client with the same host number as its IPv4 one (existing clients updated: import their
+  configs again), and the tunnel's and the LAN's IPv6 prefixes in split-tunnel clients' routes.
 - Per-app egress through a connection: `MEDIA_ROUTES="sonarr=link:wan"` sends an app's own connections out
   through one of `NET_LINKS` (next to `app=<tunnel>` for a VPN). sf-links looks the container's addresses
   up every round (they change when it restarts) and marks its new connections for that link's routing
