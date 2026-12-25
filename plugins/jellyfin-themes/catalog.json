@@ -5,10 +5,10 @@
       "id": "forge",
       "name": "Forge",
       "author": "serverforge",
-      "description": "serverforge's look: warm charcoal and the ember accent, as the app and the dashboard.",
+      "description": "serverforge's look, as the app and the dashboard: warm charcoal and an ember glow, Space Grotesk headings, frosted glass, cards that lift and glow, a richer title page and player.",
       "homepage": "https://github.com/BadSiliconLabs/serverforge",
       "license": "AGPL-3.0",
-      "file": "forge.css",
+      "files": ["forge-font.css", "forge.css"],
       "outside": []
     },
     {

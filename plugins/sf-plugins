@@ -884,8 +884,8 @@ def theme_css(ident, sha256=None):
         entry = next((x for x in theme_catalog() if x["id"] == ident.lower()), None)
         if not entry:
             raise Fail(f"no theme {ident!r} (sf-plugins themes jellyfin lists them)")
-    if entry.get("file"):
-        css = open(os.path.join(THEMES, entry["file"]), encoding="utf-8").read()
+    if entry.get("files") or entry.get("file"):
+        css = "\n".join(open(os.path.join(THEMES, f), encoding="utf-8").read() for f in entry.get("files") or [entry["file"]])
     else:
         path, got = download(entry["source"])
         try:
@@ -923,7 +923,7 @@ def cmd_themes(args, conf):
         own = bool(rest.strip())
     rec = records_theme()
     return {"current": current, "your_own_css": own, "kept": rec or conf.get("JELLYFIN_THEME") or None,
-            "themes": [{k: v for k, v in x.items() if k != "file"} for x in theme_catalog()]}
+            "themes": [{k: v for k, v in x.items() if k not in ("file", "files")} for x in theme_catalog()]}
 
 
 def records_theme():
@@ -961,7 +961,7 @@ def cmd_theme(args, conf):
         if ident.lower() == "none":
             return {"id": "none", "name": "Jellyfin's own look"}
         info, css = _check_url(ident) if ident.startswith("https://") and not sha else theme_css(ident, sha)
-        return dict({k: v for k, v in info.items() if k != "file"}, size=len(css.encode()))
+        return dict({k: v for k, v in info.items() if k not in ("file", "files")}, size=len(css.encode()))
     jf = PROVIDERS["jellyfin"]
     if not jf.available():
         raise Fail("Jellyfin is not running here (or medialink has not set up its admin)")

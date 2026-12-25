@@ -2,6 +2,7 @@
 # design/tokens.json, the look the dashboard and the app share: the dashboard's token block is generated from it
 # (tools/tokens.py), the contrast holds in both themes, and the dashboard uses tokens rather than its own colours.
 set -Eeuo pipefail
+PY_="${SF_TEST_PY:-python3}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -30,4 +31,16 @@ dart="$(python3 -c 'import importlib.util,json,sys; s=importlib.util.spec_from_f
 grep -q "static const accent = Color(0xFFFF8A3D);" <<<"$dart" && grep -q "static const dark = ForgeColors(" <<<"$dart" && grep -q "'jellyfin': Color(0xFF8E5CF6)," <<<"$dart" \
   && ok "the app's tokens (Dart): both themes, one by one for const use, the app colours" || bad "dart: $(head -20 <<<"$dart")"
 
+if "$PY_" - "$HERE" >"$T/jf.out" 2>&1 <<'PY'
+import base64, os, re, sys
+d = os.path.join(sys.argv[1], "plugins", "jellyfin-themes")
+font = open(os.path.join(d, "forge-font.css")).read()
+b = base64.b64decode(re.search(r"base64,([A-Za-z0-9+/=]+)\)", font).group(1))
+assert b[:4] == b"wOF2", "the inlined font is not a WOFF2"
+css = open(os.path.join(d, "forge.css")).read() + font
+out = re.findall(r"url\(\s*['\"]?https?://", css) + re.findall(r"@import", css)
+assert not out, f"Forge loads from outside: {out}"
+assert "--sf-accent:" in css and "ANVIL_URI" not in css
+PY
+then ok "Jellyfin's Forge: its font inlined (a real WOFF2), nothing from outside, the tokens in"; else bad "forge for Jellyfin: $(cat "$T/jf.out")"; fi
 [[ $fail -eq 0 ]] && echo "DESIGN TESTS PASSED" || { echo "DESIGN TESTS FAILED"; exit 1; }

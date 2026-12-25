@@ -12,9 +12,18 @@
   and a coloured initial for each app.
 
 ### Added
+- MCP tools for the new features: `jellyfin_themes` and `action=theme` in `plugins_preview` /
+  `plugins_change`; `app_updates`, `app_update_preview`, `app_update` (updates with rollback, behind an
+  approval token like every change); `history`, `people`, `audit` from the app's gateway (read only).
+  `sf-gateway history [HOURS]`, `sf-gateway user list --json` and `sf-gateway audit N --json` give the
+  same on the command line. Every tool: `docs/mcp.md`.
+- Documentation: `docs/mcp.md`, `docs/updates.md`, `docs/jellyfin-themes.md`, `docs/design.md`.
 - Themes for Jellyfin (plugins module): `sf-plugins themes jellyfin` / `sf-plugins theme jellyfin ID`,
   `JELLYFIN_THEME`, and from the app (Server > Plugins > Jellyfin theme). Forge is serverforge's own look
-  (from `design/tokens.json`, so Jellyfin matches the app and the dashboard; nothing loaded from outside);
+  (from `design/tokens.json`, so Jellyfin matches the app and the dashboard; nothing loaded from outside):
+  an ember glow, Space Grotesk headings (inlined), a frosted header and menu, cards that lift and glow,
+  title pages with the backdrop fading in, an ember Play button, the player with an ember seek bar, a
+  sign-in page with the anvil;
   ElegantFin and Finimalism are community themes, each pinned to a release and its SHA-256, with what it
   loads from outside (fonts, images) shown before you apply it; a theme of your own from an https address
   needs its SHA-256. A theme's `@import` of other style sheets is dropped (they could change at any time).

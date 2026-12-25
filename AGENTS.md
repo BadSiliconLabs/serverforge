@@ -54,6 +54,7 @@ sudo ./setup.sh -c config.env -y --json > report.json
 sudo ./setup.sh --steps --json             # the manual steps still waiting, any time
 sudo ./setup.sh --status --json            # health problems, connections, containers, pending steps
 sudo ./setup.sh --drift --json             # managed files changed or removed since serverforge wrote them
+sudo sf-app-update --json NAME             # an app to its newer image (after the user's yes); back by itself if it fails
 anvil --plain                              # a short status report of the machine
 ```
 
@@ -70,10 +71,17 @@ modules, once, within 30 minutes). With the media catalog (medialib) installed i
 `media_know`, `media_set_status` and `media_import`: requesting downloads uses the user's bandwidth and disk, so name the
 exact titles (and that they go to Jellyseerr/Radarr/Sonarr/Lidarr) and wait for their yes. Run it on the server as root, e.g. over SSH:
 `claude mcp add serverforge -- ssh -T admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp`.
-With add-ons it has no extra tools yet: their panels are in the app (gateway `/api/v1/addons`).
-With the plugins module it has `plugins_list`, `plugins_inspect`, `plugins_preview` (returns an
+With add-ons it has `addons_list`, `addon_panel`, `addon_read` (read-only actions), `addon_preview` (returns an
+`approval_token`) and `addon_run`: name the action and what it does (it may stop a game server, ban a player,
+restore a backup) and wait for yes.
+With the plugins module it has `plugins_list`, `plugins_inspect`, `jellyfin_themes`, `plugins_preview` (returns an
 `approval_token`) and `plugins_change` (needs that token: the same change, once, within 30 minutes): name each
 plugin and where it comes from to the user, and wait for their yes (a plugin is code that runs on the server).
+`action=theme` applies a Jellyfin theme: name it, its source and what it loads from outside (from the preview).
+With the docker module it has `app_updates`, `app_update_preview` (returns an `approval_token`) and `app_update`:
+an update restarts the app, so name it and wait for yes; a `rolled_back` result means the new image failed and the
+old one runs again: tell the user, with the log lines. From the gateway, read only: `history`, `people`, `audit`.
+Every tool: `docs/mcp.md`.
 The token proves a dry run happened; showing its plan to the user and getting their go is still yours.
 
 ### `--json`
@@ -134,6 +142,8 @@ Name these to the user before the real run, and go ahead only on their explicit 
 | turns on an add-on (`addons/<name>/`, `/etc/serverforge/addons/<name>/` in `MODULES`), or adds one to `/etc/serverforge/addons` | An add-on's module and actions run as root | Name it and where it comes from; for one the user did not write, show them its module.sh and actions. Add or enable only on the user's yes. |
 | enables `minecraft` | Mojang's EULA, and a game server on the LAN (or the internet, with a router forward) | The user reads and accepts the EULA themselves; only then set `MINECRAFT_EULA="yes"`. Confirm `MINECRAFT_BIND` and the whitelist. |
 | installs plugins (`NAVIDROME_PLUGINS`, `QBIT_SEARCH_PLUGINS`, `JELLYFIN_PLUGIN_REPOS`, `/etc/serverforge/plugins/*/plugins.list`, `sf-plugins install`) | A plugin is code from outside that runs on the server, with the service's access | Name each plugin and where it comes from; for Navidrome show `sf-plugins inspect` (author, permissions, SHA-256). Install only on the user's yes. |
+| sets a Jellyfin theme (`JELLYFIN_THEME`, `sf-plugins theme jellyfin`, MCP `action=theme`) | Every Jellyfin page in every family member's browser loads it; a community theme comes from outside and may load fonts or images from other hosts | Name the theme, its source and what it loads from outside (`--check` shows it); Forge loads nothing from outside. Apply only on the user's yes. Their own Custom CSS stays. |
+| updates an app (`sf-app-update`, MCP `app_update`, `DOCKER_AUTO_UPDATE="yes"`) | The app restarts on the new image (a minute or two down); unattended updates happen weekly without asking | Name the app(s). Turning on `DOCKER_AUTO_UPDATE` is the user's call. Report a `rolled_back` result as it is. |
 | uses `--rebuild REPO` | It writes the old server's settings, keys and app data onto this machine | Only on a machine the user says is the replacement. The user puts the restic password in a root-only file (`RESTIC_PASSWORD_FILE`); never ask for it in the chat. Then check disks/addresses in the restored config with the user, dry run, and their go. |
 | uses `--remove MODULE` | It stops that module's services and containers and deletes the files it wrote (backed up; data and secrets stay) | Dry run first (`--remove MODULE -n --json`), show the user the list, and run it with `-y` only on their go. Then take the module out of `MODULES`. |
 | `--drift` lists files (someone edited a managed file by hand) | The real run puts serverforge's version back (the edited one goes to `/var/backups/serverforge`) | Name the files. Ask whether the edit should become a config setting, move to a file serverforge never rewrites, or be dropped. |

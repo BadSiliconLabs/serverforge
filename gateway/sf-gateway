@@ -3,10 +3,11 @@
 
   sf-gateway serve                          the API (127.0.0.1:GATEWAY_PORT; Caddy puts HTTPS in front)
   sf-gateway user add NAME [--role admin|family]     asks for the password (or reads it from stdin)
-  sf-gateway user passwd NAME | user remove NAME | user list
+  sf-gateway user passwd NAME | user remove NAME | user list [--json]
   sf-gateway device add USER DEVICE [--out FILE]     writes the device's keyfile (and prints a QR code)
   sf-gateway device list [USER] | device revoke USER DEVICE
-  sf-gateway audit [N]                      what was done through the gateway, newest first
+  sf-gateway audit [N] [--json]             what was done through the gateway, newest first
+  sf-gateway history [HOURS]                the CPU, memory, disk and network samples of the last HOURS (24), as JSON
 
 Login: the app asks for a challenge, signs it with the device's private key (the keyfile; Ed25519) and
 sends it with the password. The server keeps only the public key and a scrypt hash of the password: a
@@ -1836,6 +1837,13 @@ def ask_password():
 def cmd_user(args):
     c = db()
     if not args or args[0] == "list":
+        if "--json" in args:     # the people and their devices (no keys, no passwords)
+            people = [{"name": u["name"], "role": u["role"], "created": u["created"],
+                       "devices": [{"name": d["name"], "created": d["created"], "last_seen": d["last_seen"], "revoked": d["revoked"]}
+                                   for d in c.execute("SELECT name, created, last_seen, revoked FROM devices WHERE user = ? ORDER BY name", (u["name"],))]}
+                      for u in c.execute("SELECT name, role, created FROM users ORDER BY name").fetchall()]
+            print(json.dumps(people, indent=1))
+            return 0
         for r in c.execute("SELECT u.name, u.role, COUNT(d.id) FROM users u LEFT JOIN devices d ON d.user = u.name AND d.revoked IS NULL GROUP BY u.name ORDER BY u.name"):
             print(f"{r[0]:<20} {r[1]:<7} {r[2]} device(s)")
         return 0
@@ -1911,8 +1919,18 @@ def cmd_device(args):
 
 def cmd_audit(args):
     n = int(args[0]) if args and args[0].isdigit() else 50
+    if "--json" in args:
+        print(json.dumps([{"at": r[0], "user": r[1], "device": r[2], "ip": r[3], "action": r[4], "detail": r[5]}
+                          for r in db().execute("SELECT at, user, device, ip, action, detail FROM audit ORDER BY id DESC LIMIT ?", (n,))], indent=1))
+        return 0
     for r in db().execute("SELECT at, user, device, ip, action, detail FROM audit ORDER BY id DESC LIMIT ?", (n,)):
         print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r[0]))}  {r[1] or '-':<12} {r[2] or '-':<10} {r[3] or '-':<15} {r[4]}  {r[5] or ''}")
+    return 0
+
+
+def cmd_history(args):
+    hours = max(1, min(int(args[0]) if args and args[0].isdigit() else 24, 720))
+    print(json.dumps({"hours": hours, "every_seconds": int(CFG["history_every"]), "points": history_points(db(), hours)}, indent=1))
     return 0
 
 
@@ -1925,7 +1943,7 @@ def cmd_serve(_args):
 
 
 def main(argv):
-    cmds = {"serve": cmd_serve, "user": cmd_user, "device": cmd_device, "audit": cmd_audit}
+    cmds = {"serve": cmd_serve, "user": cmd_user, "device": cmd_device, "audit": cmd_audit, "history": cmd_history}
     if not argv or argv[0] not in cmds:
         print(__doc__.strip())
         return 0 if argv and argv[0] in ("-h", "--help") else 2

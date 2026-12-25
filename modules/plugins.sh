@@ -38,7 +38,7 @@ module_plugins() {
   write_file "$R/usr/local/sbin/sf-plugins" 0755 <"$FORGE_DIR/plugins/sf-plugins"
   # Jellyfin's themes: the catalog (each pinned to its SHA-256) and Forge, serverforge's own
   [[ -d "$R/usr/local/share/serverforge/jellyfin-themes" ]] || run install -d -m 0755 "$R/usr/local/share/serverforge/jellyfin-themes"
-  for i in catalog.json forge.css; do
+  for i in catalog.json forge.css forge-font.css; do
     write_file "$R/usr/local/share/serverforge/jellyfin-themes/$i" 0644 <"$FORGE_DIR/plugins/jellyfin-themes/$i"
   done
   [[ -d "$etc" ]] || run install -d -m 0700 "$etc"

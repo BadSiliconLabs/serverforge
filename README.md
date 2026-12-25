@@ -290,6 +290,13 @@ rebuilt server comes back with its plugins. Navidrome plugins are `.ndp` files f
 are installed only with their SHA-256: `sf-plugins inspect navidrome URL` downloads one and shows its
 author, the permissions it asks for and the SHA-256, before anything is installed.
 
+**Jellyfin themes.** `JELLYFIN_THEME="forge"` dresses Jellyfin's web pages in serverforge's own look (the
+app's and the dashboard's: warm charcoal, an ember glow, frosted glass, cards that lift and glow; nothing
+loaded from outside). ElegantFin and Finimalism are there too, each pinned to a release and its SHA-256,
+with what it loads from outside shown first; `none` is Jellyfin's own. `sudo sf-plugins themes jellyfin`
+lists them, `sudo sf-plugins theme jellyfin forge --record` applies one; the app has them under Server >
+Plugins > Jellyfin theme. Your own Custom CSS stays. More: [docs/jellyfin-themes.md](docs/jellyfin-themes.md).
+
 ### The serverforge app (`gateway`)
 
 `gateway` is the server side of the Android app ([serverforge-app](https://github.com/BadSiliconLabs/serverforge-app)).
@@ -315,6 +322,12 @@ trusts only this server's own certificate authority (its fingerprint is in the k
 set `GATEWAY_DOMAIN` (a public name, a real certificate) or `GATEWAY_URL` (a tunnel). For the
 Authelia hand-over the gateway user needs an `SSO_USERS` account with the same name; with
 `SSO_2FA="yes"`, Authelia still asks for the code in the app. The API: `schema/gateway.openapi.json`.
+
+Admins also get, in the app: **People** (add family or admins, a keyfile as a QR code for a new phone, a
+new password, revoke a device, remove someone); **History** (CPU, memory, disk and network over 6 hours
+to a month, sampled every 5 minutes: `sudo sf-gateway history 24` gives the same as JSON); an **SSH
+terminal**; the **add-ons'** panels; the **plugins** and **Jellyfin themes**; and **app updates with
+rollback** ([docs/updates.md](docs/updates.md)).
 
 ## Several connections (`links`)
 
@@ -654,7 +667,9 @@ Add `dockerui` and/or `dashboard` to `MODULES`.
 
 **Dashboard** (`dashboard`): one page that lists every web service and open port on the server (with links),
 server status (CPU, memory, load, uptime, temperatures), disks and RAID, Docker containers, and a live
-btop-style process view. It is read-only and sits behind a login.
+btop-style process view. It is read-only and sits behind a login. It looks like the app (a status card,
+ring gauges, the ember accent, light or dark as your system is): both take their look from
+`design/tokens.json` ([docs/design.md](docs/design.md)).
 - Runs as an unprivileged, sandboxed systemd service (no capabilities, read-only filesystem, syscall
   filter) on `127.0.0.1:8880`. Reach it with an SSH tunnel or a VPN, or set `DASH_DOMAIN` to serve it
   over HTTPS through Caddy.
@@ -745,10 +760,12 @@ sudo ./setup.sh -c config.env -n --json | jq '.modules[] | {name, changes}'   # 
 sudo ./setup.sh -c config.env -y --json > report.json                         # after your go
 ```
 
-- **An MCP server** (`mcp/serverforge-mcp`) for agents that do not use a shell: `list_modules`,
-  `status`, `pending_steps`, `dry_run` and `apply`. `apply` only works with the token a `dry_run` of the
-  same config contents and modules returned (used once, within 30 minutes), so "dry run first, then
-  apply what the user saw" is enforced by the tool, not left to the agent:
+- **An MCP server** (`mcp/serverforge-mcp`) for agents that do not use a shell: the server (`status`,
+  `drift`, `dry_run`, `apply` ...), the media catalog, plugins and Jellyfin themes, add-ons, app updates
+  with rollback, and the app's history, people and audit (read only). Every change needs the token its
+  preview returned (`apply` only works with the token a `dry_run` of the same config contents and
+  modules returned; used once, within 30 minutes), so "dry run first, then apply what the user saw" is
+  enforced by the tool, not left to the agent. Every tool: [docs/mcp.md](docs/mcp.md).
 
   ```bash
   claude mcp add serverforge -- ssh -T admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp
@@ -756,6 +773,15 @@ sudo ./setup.sh -c config.env -y --json > report.json                         # 
 
 For example, in Claude Code from a clone of this repository: *"Set up my VPS at 203.0.113.7 as a
 Docker host with Caddy for example.com and nightly backups to my B2 bucket; show me the plan first."*
+
+## More documentation
+
+- [docs/mcp.md](docs/mcp.md): the MCP server, every tool, the approval tokens
+- [docs/updates.md](docs/updates.md): app updates with automatic rollback, unattended or from the app
+- [docs/jellyfin-themes.md](docs/jellyfin-themes.md): Forge and the other Jellyfin themes, and why they are safe
+- [docs/design.md](docs/design.md): one look for the dashboard, the app and Jellyfin (`design/tokens.json`)
+- [addons/README.md](addons/README.md): add-ons, modules in a folder of their own with a panel in the app
+- [AGENTS.md](AGENTS.md): how AI agents operate serverforge; `schema/`: the JSON shapes and the gateway's API
 
 ## Extending
 

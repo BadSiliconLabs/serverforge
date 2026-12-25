@@ -3,6 +3,7 @@
 # with a token from a dry run of the same config contents and modules, once, within its lifetime.
 # A stub setup.sh records the runs (nothing is changed); one dry run goes through the real setup.sh.
 set -Eeuo pipefail
+PY="${SF_TEST_PY:-python3}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -14,7 +15,7 @@ cat >"$T/setup.sh" <<EOS
 echo "\$*" >>"$T/runs.log"
 case " \$* " in
   *" --list "*) echo '{"serverforge":"x","modules":[{"name":"base"}]}' ;;
-  *" --status "*) echo '{"serverforge":"x","health":{"ok":true}}' ;;
+  *" --status "*) echo '{"serverforge":"x","health":{"ok":true},"containers":[{"name":"media-sonarr-1","image":"lscr.io/x/sonarr:latest","version":"4","status":"Up","update_ready":true},{"name":"media-radarr-1","image":"r","version":"5","status":"Up","update_ready":false}]}' ;;
   *" -n "*) m="base"; [[ "\$*" == *"-m docker"* ]] && m="docker"; echo "{\"ok\":true,\"dry_run\":true,\"plan\":[\"\$m\"]}" ;;
   *" -y "*) echo '{"ok":true,"dry_run":false,"plan":["base"]}' ;;
 esac
@@ -30,7 +31,7 @@ iserr() { jq -r "select(.id == $1) | .result.isError" <<<"$2"; }
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 [[ "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$out")" == serverforge && "$(jq -r 'select(.id == 1) | .result.capabilities | has("tools")' <<<"$out")" == true ]] && ok "initialize: server info, tools capability" || bad "initialize: $out"
 [[ "$(wc -l <<<"$out")" -eq 2 ]] && ok "no answer to the notification" || bad "answered a notification"
-[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "addon_panel,addon_preview,addon_read,addon_run,addons_list,apply,drift,dry_run,list_modules,media_franchise,media_import,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,plugins_change,plugins_inspect,plugins_list,plugins_preview,status" ]] && ok "six setup tools, nine for the media catalog, four for plugins, five for add-ons" || bad "tools: $out"
+[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "addon_panel,addon_preview,addon_read,addon_run,addons_list,app_update,app_update_preview,app_updates,apply,audit,drift,dry_run,history,jellyfin_themes,list_modules,media_franchise,media_import,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,people,plugins_change,plugins_inspect,plugins_list,plugins_preview,status" ]] && ok "six setup tools, nine for the media catalog, five for plugins and themes, five for add-ons, three for updates, three from the gateway" || bad "tools: $out"
 
 C="$T/config.env"
 out="$(mcp "$(call 3 apply "{\"config\":\"$C\",\"approval_token\":\"made-up\"}")")"
@@ -119,6 +120,8 @@ case "\$1 \$2 \$3" in
   "list jellyfin --catalog") echo '{"installed":[],"catalog":[{"id":"fff1","name":"Fanart","version":"15"}]}' ;;
   "config jellyfin AudioDB") echo '{"config":{"ApiKey":""},"saved":null}' ;;
   "inspect navidrome https://x/a.ndp") echo '{"name":"lyrics","author":"someone","permissions":"http","sha256":"ab"}' ;;
+  "themes jellyfin ") echo '{"current":null,"themes":[{"id":"forge"},{"id":"elegantfin"}]}' ;;
+  "theme jellyfin elegantfin") case "\$4" in --check) echo '{"id":"elegantfin","source":"https://raw.githubusercontent.com/x","sha256":"aa","outside_found":["fonts.googleapis.com"]}' ;; *) echo '{"theme":"elegantfin","changed":true}' ;; esac ;;
   *) echo '{"ok":true}' ;;
 esac
 EOS
@@ -198,4 +201,58 @@ EOP
 [[ "$(cat "$T/aflow.out")" == '[false, false, false, "They are disconnected.", false, "kicked alice\n", false]' && "$(cat "$T/kicks")" == "kicked alice" ]] \
   && ok "addon_run: input checked, its warning shown, only the previewed action, once" || bad "addon flow: $(cat "$T/aflow.out")"
 
+
+echo "== jellyfin themes"
+out="$(pm "$(call 80 jellyfin_themes '{}')" "$(call 81 plugins_preview '{"service":"jellyfin","action":"theme","id":"elegantfin"}')" "$(call 82 plugins_preview '{"service":"navidrome","action":"theme","id":"forge"}')")"
+[[ "$(text 80 "$out" | jq -r '.themes | map(.id) | join(",")')" == "forge,elegantfin" ]] && [[ "$(text 81 "$out" | jq -r '.theme.outside_found[0] + " " + .command')" == "fonts.googleapis.com sf-plugins theme jellyfin elegantfin --record" ]] \
+  && [[ "$(iserr 82 "$out")" == true ]] && ! grep -q '^theme|jellyfin|elegantfin|--record' "$T/sfp.log" && ok "themes: the list; a preview shows where the theme comes from and what it loads, applies nothing; Jellyfin only" || bad "themes: $out"
+"$PY" - "$HERE/mcp/serverforge-mcp" "$T" <<'EOS' >"$T/tflow.out"
+import json, os, subprocess, sys
+env = dict(os.environ, SF_MCP_SETUP=sys.argv[2] + "/setup.sh", SF_MCP_PLUGINS=sys.argv[2] + "/sfp")
+p = subprocess.Popen([sys.executable, sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+def call(i, name, args):
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}}) + "\n"); p.stdin.flush()
+    return json.loads(json.loads(p.stdout.readline())["result"]["content"][0]["text"])
+a = {"service": "jellyfin", "action": "theme", "id": "elegantfin"}
+tok = call(1, "plugins_preview", a)["approval_token"]
+other = call(2, "plugins_change", {**a, "id": "none", "approval_token": tok})
+tok = call(3, "plugins_preview", a)["approval_token"]
+good = call(4, "plugins_change", {**a, "approval_token": tok})
+print(json.dumps([other.get("ok"), good.get("changed")]))
+EOS
+[[ "$(cat "$T/tflow.out")" == "[false, true]" ]] && grep -q '^theme|jellyfin|elegantfin|--record|' "$T/sfp.log" && ! grep -q '^theme|jellyfin|none' "$T/sfp.log" \
+  && ok "plugins_change action=theme: only the previewed theme, with its token, recorded" || bad "theme change: $(cat "$T/tflow.out") $(tail -2 "$T/sfp.log")"
+
+echo "== the apps' updates"
+printf '#!/bin/sh\necho "$*" >>"%s/upd.log"\necho "{\\"name\\":\\"$2\\",\\"result\\":\\"rolled_back\\",\\"message\\":\\"$2 did not come up\\",\\"log\\":[\\"boom\\"]}"\nexit 6\n' "$T" >"$T/appupd"; chmod +x "$T/appupd"
+um() { SF_MCP_APP_UPDATE="$T/appupd" mcp "$@"; }
+out="$(um "$(call 90 app_updates '{}')" "$(call 91 app_update_preview '{"name":"media-radarr-1"}')" "$(call 92 app_update '{"name":"media-sonarr-1","approval_token":"x"}')")"
+[[ "$(text 90 "$out" | jq -r '.updatable | map(.name) | join(",")')" == media-sonarr-1 && "$(iserr 91 "$out")" == true && "$(iserr 92 "$out")" == true ]] && [[ ! -s "$T/upd.log" ]] \
+  && ok "app_updates: only the ones with a newer image; nothing updated without a preview's token" || bad "updates: $out"
+"$PY" - "$HERE/mcp/serverforge-mcp" "$T" <<'EOS' >"$T/uflow.out"
+import json, os, subprocess, sys
+env = dict(os.environ, SF_MCP_SETUP=sys.argv[2] + "/setup.sh", SF_MCP_APP_UPDATE=sys.argv[2] + "/appupd")
+p = subprocess.Popen([sys.executable, sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+def call(i, name, args):
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}}) + "\n"); p.stdin.flush()
+    return json.loads(json.loads(p.stdout.readline())["result"]["content"][0]["text"])
+tok = call(1, "app_update_preview", {"name": "media-sonarr-1"})["approval_token"]
+wrong = call(2, "app_update", {"name": "media-radarr-1", "approval_token": tok})
+tok = call(3, "app_update_preview", {"name": "media-sonarr-1"})["approval_token"]
+r = call(4, "app_update", {"name": "media-sonarr-1", "approval_token": tok})
+again = call(5, "app_update", {"name": "media-sonarr-1", "approval_token": tok})
+print(json.dumps([wrong["ok"], r["ok"], r["result"], r["log"], again["ok"]]))
+EOS
+[[ "$(cat "$T/uflow.out")" == '[false, false, "rolled_back", ["boom"], false]' && "$(cat "$T/upd.log")" == "--json media-sonarr-1" ]] \
+  && ok "app_update: only the previewed app, once; a rollback comes back as it is (with the log)" || bad "update flow: $(cat "$T/uflow.out")"
+
+echo "== the gateway (read only)"
+cat >"$T/gw" <<'EOS'
+#!/bin/sh
+case "$1" in history) echo "{\"hours\":$2,\"points\":[]}" ;; user) echo '[{"name":"admin","role":"admin","devices":[]}]' ;; audit) echo '[{"action":"login"}]' ;; esac
+EOS
+chmod +x "$T/gw"
+out="$(SF_MCP_GATEWAY="$T/gw" mcp "$(call 95 history '{"hours":6}')" "$(call 96 people '{}')" "$(call 97 audit '{"n":5}')")"
+[[ "$(text 95 "$out" | jq -r .result.hours) $(text 96 "$out" | jq -r '.result[0].name') $(text 97 "$out" | jq -r '.result[0].action')" == "6 admin login" ]] && ok "history, people, audit: from sf-gateway" || bad "gateway tools: $out"
+out="$(SF_MCP_GATEWAY="$T/nope" mcp "$(call 98 people '{}')")"; [[ "$(iserr 98 "$out")" == true ]] && grep -q "not installed" < <(text 98 "$out") && ok "no gateway: said so" || bad "no gateway: $out"
 [[ $fail -eq 0 ]] && echo "MCP TESTS PASSED" || { echo "MCP TESTS FAILED"; exit 1; }

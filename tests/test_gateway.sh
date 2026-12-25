@@ -409,6 +409,9 @@ r="$(cl GET "/api/v1/history?hours=24" "$A")"
 jq -e '.code == 200 and (.body.points | length) == 2 and .body.points[1].rx == 1000 and .body.points[0].rx == null and (.body.points[0] | has("cpu_max"))' <<<"$r" >/dev/null \
   && ok "history: the last day's samples (the first one has no traffic rate yet)" || bad "history: $r"
 [[ "$(cl GET "/api/v1/history?hours=5" "$A" | jq .code)" == 400 && "$(cl GET /api/v1/history "$F" | jq .code)" == 403 ]] && ok "history: 6, 24, 168 or 720 hours; admins only" || bad "history checks"
+jq -e '.hours == 24 and (.points | length) == 2 and .every_seconds > 0' < <(gw history 24) >/dev/null && ok "sf-gateway history: the same samples, as JSON (for the MCP server)" || bad "history cli: $(gw history 24 | head -5)"
+jq -e 'map(.name) | index("admin") != null' < <(gw user list --json) >/dev/null && ! grep -qiE '"(pw|pub|private_key|password)"' < <(gw user list --json) \
+  && jq -e '.[0] | has("action") and has("at")' < <(gw audit 3 --json) >/dev/null && ok "sf-gateway user list / audit --json: people and devices (no keys, no passwords), the audit" || bad "cli json: $(gw user list --json | head -5)"
 echo "== SSH from the app"
 mkdir -p "$T/home/.ssh" "$T/sshetc"
 echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB me@laptop" >"$T/home/.ssh/authorized_keys"

@@ -26,7 +26,19 @@ The services' plugins (the plugins module: Jellyfin, Navidrome, Nextcloud, Crowd
   plugins_inspect(service, source)     a Navidrome .ndp from an https address: author, permissions, SHA-256
   plugins_preview(service, action, id, ...)   what a change would do; returns an approval token
   plugins_change(..., approval_token)  that change, recorded so every serverforge run keeps it
+  jellyfin_themes                      Jellyfin's themes: Forge (serverforge's own), pinned community ones, which is on
+  (plugins_preview/plugins_change with action=theme, service=jellyfin, id=forge|elegantfin|...|none apply one)
 A plugin is code from outside that runs on the server: name it and where it comes from, and wait for yes.
+A theme is CSS every Jellyfin page loads: name it, its source and what it loads from outside, and wait for yes.
+
+The apps' updates (the docker module's sf-app-update; the weekly check downloads the newer images):
+  app_updates                          the apps with a newer image downloaded
+  app_update_preview(name)             what updating it does; an approval token
+  app_update(name, approval_token)     recreate it on the new image; back to the old one by itself if it fails
+An update restarts the app (a minute without it): say which, and wait for yes.
+
+The app's gateway (read only): history(hours?) the CPU, memory, disk and network over time; people() the
+accounts and their devices (no keys or passwords); audit(n?) what was done through the app.
 
 Add-ons (addons/<name>/ shipped, /etc/serverforge/addons/<name>/ your own), their panels:
   addons_list(config?)                 the add-ons, and whether the config turns them on (MODULES)
@@ -284,7 +296,7 @@ TOOLS = {
 
 PLUGINS = os.environ.get("SF_MCP_PLUGINS", "/usr/local/sbin/sf-plugins")
 SERVICES = ["jellyfin", "navidrome", "nextcloud", "crowdsec", "qbittorrent"]
-ACTIONS = ["install", "remove", "enable", "disable", "config", "restart"]
+ACTIONS = ["install", "remove", "enable", "disable", "config", "restart", "theme"]
 
 
 def sf_plugins(args, config=None, stdin=None):
@@ -307,6 +319,10 @@ def sf_plugins(args, config=None, stdin=None):
     return doc if isinstance(doc, dict) else {"ok": True, "result": doc}
 
 
+import re as _re_mod
+_re_theme = _re_mod.compile(r"none|[a-z0-9][a-z0-9-]{0,39}|https://\S+\.css")
+
+
 def plugin_change_args(a):
     """the sf-plugins command for a change, and its stdin; ValueError for anything malformed"""
     svc, action, ident = a.get("service"), a.get("action"), str(a.get("id") or "")
@@ -316,6 +332,10 @@ def plugin_change_args(a):
         raise ValueError("id: the plugin's id or name (for Navidrome and qBittorrent installs: its https address)")
     if action == "restart":
         return ["restart", svc], None
+    if action == "theme":
+        if svc != "jellyfin" or not _re_theme.fullmatch(ident):
+            raise ValueError("theme: service jellyfin, id a theme from jellyfin_themes, none, or an https://....css address (with sha256)")
+        return ["theme", "jellyfin", ident, *(["--sha256", str(a["sha256"])] if a.get("sha256") else []), "--record"], None
     if action == "config":
         if not isinstance(a.get("settings"), dict):
             raise ValueError("settings: a JSON object with the settings to change")
@@ -344,6 +364,11 @@ def tool_plugins_preview(a):
         if not hit:
             return {"ok": False, "error": f"{ident!r} is not in {svc}'s catalog (plugins_list with catalog=true shows what is)"}
         doc["plugin"] = hit[0]
+    if action == "theme" and ident != "none":
+        info = sf_plugins(["theme", "jellyfin", ident, *(["--sha256", str(a["sha256"])] if a.get("sha256") else []), "--check"], a.get("config"))
+        if info.get("ok") is False:
+            return info
+        doc["theme"] = info
     if action == "config":
         cur = sf_plugins(["config", svc, ident], a.get("config"))
         if cur.get("ok") is False:
@@ -355,6 +380,7 @@ def tool_plugins_preview(a):
     ISSUED[token] = ("plugins:" + fp, time.time())
     doc["approval_token"] = token
     doc["next"] = ("Tell the user exactly this change" + (" and where the plugin comes from (it is code that runs on the server)" if action == "install" else "")
+                   + (" and where the theme comes from and what it loads from outside (every Jellyfin page loads it)" if action == "theme" else "")
                    + ". Only after they agree, call plugins_change with the same arguments and this approval_token (30 minutes, once).")
     return doc
 
@@ -377,12 +403,17 @@ def tool_plugins_change(a):
 CHANGE_PROPS = {
     "service": {"type": "string", "enum": SERVICES},
     "action": {"type": "string", "enum": ACTIONS},
-    "id": {"type": "string", "description": "the plugin's id or name (Navidrome/qBittorrent installs: its https address)"},
-    "version": {"type": "string"}, "sha256": {"type": "string", "description": "Navidrome installs: from plugins_inspect"},
+    "id": {"type": "string", "description": "the plugin's id or name (Navidrome/qBittorrent installs: its https address); action=theme: a theme id from jellyfin_themes, none, or an https .css address"},
+    "version": {"type": "string"}, "sha256": {"type": "string", "description": "Navidrome installs: from plugins_inspect; a theme from an address: its SHA-256"},
     "settings": {"type": "object", "description": "action=config: only the settings to change"},
     "config": {"type": "string", "description": "absolute path of config.env (marks which plugins the config keeps)"},
 }
 PLUGIN_TOOLS = {
+    "jellyfin_themes": {
+        "description": "Jellyfin's themes: Forge (serverforge's own look, as the app; nothing from outside) and community ones pinned to a release and its SHA-256, each with what it loads from outside; which one is on, and whether there is Custom CSS of the user's own (it always stays). Apply one with plugins_preview / plugins_change, action=theme.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"config": {"type": "string", "description": "absolute path of config.env"}}},
+        "run": lambda a: sf_plugins(["themes", "jellyfin"], a.get("config")),
+    },
     "plugins_list": {
         "description": "Without service: the services with plugins on this server and what each can do. With service: its installed plugins (kept: installed again by every run; custom_config: settings saved for every run), with catalog=true also the installable ones.",
         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
@@ -604,9 +635,109 @@ ADDON_TOOLS = {
 }
 
 
+# ---------------------------------------------------------------- the apps' updates (sf-app-update) and the gateway (read only)
+
+APP_UPDATE = os.environ.get("SF_MCP_APP_UPDATE", "/usr/local/sbin/sf-app-update")
+GATEWAY = os.environ.get("SF_MCP_GATEWAY", "/usr/local/sbin/sf-gateway")
+CONTAINER_RE = _re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def run_json(cmd, timeout=120):
+    """(the JSON a tool printed, an error): sf-app-update answers JSON with its own exit codes 3..7 too"""
+    tool = os.path.basename(cmd[0])
+    if os.environ.get("SF_MCP_SUDO") == "1" and os.geteuid() != 0:
+        cmd = ["sudo", "-n"] + cmd
+    try:
+        p = subprocess.run(cmd, input="", capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return None, f"{tool} is not installed here (the docker module installs sf-app-update, the gateway module sf-gateway)"
+    except subprocess.TimeoutExpired:
+        return None, f"it took longer than {timeout}s"
+    try:
+        return json.loads(p.stdout or "null"), (p.stderr.strip()[-300:] if p.returncode not in (0, 3, 4, 5, 6, 7) else "")
+    except ValueError:
+        return None, (p.stderr or p.stdout).strip()[-300:] or "no answer"
+
+
+def updatable():
+    st = run_setup(["--status"])[0]
+    return [{"name": c.get("name"), "image": c.get("image"), "version": c.get("version"), "status": c.get("status")}
+            for c in st.get("containers") or [] if c.get("update_ready")]
+
+
+def tool_app_update_preview(a):
+    name = str(a.get("name") or "")
+    if not CONTAINER_RE.fullmatch(name):
+        raise ValueError("name: a container name from app_updates")
+    hit = [c for c in updatable() if c["name"] == name]
+    if not hit:
+        return {"ok": False, "error": f"{name} has no newer image downloaded (app_updates lists the ones that do)"}
+    token = hmac.new(KEY, b"appupd:" + name.encode() + secrets.token_bytes(8), "sha256").hexdigest()[:32]
+    ISSUED[token] = ("appupd:" + name, time.time())
+    return {"ok": True, "app": hit[0], "approval_token": token,
+            "what": f"{name} is recreated on the newer {hit[0]['image']} already downloaded: it is down for a minute or two. If it does not come up "
+                    "running (and healthy), the old image is put back by itself.",
+            "next": "Tell the user which app and that it restarts. Only after they agree, call app_update with this approval_token (30 minutes, once)."}
+
+
+def tool_app_update(a):
+    name = str(a.get("name") or "")
+    entry = ISSUED.get(a.get("approval_token") or "")
+    if not entry or entry[0] != "appupd:" + name:
+        return {"ok": False, "error": "no valid approval_token for this app: run app_update_preview, tell the user, then app_update with its token"}
+    del ISSUED[a["approval_token"]]
+    if time.time() - entry[1] > TOKEN_TTL:
+        return {"ok": False, "error": "the approval_token expired: run app_update_preview again"}
+    doc, err = run_json([APP_UPDATE, "--json", name], timeout=1800)
+    if not isinstance(doc, dict):
+        return {"ok": False, "error": err or "sf-app-update gave no answer"}
+    return dict(doc, ok=doc.get("result") == "updated")
+
+
+def gateway_json(args):
+    doc, err = run_json([GATEWAY, *args])
+    return {"ok": True, "result": doc} if doc is not None else {"ok": False, "error": err or "the gateway (sf-gateway) gave no answer"}
+
+
+OPS_TOOLS = {
+    "app_updates": {
+        "description": "The apps (containers of serverforge's compose projects) that have a newer image already downloaded by the weekly check, ready to update.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "run": lambda a: {"ok": True, "updatable": updatable()},
+    },
+    "app_update_preview": {
+        "description": "What updating one app does (it restarts on the newer image; back to the old one by itself if it fails). Returns an approval_token for app_update.",
+        "inputSchema": {"type": "object", "required": ["name"], "additionalProperties": False, "properties": {"name": {"type": "string", "description": "container name from app_updates"}}},
+        "run": tool_app_update_preview,
+    },
+    "app_update": {
+        "description": "Update the app app_update_preview showed (its approval_token: 30 minutes, once). result: updated, rolled_back (the new image failed; the old one runs again, log has why) or rollback_failed. Only after the user agreed.",
+        "inputSchema": {"type": "object", "required": ["name", "approval_token"], "additionalProperties": False,
+                        "properties": {"name": {"type": "string"}, "approval_token": {"type": "string"}}},
+        "run": tool_app_update,
+    },
+    "history": {
+        "description": "The server over time, from the app's gateway: CPU, memory and disk (%), network in/out (bytes/s), sampled every 5 minutes and averaged to at most 288 points.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"hours": {"type": "integer", "minimum": 1, "maximum": 720, "description": "default 24"}}},
+        "run": lambda a: gateway_json(["history", str(int(a.get("hours") or 24))]),
+    },
+    "people": {
+        "description": "The accounts of the app (admins and family) and their devices, with when each was last seen. No keys or passwords.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "run": lambda a: gateway_json(["user", "list", "--json"]),
+    },
+    "audit": {
+        "description": "What was done through the app, newest first: who, from which device, what.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 500, "description": "default 50"}}},
+        "run": lambda a: gateway_json(["audit", str(int(a.get("n") or 50)), "--json"]),
+    },
+}
+
+
 TOOLS.update(MEDIA_TOOLS)
 TOOLS.update(PLUGIN_TOOLS)
 TOOLS.update(ADDON_TOOLS)
+TOOLS.update(OPS_TOOLS)
 
 
 def reply(mid, result=None, error=None):
