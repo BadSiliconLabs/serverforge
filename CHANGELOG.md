@@ -12,6 +12,9 @@
   every run and backed up). Managed remotely from the app and the gateway API (`/api/v1/plugins`): what
   you install or set there is recorded in those files, so a rebuilt server gets it back. A run installs
   and configures; it never removes a plugin.
+- The catalog sends a message when a title on the wanted list arrives ("Dune (2021) is in the library
+  (asked by maria)"; several at once in one message), through the notify module's channels (ntfy,
+  Telegram, e-mail). `MEDIALIB_NOTIFY="no"` turns it off.
 - MCP: `plugins_list`, `plugins_inspect`, `plugins_preview` and `plugins_change`, with the same rule as
   dry_run/apply: a change needs the token of its own preview (same change, once, 30 minutes).
 - `gateway`: one login for the serverforge app: a username, a password and a keyfile made for each

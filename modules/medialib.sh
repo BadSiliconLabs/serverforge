@@ -24,6 +24,8 @@ module_medialib() {
   cfg MEDIALIB_JELLYSEERR "yes"   # with Jellyseerr installed: its requests on the list, yours as its requests
   cfg MEDIALIB_QUALITY ""         # quality profile by name for titles added straight to Radarr/Sonarr (default: the first)
   cfg MEDIALIB_UNAVAILABLE_DAYS "30"
+  cfg MEDIALIB_NOTIFY "yes"       # a message (notify module: ntfy, Telegram, e-mail) when a wanted title arrives
+  [[ "$MEDIALIB_NOTIFY" =~ ^(yes|no)$ ]] || die "MEDIALIB_NOTIFY must be yes or no"
   [[ "$MEDIALIB_JELLYSEERR" =~ ^(yes|no)$ ]] || die "MEDIALIB_JELLYSEERR must be yes or no"
   [[ "$MEDIALIB_UNAVAILABLE_DAYS" =~ ^[0-9]+$ ]] || die "MEDIALIB_UNAVAILABLE_DAYS must be a number of days"
   [[ -z "$MEDIALIB_TMDB_KEY" || "$MEDIALIB_TMDB_KEY" =~ ^[A-Za-z0-9._-]+$ ]] || die "MEDIALIB_TMDB_KEY does not look like a TMDB key"
@@ -50,6 +52,7 @@ MEDIA_CONFIG_ROOT=$(printf '%q' "${MEDIA_CONFIG_ROOT:-/srv/appdata}")
 MEDIALIB_TMDB_KEY=$(printf '%q' "$MEDIALIB_TMDB_KEY")
 MEDIALIB_TMDB_LANG=$(printf '%q' "$MEDIALIB_TMDB_LANG")
 MEDIALIB_JELLYSEERR=$MEDIALIB_JELLYSEERR
+MEDIALIB_NOTIFY=$MEDIALIB_NOTIFY
 MEDIALIB_QUALITY=$(printf '%q' "$MEDIALIB_QUALITY")
 MEDIALIB_UNAVAILABLE_DAYS=$MEDIALIB_UNAVAILABLE_DAYS
 EOF

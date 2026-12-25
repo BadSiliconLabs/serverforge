@@ -17,6 +17,8 @@ Part of serverforge (AGPL-3.0-or-later). Standard library only.
 """
 import json
 import os
+import shutil
+import subprocess
 import re
 import sys
 import time
@@ -499,13 +501,16 @@ def collections(c, limit=None, force=False):
     return out
 
 
-def check_arrivals(c):
+def check_arrivals(c, arrived=None):
+    """titles now in the library become "have"; the ones somebody asked for go into ARRIVED (a list)"""
     out, owned, now = [], Owned(c), time.time()
     days = float(os.environ.get("MEDIALIB_UNAVAILABLE_DAYS", "30"))
     for w in [dict(r) for r in c.execute("SELECT * FROM wanted WHERE status IN ('added', 'known', 'unavailable', 'not found')")]:
         if owned.has(w):
             c.execute("UPDATE wanted SET status = 'have', note = 'in the library', updated = ? WHERE id = ?", (now, w["id"]))
             out.append(f"{w['title'] or w['query']}: have")
+            if arrived is not None and w["status"] in ("added", "unavailable"):   # asked for, not just known
+                arrived.append(w)
         elif w["status"] == "added" and w.get("wanted_at") and now - w["wanted_at"] > days * 86400:
             c.execute("UPDATE wanted SET status = 'unavailable', note = ?, updated = ? WHERE id = ?",
                       (f"nothing arrived in {int(days)} days (still monitored)", now, w["id"]))
@@ -527,7 +532,8 @@ def sync(c):
         c.execute("UPDATE wanted SET status = ?, note = ?, updated = ?, wanted_at = COALESCE(wanted_at, ?) WHERE id = ?",
                   (status, note, time.time(), time.time(), w["id"]))
         out.append(f"{w['title'] or w['query']}: {status} ({note})")
-    out += check_arrivals(c)
+    arrived = []
+    out += check_arrivals(c, arrived)
     # film series: once a day, a few at a time
     last = c.execute("SELECT at FROM checked WHERE what = 'collections-run'").fetchone()
     if os.environ.get("MEDIALIB_COLLECTIONS", "yes").lower() not in ("no", "0", "off") and (not last or time.time() - last[0] > 86400):
@@ -537,7 +543,38 @@ def sync(c):
         except Exception as e:
             out.append(f"collections: {type(e).__name__}: {e}")
     c.commit()
+    if arrived:
+        note = notify_arrivals(arrived)
+        if note:
+            out.append(note)
     return out
+
+
+def notify_arrivals(rows):
+    """one message (ntfy, Telegram, e-mail: the notify module's sf-notify) for the titles that just arrived"""
+    if os.environ.get("MEDIALIB_NOTIFY", "yes").lower() in ("no", "0", "off"):
+        return None
+    cmd = os.environ.get("MEDIALIB_NOTIFY_CMD") or shutil.which("sf-notify") or ("/usr/local/bin/sf-notify" if os.path.exists("/usr/local/bin/sf-notify") else None)
+    if not cmd:
+        return None
+
+    def name(w):
+        t = w.get("title") or w.get("query")
+        return f"{t} ({w['year']})" if w.get("year") else t
+
+    def who(w):
+        by = w.get("requested_by")
+        return f" (asked by {by})" if by else ""
+    if len(rows) == 1:
+        title, msg = "Arrived", f"{name(rows[0])} is in the library{who(rows[0])}."
+    else:
+        title = f"{len(rows)} titles arrived"
+        msg = "\n".join(f"- {name(w)}{who(w)}" for w in rows[:30]) + (f"\n... and {len(rows) - 30} more" if len(rows) > 30 else "")
+    try:
+        subprocess.run([cmd, "-t", title, "-T", "movie_camera", msg], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"notify: could not send the arrival message ({e})"
+    return f"notify: {title.lower()}"
 
 
 # ---------------------------------------------------------------- what you do with it

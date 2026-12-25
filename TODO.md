@@ -150,7 +150,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 
 ## More for the media stack
 
-- [ ] A notification when a wanted title arrives (sf-notify + the catalog).
+- [x] A notification when a wanted title arrives (sf-notify + the catalog).
 - [ ] Import a watchlist into the catalog (Letterboxd, Trakt, IMDb lists).
 - [ ] "Upcoming": wanted titles not released yet, with their dates.
 - [ ] Subtitle providers set up where they need no account.
@@ -172,7 +172,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [x] Family accounts get their own Jellyfin user (made on first use).
 - [x] Android share sheet: share a title from any app → "want" it (app, unreleased).
 - [ ] Alerts as push notifications in the app (today: ntfy/Telegram/e-mail via `notify`).
-- [ ] Several keyfiles per server on one phone (two people sharing a tablet).
+- [x] Several keyfiles per server on one phone (two people sharing a tablet): one entry per server and user.
 
 ## Dashboard
 

@@ -49,8 +49,19 @@ python3 "$ML" sync >/dev/null 2>&1
 # the file arrives: Radarr's import event (Custom Script) lands in the inbox
 echo x >"$T/media/movies/Dune (2021)/Dune (2021).mkv"
 printf 'radarr_eventtype=Download\nradarr_movie_tmdbid=438631\nradarr_moviefile_path=/data/movies/Dune (2021)/Dune (2021).mkv\n' >"$T/inbox/1-a.env"
-python3 "$ML" ingest >"$T/ing" 2>&1
+printf '#!/bin/sh\nprintf "%%s|" "$@" >>"%s/notify.log"; echo >>"%s/notify.log"\n' "$T" "$T" >"$T/sf-notify"; chmod +x "$T/sf-notify"
+MEDIALIB_NOTIFY_CMD="$T/sf-notify" python3 "$ML" ingest >"$T/ing" 2>&1
 python3 "$ML" wanted --json >"$T/list.json"
+grep -qx -- '-t|Arrived|-T|movie_camera|Dune (2021) is in the library.|' "$T/notify.log" && [[ "$(wc -l <"$T/notify.log")" == 1 ]] && ok "a message when a wanted title arrives (sf-notify)" || bad "arrival message: $(cat "$T/notify.log" 2>&1)"
+MEDIALIB_NOTIFY_CMD="$T/sf-notify" python3 "$ML" sync >/dev/null 2>&1; [[ "$(wc -l <"$T/notify.log")" == 1 ]] && ok "and only once" || bad "arrival message repeated"
+: >"$T/notify.log"
+MEDIALIB_NOTIFY_CMD="$T/sf-notify" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import catalog
+catalog.notify_arrivals([{"title": "Iron Man", "year": 2008, "requested_by": "maria"}, {"query": "Sintel"}])' "$HERE/medialib"
+[[ "$(cat "$T/notify.log")" == "-t|2 titles arrived|-T|movie_camera|- Iron Man (2008) (asked by maria)
+- Sintel|" ]] && ok "several at once: one message, who asked" || bad "batched message: $(cat "$T/notify.log")"
+: >"$T/notify.log"
+MEDIALIB_NOTIFY=no MEDIALIB_NOTIFY_CMD="$T/sf-notify" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import catalog; catalog.notify_arrivals([{"title": "X"}])' "$HERE/medialib"
+[[ ! -s "$T/notify.log" ]] && ok "MEDIALIB_NOTIFY=no: quiet" || bad "MEDIALIB_NOTIFY=no ignored"
 [[ "$(jq -r '.[] | select(.tmdb == "438631") | .status' "$T/list.json")" == have ]] && grep -q "Dune: have" "$T/ing" && ok "ticked off when the file arrives" || bad "not ticked: $(jq -c '.[] | {query, status, tmdb}' "$T/list.json") $(cat "$T/ing")"
 python3 "$ML" wanted >"$T/list.txt"; grep -q "not found" "$T/list.txt" && grep -q " wanted " "$T/list.txt" && ok "wanted: the list with each status" || bad "list: $(cat "$T/list.txt")"
 id="$(jq -r '.[] | select(.status == "not found") | .id' "$T/list.json" | head -1)"
