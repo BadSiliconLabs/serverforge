@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- People from the app (admins): `/api/v1/users` adds someone (family or admin) with a generated password
+  and the keyfile for their phone, shown once (the app shows it as a QR code to scan), makes a keyfile for
+  another device, gives a new password (signed out everywhere), revokes a device, removes someone. Not
+  your own password or account from there. Audited.
+
 ## 1.10.0: the app's gateway, add-ons (Minecraft, Home Assistant), plugins, SSH from the app, NVIDIA, IPv6, signed releases
 
 ### Changed

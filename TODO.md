@@ -160,19 +160,18 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [ ] Cloudflare Tunnel with hostnames from the config (`CFTUNNEL_HOSTS="jellyfin seerr"`), set through
       Cloudflare's API instead of its dashboard.
 - [ ] Tailscale as a one-setting option for private remote access (with MagicDNS names for the apps).
-- [ ] Sharing with family: one step creates their Jellyfin and Seerr accounts and sends them the links.
+- [x] Sharing with family: People in the app adds them (account, password, a keyfile as a QR code); their Jellyfin/Seerr/Navidrome accounts come on first use.
 
 ## The app and its gateway (serverforge-app)
 
-- [ ] Behind `sso`, the *arr apps still show their own login after Authelia (in the app and in browsers). Option:
-      set their `AuthenticationMethod` to `External` when Authelia guards them and they are not exposed
-      (`EXPOSE_*`); then anything on the server itself reaches them without a login. The user's call.
+- [x] Behind `sso`, the *arr apps showed their own login after Authelia: `ARR_AUTH=sso` (External, only where
+      Authelia guards them and they are not exposed).
 - [x] A release signing key for the APK, and GitHub releases with the APKs (app 0.2.0).
 - [x] Jellyfin opens signed in (app 0.2.0).
 - [x] Family accounts get their own Jellyfin user (made on first use).
 - [x] Android share sheet: share a title from any app → "want" it (app, unreleased).
 - [x] Audiobookshelf opens signed in from the app.
-- [ ] Alerts as push notifications in the app (today: ntfy/Telegram/e-mail via `notify`).
+- [x] Alerts as notifications in the app (a background check with a read-only watch token).
 - [x] Several keyfiles per server on one phone (two people sharing a tablet): one entry per server and user.
 
 ## Dashboard
@@ -219,7 +218,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 ## More apps
 
 - [x] Vaultwarden (passwords), Paperless-ngx (documents), Syncthing (`apps` module).
-- [ ] Home Assistant (needs host networking: its own design).
+- [x] Home Assistant (the homeassistant add-on).
 - [x] Forgejo (git) in `apps`.
 
 ## AI agents

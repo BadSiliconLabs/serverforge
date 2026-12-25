@@ -1621,6 +1621,130 @@
      }
     }
    }
+  },
+  "/api/v1/users": {
+   "get": {
+    "summary": "The people on this server with their devices (admin accounts only)",
+    "tags": [
+     "people"
+    ],
+    "responses": {
+     "200": {
+      "description": "[{name, role, created, you, devices: [{name, created, last_seen, revoked}]}]"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   },
+   "post": {
+    "summary": "Add someone ({name, role: family|admin, device: phone}): a generated password and the keyfile for their device, shown once. Audited",
+    "tags": [
+     "people"
+    ],
+    "responses": {
+     "200": {
+      "description": "{user, role, password, keyfile}"
+     },
+     "400": {
+      "description": "a bad name or role"
+     },
+     "409": {
+      "description": "already here"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/users/{name}/device": {
+   "post": {
+    "summary": "A keyfile for another device of theirs ({device})",
+    "tags": [
+     "people"
+    ],
+    "responses": {
+     "200": {
+      "description": "{keyfile}"
+     },
+     "409": {
+      "description": "they already have a device by that name"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/users/{name}/device/{device}/revoke": {
+   "post": {
+    "summary": "Revoke one of their devices (signed out, cannot sign in; its SSH key goes)",
+    "tags": [
+     "people"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "404": {
+      "description": "no such device"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/users/{name}/password": {
+   "post": {
+    "summary": "A new password for them (signed out everywhere); not your own (Account > Change password)",
+    "tags": [
+     "people"
+    ],
+    "responses": {
+     "200": {
+      "description": "{password}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/users/{name}/remove": {
+   "post": {
+    "summary": "Remove someone (their devices revoked); not yourself",
+    "tags": [
+     "people"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
   }
  }
 }

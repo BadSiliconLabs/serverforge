@@ -636,6 +636,81 @@ class Api(BaseHTTPRequestHandler):
         rel = os.path.relpath(full, root)
         return self.send(200, {"share": mf.group(1), "path": "" if rel == "." else rel, "entries": out[:5000], "more": len(out) > 5000})
 
+    # --- the people on this server (admins): add family from the app, a keyfile for a new phone
+    def users(self, c, m, p, me, admin, devname):
+        if not admin:
+            return self.send(403, {"error": "admins only"})
+        if p == "/api/v1/users" and m == "GET":
+            out = []
+            for u in c.execute("SELECT name, role, created FROM users ORDER BY name").fetchall():
+                devs = [dict(r) for r in c.execute("SELECT name, created, last_seen, revoked FROM devices WHERE user = ? ORDER BY name", (u["name"],))]
+                out.append({"name": u["name"], "role": u["role"], "created": u["created"], "you": u["name"] == me["user"], "devices": devs})
+            return self.send(200, out)
+        if m != "POST":
+            return self.send(405, {"error": "GET the list, POST the changes"})
+        d = self.body()
+        if p == "/api/v1/users":
+            name, role, dev = str(d.get("name", "")).strip().lower(), str(d.get("role", "family")), str(d.get("device", "phone")).strip().lower()
+            if not NAME_RE.fullmatch(name) or not NAME_RE.fullmatch(dev):
+                raise ValueError("name and device: lower-case letters, digits, . _ - (start with a letter)")
+            if role not in ROLES:
+                raise ValueError("role: admin or family")
+            if c.execute("SELECT 1 FROM users WHERE name = ?", (name,)).fetchone():
+                return self.send(409, {"error": f"{name} is already here"})
+            pw = new_password()
+            c.execute("INSERT INTO users (name, role, pw, created) VALUES (?, ?, ?, ?)", (name, role, hash_pw(pw), time.time()))
+            c.commit()
+            kf = make_device(c, name, dev)
+            audit(c, me["user"], devname, self.ip(), "user added", f"{name} ({role}), device {dev}")
+            return self.send(200, {"user": name, "role": role, "password": pw, "keyfile": kf})
+        mu = re.fullmatch(r"/api/v1/users/([a-z][a-z0-9._-]{0,31})/(device|password|remove)(?:/([a-z][a-z0-9._-]{0,31})/revoke)?", p)
+        if not mu:
+            return self.send(404, {"error": "not found"})
+        name, what, revoke = mu.group(1), mu.group(2), mu.group(3)
+        if not c.execute("SELECT 1 FROM users WHERE name = ?", (name,)).fetchone():
+            return self.send(404, {"error": f"no {name} here"})
+        if what == "device" and revoke:
+            if name == me["user"] and revoke == devname:
+                raise ValueError("not the device you are using (sign in on another one first)")
+            ssh_forget_devices(c, "user = ? AND name = ? AND revoked IS NULL", (name, revoke))
+            n = c.execute("UPDATE devices SET revoked = ? WHERE user = ? AND name = ? AND revoked IS NULL", (time.time(), name, revoke)).rowcount
+            c.execute("DELETE FROM tokens WHERE device IN (SELECT id FROM devices WHERE user = ? AND name = ?)", (name, revoke))
+            c.commit()
+            if not n:
+                return self.send(404, {"error": f"{name} has no device {revoke}"})
+            audit(c, me["user"], devname, self.ip(), "device revoked", f"{name}/{revoke}")
+            return self.send(200, {"ok": True})
+        if what == "device":
+            dev = str(d.get("device", "")).strip().lower()
+            if not NAME_RE.fullmatch(dev):
+                raise ValueError("device: lower-case letters, digits, . _ - (start with a letter)")
+            try:
+                kf = make_device(c, name, dev)
+            except LookupError as e:
+                return self.send(409, {"error": str(e)})
+            audit(c, me["user"], devname, self.ip(), "device added", f"{name}/{dev}")
+            return self.send(200, {"keyfile": kf})
+        if what == "password":
+            if name == me["user"]:
+                raise ValueError("your own password: Account > Change password (it asks for the current one)")
+            pw = new_password()
+            c.execute("UPDATE users SET pw = ? WHERE name = ?", (hash_pw(pw), name))
+            c.execute("DELETE FROM tokens WHERE user = ?", (name,))   # signed out everywhere
+            c.commit()
+            audit(c, me["user"], devname, self.ip(), "password reset", name)
+            return self.send(200, {"password": pw})
+        if what == "remove":
+            if name == me["user"]:
+                raise ValueError("not yourself")
+            ssh_forget_devices(c, "user = ? AND revoked IS NULL", (name,))
+            c.execute("DELETE FROM users WHERE name = ?", (name,))
+            c.execute("UPDATE devices SET revoked = ? WHERE user = ? AND revoked IS NULL", (time.time(), name))
+            c.execute("DELETE FROM tokens WHERE user = ?", (name,))
+            c.commit()
+            audit(c, me["user"], devname, self.ip(), "user removed", name)
+            return self.send(200, {"ok": True})
+        return self.send(404, {"error": "not found"})
+
     # --- SSH from the app (admins)
     def ssh(self, c, m, p, me, admin, devname):
         if not admin:
@@ -783,6 +858,8 @@ class Api(BaseHTTPRequestHandler):
             return self.files(c, m, p, me, admin, devname)
         if p == "/api/v1/addons" or p.startswith("/api/v1/addons/"):
             return self.addons(c, m, p, me, admin, devname)
+        if p == "/api/v1/users" or p.startswith("/api/v1/users/"):
+            return self.users(c, m, p, me, admin, devname)
         if p == "/api/v1/me/watch" and m == "POST":
             # a read-only token for this device's background check (status and alerts, for the alerts on the
             # phone and its home-screen widget): it cannot change anything, and goes with the device
@@ -1553,6 +1630,27 @@ def ssh_forget_devices(c, where, args):
             sys.stderr.write(f"sf-gateway: could not remove the SSH key of {dev_id}: {e}\n")
 
 
+def make_device(c, user, name):
+    """A new device for the user: its key pair (the server keeps only the public half) and the keyfile."""
+    if c.execute("SELECT 1 FROM devices WHERE user = ? AND name = ? AND revoked IS NULL", (user, name)).fetchone():
+        raise LookupError(f"{user} already has a device called {name} (revoke it first)")
+    c.execute("DELETE FROM devices WHERE user = ? AND name = ?", (user, name))
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    priv = key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    dev_id = str(uuid.uuid4())
+    c.execute("INSERT INTO devices (id, user, name, pub, created) VALUES (?, ?, ?, ?, ?)", (dev_id, user, name, b64(pub), time.time()))
+    c.commit()
+    return {"serverforge_keyfile": 1, "server_url": CFG["server_url"], "server_id": server_id(c), "server_name": CFG["server_name"],
+            "ca_sha256": CFG["ca_sha256"] or None, "user": user, "device": name, "device_id": dev_id, "private_key": b64(priv)}
+
+
+def new_password():
+    """Four groups of letters and digits, easy to type from another screen (about 80 bits)."""
+    a = "abcdefghjkmnpqrstuvwxyz23456789"
+    return "-".join("".join(secrets.choice(a) for _ in range(4)) for _ in range(4))
+
+
 # ---------------------------------------------------------------- commands
 
 def ask_password():
@@ -1617,17 +1715,10 @@ def cmd_device(args):
     if args[0] == "add":
         if not c.execute("SELECT 1 FROM users WHERE name = ?", (user,)).fetchone():
             sys.exit(f"no user {user} (sf-gateway user add {user})")
-        if c.execute("SELECT 1 FROM devices WHERE user = ? AND name = ? AND revoked IS NULL", (user, name)).fetchone():
-            sys.exit(f"{user} already has a device called {name} (revoke it first)")
-        c.execute("DELETE FROM devices WHERE user = ? AND name = ?", (user, name))
-        key = Ed25519PrivateKey.generate()
-        pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-        priv = key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
-        dev_id = str(uuid.uuid4())
-        c.execute("INSERT INTO devices (id, user, name, pub, created) VALUES (?, ?, ?, ?, ?)", (dev_id, user, name, b64(pub), time.time()))
-        c.commit()
-        keyfile = {"serverforge_keyfile": 1, "server_url": CFG["server_url"], "server_id": server_id(c), "server_name": CFG["server_name"],
-                   "ca_sha256": CFG["ca_sha256"] or None, "user": user, "device": name, "device_id": dev_id, "private_key": b64(priv)}
+        try:
+            keyfile = make_device(c, user, name)
+        except LookupError as e:
+            sys.exit(str(e))
         out = args[args.index("--out") + 1] if "--out" in args else f"{user}-{name}.sfkey"
         old = os.umask(0o077)
         try:
