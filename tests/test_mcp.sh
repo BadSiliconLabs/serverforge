@@ -30,7 +30,7 @@ iserr() { jq -r "select(.id == $1) | .result.isError" <<<"$2"; }
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 [[ "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$out")" == serverforge && "$(jq -r 'select(.id == 1) | .result.capabilities | has("tools")' <<<"$out")" == true ]] && ok "initialize: server info, tools capability" || bad "initialize: $out"
 [[ "$(wc -l <<<"$out")" -eq 2 ]] && ok "no answer to the notification" || bad "answered a notification"
-[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,drift,dry_run,list_modules,media_franchise,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,status" ]] && ok "six setup tools, eight for the media catalog" || bad "tools: $out"
+[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,drift,dry_run,list_modules,media_franchise,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,plugins_change,plugins_inspect,plugins_list,plugins_preview,status" ]] && ok "six setup tools, eight for the media catalog, four for plugins" || bad "tools: $out"
 
 C="$T/config.env"
 out="$(mcp "$(call 3 apply "{\"config\":\"$C\",\"approval_token\":\"made-up\"}")")"
@@ -106,5 +106,53 @@ grep -q '^GET /api/items?q=Dune&kind=movie' "$T/ml.log" && ok "media_search wher
 kill "$MLPID" 2>/dev/null || true
 out="$(SF_MCP_MEDIALIB_URL="http://127.0.0.1:1" mcp "$(call 45 media_titles '{}')")"
 [[ "$(iserr 45 "$out")" == true ]] && grep -q "not answering" <<<"$(text 45 "$out")" && ok "medialib not running: says so" || bad "down: $out"
+
+echo "== plugins"
+cat >"$T/sfp" <<EOS
+#!/bin/sh
+{ printf '%s|' "\$@"; printf ' stdin=%s\n' "\$(cat)"; } >>"$T/sfp.log"
+case "\$1 \$2 \$3 \$4" in
+  *--set*) echo '{"plugin":"AudioDB","changed":true,"saved":true}'; exit 0 ;;
+esac
+case "\$1 \$2 \$3" in
+  "services  ") echo '[{"service":"jellyfin","available":true}]' ;;
+  "list jellyfin --catalog") echo '{"installed":[],"catalog":[{"id":"fff1","name":"Fanart","version":"15"}]}' ;;
+  "config jellyfin AudioDB") echo '{"config":{"ApiKey":""},"saved":null}' ;;
+  "inspect navidrome https://x/a.ndp") echo '{"name":"lyrics","author":"someone","permissions":"http","sha256":"ab"}' ;;
+  *) echo '{"ok":true}' ;;
+esac
+EOS
+chmod +x "$T/sfp"
+pm() { SF_MCP_PLUGINS="$T/sfp" mcp "$@"; }
+out="$(pm "$(call 50 plugins_list '{}')" "$(call 51 plugins_preview '{"service":"jellyfin","action":"install","id":"Fanart"}')")"
+[[ "$(text 50 "$out" | jq -r '.services[0].service')" == jellyfin ]] && [[ "$(text 51 "$out" | jq -r '.plugin.name + " " + .command')" == "Fanart sf-plugins install jellyfin Fanart --record" ]] \
+  && ! grep -q '^install|' "$T/sfp.log" && ok "plugins_preview: the catalog entry and the exact command; nothing installed" || bad "plugins preview: $out"
+TOKP="$(text 51 "$out" | jq -r .approval_token)"
+out="$(pm "$(call 52 plugins_change '{"service":"jellyfin","action":"install","id":"Fanart"}')" "$(call 53 plugins_preview '{"service":"jellyfin","action":"install","id":"Nope"}')" \
+          "$(call 54 plugins_preview '{"service":"navidrome","action":"install","id":"https://x/a.ndp"}')")"
+[[ "$(iserr 52 "$out")" == true && "$(iserr 53 "$out")" == true && "$(iserr 54 "$out")" == true ]] && ! grep -q '^install|' "$T/sfp.log" \
+  && ok "no token: refused; not in the catalog: refused; Navidrome without its SHA-256: refused" || bad "plugins refusals: $out"
+# a token from another server process (tokens live in the process) is worthless: one process for the whole flow
+out="$(pm "$(call 55 plugins_preview '{"service":"jellyfin","action":"install","id":"Fanart"}')")"; T1="$(text 55 "$out" | jq -r .approval_token)"
+[[ -n "$TOKP" && "$T1" != "$TOKP" ]] || bad "tokens repeat"
+flow="$(pm "$(call 56 plugins_preview '{"service":"jellyfin","action":"config","id":"AudioDB","settings":{"ApiKey":"k1"}}')")"
+[[ "$(text 56 "$flow" | jq -c '[.settings_now, .settings_new]')" == '[{"ApiKey":""},{"ApiKey":"k1"}]' ]] && ok "config preview: the settings now and the new ones" || bad "config preview: $flow"
+# the whole flow in one process: preview, then the change with its token, then the token again
+SF_MCP_PLUGINS="$T/sfp" python3 - "$HERE/mcp/serverforge-mcp" "$T" <<'EOP' >"$T/flow.out"
+import json, subprocess, sys
+p = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def call(i, name, args):
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}}) + "\n"); p.stdin.flush()
+    return json.loads(json.loads(p.stdout.readline())["result"]["content"][0]["text"])
+cfg = {"service": "jellyfin", "action": "config", "id": "AudioDB", "settings": {"ApiKey": "k1"}}
+tok = call(1, "plugins_preview", cfg)["approval_token"]
+other = call(2, "plugins_change", {**cfg, "settings": {"ApiKey": "evil"}, "approval_token": tok})
+tok = call(3, "plugins_preview", cfg)["approval_token"]
+good = call(4, "plugins_change", {**cfg, "approval_token": tok})
+again = call(5, "plugins_change", {**cfg, "approval_token": tok})
+print(json.dumps([other.get("ok"), good.get("changed"), again.get("ok")]))
+EOP
+[[ "$(cat "$T/flow.out")" == "[false, true, false]" ]] && ok "plugins_change: only the previewed change, once" || bad "plugins flow: $(cat "$T/flow.out")"
+grep -qF 'config|jellyfin|AudioDB|--set|--record| stdin={"ApiKey": "k1"}' "$T/sfp.log" && ! grep -q evil "$T/sfp.log" && ok "settings on stdin, recorded for every run; the other settings never sent" || bad "plugins stdin: $(cat "$T/sfp.log")"
 
 [[ $fail -eq 0 ]] && echo "MCP TESTS PASSED" || { echo "MCP TESTS FAILED"; exit 1; }

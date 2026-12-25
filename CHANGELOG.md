@@ -12,6 +12,8 @@
   every run and backed up). Managed remotely from the app and the gateway API (`/api/v1/plugins`): what
   you install or set there is recorded in those files, so a rebuilt server gets it back. A run installs
   and configures; it never removes a plugin.
+- MCP: `plugins_list`, `plugins_inspect`, `plugins_preview` and `plugins_change`, with the same rule as
+  dry_run/apply: a change needs the token of its own preview (same change, once, 30 minutes).
 - `gateway`: one login for the serverforge app: a username, a password and a keyfile made for each
   device (Ed25519; the device signs a fresh challenge, so a stolen password alone, or a copied keyfile
   alone, gets nowhere). Behind it: status and alerts, the media catalog (requests record who asked),

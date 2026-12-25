@@ -70,6 +70,9 @@ modules, once, within 30 minutes). With the media catalog (medialib) installed i
 `media_know` and `media_set_status`: requesting downloads uses the user's bandwidth and disk, so name the
 exact titles (and that they go to Jellyseerr/Radarr/Sonarr/Lidarr) and wait for their yes. Run it on the server as root, e.g. over SSH:
 `claude mcp add serverforge -- ssh -T admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp`.
+With the plugins module it has `plugins_list`, `plugins_inspect`, `plugins_preview` (returns an
+`approval_token`) and `plugins_change` (needs that token: the same change, once, within 30 minutes): name each
+plugin and where it comes from to the user, and wait for their yes (a plugin is code that runs on the server).
 The token proves a dry run happened; showing its plan to the user and getting their go is still yours.
 
 ### `--json`

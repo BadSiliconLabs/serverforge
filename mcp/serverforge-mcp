@@ -20,6 +20,13 @@ The media catalog (medialib, when installed): what you have, want and know about
   media_set_status(entry, status)      wanted <-> known
 Downloads use bandwidth and disk: tell the user exactly which titles will be requested first.
 
+The services' plugins (the plugins module: Jellyfin, Navidrome, Nextcloud, CrowdSec, qBittorrent):
+  plugins_list(service?, catalog?)     which services have plugins; a service's installed (and installable) ones
+  plugins_inspect(service, source)     a Navidrome .ndp from an https address: author, permissions, SHA-256
+  plugins_preview(service, action, id, ...)   what a change would do; returns an approval token
+  plugins_change(..., approval_token)  that change, recorded so every serverforge run keeps it
+A plugin is code from outside that runs on the server: name it and where it comes from, and wait for yes.
+
 The token is how "dry run first, show the user, then apply" is enforced by the tool itself: an
 agent cannot apply a plan it has not produced, and a config edited after the dry run needs a new
 one. Show the user the plan (and every hard stop in AGENTS.md) before calling apply.
@@ -258,7 +265,138 @@ TOOLS = {
 }
 
 
+# ---------------------------------------------------------------- plugins (sf-plugins)
+
+PLUGINS = os.environ.get("SF_MCP_PLUGINS", "/usr/local/sbin/sf-plugins")
+SERVICES = ["jellyfin", "navidrome", "nextcloud", "crowdsec", "qbittorrent"]
+ACTIONS = ["install", "remove", "enable", "disable", "config", "restart"]
+
+
+def sf_plugins(args, config=None, stdin=None):
+    cmd = [PLUGINS, *args] + (["--config", config] if config else [])
+    if os.environ.get("SF_MCP_SUDO") == "1" and os.geteuid() != 0:
+        cmd = ["sudo", "-n"] + cmd
+    try:
+        # never our own stdin: that is the MCP conversation
+        p = subprocess.run(cmd, input=stdin or "", capture_output=True, text=True, timeout=900)
+    except FileNotFoundError:
+        return {"ok": False, "error": "sf-plugins is not installed: add plugins to MODULES and run serverforge"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "sf-plugins took longer than 15 minutes"}
+    try:
+        doc = json.loads(p.stdout or "null")
+    except ValueError:
+        return {"ok": False, "error": (p.stderr or p.stdout).strip()[-300:] or "sf-plugins failed"}
+    if p.returncode != 0:
+        return {"ok": False, **(doc if isinstance(doc, dict) else {"error": str(doc)})}
+    return doc if isinstance(doc, dict) else {"ok": True, "result": doc}
+
+
+def plugin_change_args(a):
+    """the sf-plugins command for a change, and its stdin; ValueError for anything malformed"""
+    svc, action, ident = a.get("service"), a.get("action"), str(a.get("id") or "")
+    if svc not in SERVICES or action not in ACTIONS:
+        raise ValueError(f"service: one of {SERVICES}; action: one of {ACTIONS}")
+    if action != "restart" and (not ident or ident.startswith("-") or "\n" in ident or len(ident) > 500):
+        raise ValueError("id: the plugin's id or name (for Navidrome and qBittorrent installs: its https address)")
+    if action == "restart":
+        return ["restart", svc], None
+    if action == "config":
+        if not isinstance(a.get("settings"), dict):
+            raise ValueError("settings: a JSON object with the settings to change")
+        return ["config", svc, ident, "--set", "--record"], json.dumps(a["settings"], sort_keys=True)
+    args = [action, svc, ident]
+    if action == "install":
+        if a.get("version"):
+            args += ["--version", str(a["version"])]
+        if a.get("sha256"):
+            args += ["--sha256", str(a["sha256"])]
+        args.append("--record")
+    if action == "remove":
+        args.append("--record")
+    return args, None
+
+
+def tool_plugins_preview(a):
+    args, stdin = plugin_change_args(a)
+    svc, action, ident = a["service"], a["action"], str(a.get("id") or "")
+    doc = {"ok": True, "service": svc, "action": action, "id": ident or None}
+    if action == "install" and svc == "navidrome" and not a.get("sha256"):
+        return {"ok": False, "error": "a Navidrome plugin needs its sha256: run plugins_inspect on the address and show the user its author and permissions"}
+    if action == "install" and svc in ("jellyfin", "crowdsec"):
+        cat = sf_plugins(["list", svc, "--catalog"], a.get("config"))
+        hit = [p for p in cat.get("catalog") or [] if ident.lower() in (str(p.get("id", "")).lower(), str(p.get("name", "")).lower())]
+        if not hit:
+            return {"ok": False, "error": f"{ident!r} is not in {svc}'s catalog (plugins_list with catalog=true shows what is)"}
+        doc["plugin"] = hit[0]
+    if action == "config":
+        cur = sf_plugins(["config", svc, ident], a.get("config"))
+        if cur.get("ok") is False:
+            return cur
+        doc["settings_now"], doc["settings_new"] = cur.get("config"), a["settings"]
+    doc["command"] = "sf-plugins " + " ".join(args)
+    fp = hashlib.sha256(json.dumps([args, stdin, a.get("config")]).encode()).hexdigest()
+    token = hmac.new(KEY, fp.encode() + secrets.token_bytes(8), "sha256").hexdigest()[:32]
+    ISSUED[token] = ("plugins:" + fp, time.time())
+    doc["approval_token"] = token
+    doc["next"] = ("Tell the user exactly this change" + (" and where the plugin comes from (it is code that runs on the server)" if action == "install" else "")
+                   + ". Only after they agree, call plugins_change with the same arguments and this approval_token (30 minutes, once).")
+    return doc
+
+
+def tool_plugins_change(a):
+    args, stdin = plugin_change_args(a)
+    token = a.get("approval_token") or ""
+    entry = ISSUED.get(token)
+    if not entry or not entry[0].startswith("plugins:"):
+        return {"ok": False, "error": "no valid approval_token: run plugins_preview, tell the user, then plugins_change with its token"}
+    del ISSUED[token]
+    fp, at = entry
+    if time.time() - at > TOKEN_TTL:
+        return {"ok": False, "error": "the approval_token expired: run plugins_preview again"}
+    if fp != "plugins:" + hashlib.sha256(json.dumps([args, stdin, a.get("config")]).encode()).hexdigest():
+        return {"ok": False, "error": "this is not the change the preview showed: run plugins_preview for it"}
+    return sf_plugins(args, a.get("config"), stdin)
+
+
+CHANGE_PROPS = {
+    "service": {"type": "string", "enum": SERVICES},
+    "action": {"type": "string", "enum": ACTIONS},
+    "id": {"type": "string", "description": "the plugin's id or name (Navidrome/qBittorrent installs: its https address)"},
+    "version": {"type": "string"}, "sha256": {"type": "string", "description": "Navidrome installs: from plugins_inspect"},
+    "settings": {"type": "object", "description": "action=config: only the settings to change"},
+    "config": {"type": "string", "description": "absolute path of config.env (marks which plugins the config keeps)"},
+}
+PLUGIN_TOOLS = {
+    "plugins_list": {
+        "description": "Without service: the services with plugins on this server and what each can do. With service: its installed plugins (kept: installed again by every run; custom_config: settings saved for every run), with catalog=true also the installable ones.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+            "service": {"type": "string", "enum": SERVICES}, "catalog": {"type": "boolean"}, "config": CHANGE_PROPS["config"]}},
+        "run": lambda a: sf_plugins(["list", a["service"], *(["--catalog"] if a.get("catalog") else [])], a.get("config")) if a.get("service")
+        else {"ok": True, "services": sf_plugins(["services"]).get("result")},
+    },
+    "plugins_inspect": {
+        "description": "Download a plugin file from an https address without installing it, and show its name, author, permissions and SHA-256 (Navidrome), or check the address (qBittorrent). Show this to the user before installing.",
+        "inputSchema": {"type": "object", "required": ["service", "source"], "additionalProperties": False, "properties": {
+            "service": {"type": "string", "enum": ["navidrome", "qbittorrent"]}, "source": {"type": "string"}}},
+        "run": lambda a: sf_plugins(["inspect", a["service"], a["source"]]),
+    },
+    "plugins_preview": {
+        "description": "What a plugin change would do (install, remove, enable, disable, config, restart), without doing it. Returns an approval_token for plugins_change. Installing: show the user the plugin and its source.",
+        "inputSchema": {"type": "object", "required": ["service", "action"], "additionalProperties": False, "properties": CHANGE_PROPS},
+        "run": tool_plugins_preview,
+    },
+    "plugins_change": {
+        "description": "Make the change plugins_preview showed (same arguments, its approval_token: 30 minutes, once). Installs, removals and settings are recorded in /etc/serverforge/plugins, so every serverforge run keeps them. Only after the user agreed.",
+        "inputSchema": {"type": "object", "required": ["service", "action", "approval_token"], "additionalProperties": False,
+                        "properties": {**CHANGE_PROPS, "approval_token": {"type": "string"}}},
+        "run": tool_plugins_change,
+    },
+}
+
+
 TOOLS.update(MEDIA_TOOLS)
+TOOLS.update(PLUGIN_TOOLS)
 
 
 def reply(mid, result=None, error=None):
