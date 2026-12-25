@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- Signed releases and an installer that checks them: `tools/release.sh VERSION` builds the tarball,
+  SHA256SUMS and an SSH signature of it (`ssh-keygen -Y`, namespace `serverforge-release`); `install.sh`
+  (`curl ... | sudo bash`) carries the release key (`keys/release.allowed_signers`), refuses a tarball
+  or SHA256SUMS that does not match or a signature by any other key, and only then unpacks to
+  `/opt/serverforge` (your config kept, the replaced version in `/opt/serverforge.previous`).
 - The app's background check: `POST /api/v1/me/watch` gives a device a read-only watch token (status and
   alerts only, 90 days, one per device, gone with the device) for alerts on the phone and its home-screen
   widget, so the full sign-in never runs in the background.

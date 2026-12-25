@@ -35,10 +35,10 @@ run_test() { # name script [system]
 
 echo "=== lint"
 start=$SECONDS lint_ok=1
-for f in setup.sh lib/*.sh modules/*.sh addons/*/module.sh addons/*/actions/* tests/*.sh tests/vm/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns; do bash -n "$f" || lint_ok=0; done
+for f in setup.sh install.sh tools/release.sh lib/*.sh modules/*.sh addons/*/module.sh addons/*/actions/* tests/*.sh tests/vm/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns; do bash -n "$f" || lint_ok=0; done
 if command -v zsh >/dev/null; then zsh -n anvil/anvil.zsh-theme || lint_ok=0; fi
 if command -v shellcheck >/dev/null; then
-  shellcheck -x -S warning setup.sh lib/*.sh modules/*.sh addons/*/module.sh addons/*/actions/* tests/*.sh tests/vm/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns || lint_ok=0
+  shellcheck -x -S warning setup.sh install.sh tools/release.sh lib/*.sh modules/*.sh addons/*/module.sh addons/*/actions/* tests/*.sh tests/vm/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns || lint_ok=0
 else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
@@ -74,6 +74,7 @@ run_test "catalog + jellyseerr"  tests/test_catalog.sh
 run_test "gateway (app login)"  tests/test_gateway.sh
 run_test "plugins (all services)" tests/test_plugins.sh
 run_test "add-ons (minecraft)"   tests/test_addons.sh
+run_test "signed install"        tests/test_install.sh
 run_test "jellyfin discovery"   tests/test_jf_discovery.sh
 run_test "links (connections)"  tests/test_links.sh
 run_test "dns (adguard)"        tests/test_dns.sh

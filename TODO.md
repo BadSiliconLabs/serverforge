@@ -28,7 +28,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 
 - [x] LICENSE: AGPL-3.0-or-later with an attribution term (section 7(b), in NOTICE).
 - [x] CONTRIBUTING.md, SECURITY.md (how to report a vulnerability), issue and PR templates.
-- [ ] Signed releases with checksums, and a one-line installer that verifies them.
+- [x] Signed releases with checksums, and a one-line installer that verifies them.
 - [ ] Split the two largest files (medialink ~780 lines, dashboard app ~920 lines).
 - [ ] Translations of the wizard and the manual steps (Italian first).
 

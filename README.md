@@ -7,7 +7,15 @@ that have a validator (sshd, Caddy, Samba, sudoers) are checked before they repl
 
 ## Quick start
 
-The easy way: answer a few questions, and serverforge writes the config, shows a dry run and runs it.
+Get it (a signed release: the installer checks the signature and the checksum before it unpacks anything,
+into `/opt/serverforge`; it changes nothing else):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BadSiliconLabs/serverforge/main/install.sh | sudo bash
+cd /opt/serverforge
+```
+
+Or `git clone` it. The easy way to set it up: answer a few questions, and serverforge writes the config, shows a dry run and runs it.
 
 ```bash
 sudo ./setup.sh --wizard
