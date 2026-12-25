@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- History: the gateway samples CPU (load per core), memory, disk and network every 5 minutes and keeps 30
+  days; `/api/v1/history?hours=6|24|168|720` returns them averaged into at most 288 points, and the app
+  draws them (Overview > History).
 - Immich on an NVIDIA card: video transcoding with NVENC and machine learning on the card (Immich's CUDA
   image), both through Docker's GPU request.
 - People from the app (admins): `/api/v1/users` adds someone (family or admin) with a generated password

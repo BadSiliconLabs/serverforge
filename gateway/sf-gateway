@@ -102,6 +102,9 @@ def load_config():
     c.setdefault("git_cmd", "git")
     c.setdefault("nas_root", "")            # the nas module's NAS_SHARE_ROOT, when it is on
     c.setdefault("nas_shares", [])          # its share names (NAS_SAMBA_SHARES)
+    c.setdefault("proc", "/proc")
+    c.setdefault("history_disk", "/")       # the filesystem whose fill the history follows
+    c.setdefault("history_every", 300)      # seconds between samples; 30 days are kept
     return c
 
 
@@ -127,6 +130,7 @@ def db():
       CREATE TABLE IF NOT EXISTS plans (token TEXT PRIMARY KEY, user TEXT, candidate TEXT, digest TEXT, modules TEXT, expires REAL, plan TEXT);
       CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user TEXT, started REAL, finished REAL, status TEXT, log TEXT, report TEXT);
       CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at REAL, user TEXT, device TEXT, ip TEXT, action TEXT, detail TEXT);
+      CREATE TABLE IF NOT EXISTS history (at INTEGER PRIMARY KEY, cpu REAL, mem REAL, disk REAL, rx REAL, tx REAL);
     """)
     return c
 
@@ -912,6 +916,11 @@ class Api(BaseHTTPRequestHandler):
             return self.container(c, m, mc.group(1), mc.group(2), q, me, devname)
         if p == "/api/v1/status" and m == "GET":
             return self.send(200, status())
+        if p == "/api/v1/history" and m == "GET":
+            hours = int(q.get("hours", 24))
+            if hours not in (6, 24, 168, 720):
+                raise ValueError("hours: 6, 24, 168 or 720")
+            return self.send(200, {"hours": hours, "every": int(CFG["history_every"]), "points": history_points(c, hours)})
         if p == "/api/v1/alerts" and m == "GET":
             r = subprocess.run(["sf-health", "--status"], capture_output=True, text=True, timeout=60) if os.path.exists("/usr/local/sbin/sf-health") else None
             lines = [l for l in (r.stdout.splitlines() if r else []) if l.strip() and l.strip() != "all good"]
@@ -1535,6 +1544,89 @@ def nas_path(share, rel):
     return root, full
 
 
+# ---------------------------------------------------------------- history (the app's charts)
+HISTORY_DAYS = 30
+_LAST_NET = {}
+
+
+def _net_bytes():
+    """Received and sent bytes on every real interface (not loopback, Docker's, VPNs)."""
+    rx = tx = 0
+    try:
+        for line in open(os.path.join(CFG["proc"], "net/dev"), encoding="ascii").readlines()[2:]:
+            name, data = line.split(":", 1)
+            name = name.strip()
+            if name == "lo" or name.startswith(("veth", "br-", "docker", "wg", "tun", "tap", "virbr", "tailscale")):
+                continue
+            f = data.split()
+            rx += int(f[0]); tx += int(f[8])
+    except (OSError, ValueError, IndexError):
+        return None
+    return rx, tx
+
+
+def history_sample(now=None):
+    """One sample: CPU (load / cores, %), memory used %, disk used %, network bytes per second since the last one."""
+    now = int(now or time.time())
+    try:
+        load = float(open(os.path.join(CFG["proc"], "loadavg"), encoding="ascii").read().split()[0])
+        mem = {}
+        for line in open(os.path.join(CFG["proc"], "meminfo"), encoding="ascii"):
+            k, v = line.split(":", 1)
+            mem[k] = int(v.split()[0])
+        st = os.statvfs(CFG["history_disk"])
+    except (OSError, ValueError, KeyError):
+        return None
+    cpu = min(100.0, load / (os.cpu_count() or 1) * 100)
+    memp = 100.0 * (mem["MemTotal"] - mem.get("MemAvailable", mem.get("MemFree", 0))) / max(1, mem["MemTotal"])
+    disk = 100.0 * (st.f_blocks - st.f_bavail) / max(1, st.f_blocks)
+    rx = tx = None
+    nb = _net_bytes()
+    if nb and _LAST_NET.get("at") and now > _LAST_NET["at"]:
+        dt = now - _LAST_NET["at"]
+        rx, tx = max(0, nb[0] - _LAST_NET["rx"]) / dt, max(0, nb[1] - _LAST_NET["tx"]) / dt
+    if nb:
+        _LAST_NET.update(at=now, rx=nb[0], tx=nb[1])
+    c = db()
+    try:
+        c.execute("INSERT OR REPLACE INTO history (at, cpu, mem, disk, rx, tx) VALUES (?, ?, ?, ?, ?, ?)",
+                  (now, round(cpu, 1), round(memp, 1), round(disk, 1), rx and round(rx), tx and round(tx)))
+        c.execute("DELETE FROM history WHERE at < ?", (now - HISTORY_DAYS * 86400,))
+        c.commit()
+    finally:
+        c.close()
+    return {"cpu": cpu, "mem": memp, "disk": disk, "rx": rx, "tx": tx}
+
+
+def history_loop():
+    while True:
+        try:
+            history_sample()
+        except Exception as e:   # never take the gateway down
+            sys.stderr.write(f"sf-gateway: history: {e}\n")
+        time.sleep(max(10, int(CFG["history_every"])))
+
+
+def history_points(c, hours, max_points=288):
+    """The samples of the last HOURS, averaged into at most MAX_POINTS buckets (peaks kept for the CPU)."""
+    since = int(time.time()) - hours * 3600
+    rows = c.execute("SELECT at, cpu, mem, disk, rx, tx FROM history WHERE at >= ? ORDER BY at", (since,)).fetchall()
+    if not rows:
+        return []
+    width = max(1, (hours * 3600) // max_points)
+    buckets = {}
+    for r in rows:
+        buckets.setdefault((r["at"] - since) // width, []).append(r)
+    out = []
+    for _, rs in sorted(buckets.items()):
+        def avg(k, rs=rs):
+            v = [r[k] for r in rs if r[k] is not None]
+            return round(sum(v) / len(v), 1) if v else None
+        out.append({"at": rs[-1]["at"], "cpu": avg("cpu"), "cpu_max": max(r["cpu"] for r in rs), "mem": avg("mem"),
+                    "disk": avg("disk"), "rx": avg("rx"), "tx": avg("tx")})
+    return out
+
+
 # ---------------------------------------------------------------- SSH from the app
 # The app is a real SSH client: the gateway only carries its bytes to sshd on this machine (a
 # WebSocket for admins), so sshd's own rules (keys, AllowUsers, 2FA) still decide who gets in. Each
@@ -1750,6 +1842,7 @@ def cmd_audit(args):
 
 def cmd_serve(_args):
     server_id(db())
+    threading.Thread(target=history_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", int(CFG["port"])), Api)
     print(f"sf-gateway on 127.0.0.1:{CFG['port']} ({CFG['server_url'] or 'no public URL set'})", flush=True)
     srv.serve_forever()

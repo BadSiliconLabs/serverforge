@@ -130,7 +130,7 @@ cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
  "plugins_cmd": "$T/fake-sfp", "docker_cmd": "$T/fake-docker", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
- "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "git_cmd": "$T/fake-git",
+ "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "proc": "$T/proc", "history_disk": "$T", "git_cmd": "$T/fake-git",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -350,6 +350,29 @@ P2="$(cl POST /api/v1/users/nonna/password "$A" '{}' | jq -r .body.password)"
 [[ "$(cl POST /api/v1/users/nonna/remove "$A" '{}' | jq .code)" == 200 && "$(cl GET /api/v1/users "$A" | jq '[.body[] | select(.name == "nonna")] | length')" == 0 ]] && ok "people: remove someone" || bad "remove user"
 [[ "$(cl GET /api/v1/users "$F" | jq .code)" == 403 && "$(cl POST /api/v1/users "$F" '{"name": "x"}' | jq .code)" == 403 ]] && ok "people: admins only" || bad "family manages users"
 grep -q "user added  nonna (family), device phone" < <(gw audit 300) && ok "people: in the audit log" || bad "users audit"
+echo "== history (the app's charts)"
+mkdir -p "$T/proc/net"
+echo "2.00 1.50 1.00 3/400 12345" >"$T/proc/loadavg"
+printf 'MemTotal:       8000000 kB\nMemFree:         500000 kB\nMemAvailable:   2000000 kB\n' >"$T/proc/meminfo"
+nd() { printf 'Inter-|   Receive                            |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n    lo: 999999 1 0 0 0 0 0 0 999999 1 0 0 0 0 0 0\n  eth0: %s 10 0 0 0 0 0 0 %s 10 0 0 0 0 0 0\ndocker0: 777777 1 0 0 0 0 0 0 777777 1 0 0 0 0 0 0\n' "$1" "$2" >"$T/proc/net/dev"; }
+nd 1000000 500000
+"$PY" - "$HERE/gateway/sf-gateway" <<'EOS' >"$T/hist.out"
+import importlib.machinery, importlib.util, sys, time
+loader = importlib.machinery.SourceFileLoader("sfgw", sys.argv[1]); spec = importlib.util.spec_from_loader("sfgw", loader)
+g = importlib.util.module_from_spec(spec); loader.exec_module(g)
+now = int(time.time()) - 600
+g.history_sample(now)
+nd = open(g.CFG["proc"] + "/net/dev").read().replace("1000000 10", "1300000 10").replace("500000 10", "560000 10")
+open(g.CFG["proc"] + "/net/dev", "w").write(nd)
+s = g.history_sample(now + 300)
+print(round(s["cpu"]), round(s["mem"]), int(s["rx"]), int(s["tx"]))
+EOS
+cores="$("$PY" -c 'import os; print(os.cpu_count())')"
+[[ "$(cat "$T/hist.out")" == "$(( 200 / cores )) 75 1000 200" ]] && ok "history: CPU from the load and the cores, memory used, network per second (loopback and Docker left out)" || bad "sample: $(cat "$T/hist.out") (cores $cores)"
+r="$(cl GET "/api/v1/history?hours=24" "$A")"
+jq -e '.code == 200 and (.body.points | length) == 2 and .body.points[1].rx == 1000 and .body.points[0].rx == null and (.body.points[0] | has("cpu_max"))' <<<"$r" >/dev/null \
+  && ok "history: the last day's samples (the first one has no traffic rate yet)" || bad "history: $r"
+[[ "$(cl GET "/api/v1/history?hours=5" "$A" | jq .code)" == 400 && "$(cl GET /api/v1/history "$F" | jq .code)" == 403 ]] && ok "history: 6, 24, 168 or 720 hours; admins only" || bad "history checks"
 echo "== SSH from the app"
 mkdir -p "$T/home/.ssh" "$T/sshetc"
 echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB me@laptop" >"$T/home/.ssh/authorized_keys"

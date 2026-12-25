@@ -1745,6 +1745,28 @@
      }
     }
    }
+  },
+  "/api/v1/history": {
+   "get": {
+    "summary": "The server's history (?hours=6|24|168|720): CPU (load per core, %, with the peak), memory and disk used (%), network bytes per second, sampled every 5 minutes, 30 days kept, averaged into at most 288 points (admin accounts only)",
+    "tags": [
+     "status"
+    ],
+    "responses": {
+     "200": {
+      "description": "{hours, every, points: [{at, cpu, cpu_max, mem, disk, rx, tx}]}"
+     },
+     "400": {
+      "description": "hours is not one of those"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
   }
  }
 }
