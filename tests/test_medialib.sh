@@ -123,6 +123,10 @@ grep -q "DirectoryNotEmpty=$T/lib2/.medialib/inbox" "$R/etc/systemd/system/media
   && grep -q "enable --now --quiet medialib-ingest.path medialib-scan.timer medialib-sync.timer medialib-api.service" "$T/calls.log" && ok "inbox watcher, hourly scan, wanted-list sync and API enabled" || bad "units"
 grep -q "start --no-block medialib-scan.service" "$T/calls.log" && ok "first full scan started in the background" || bad "no first scan"
 grep -qx "$T/appdata2/medialib" "$T/reg/medialib.paths" && ok "catalog registered with the backups" || bad "backup registry"
+: >"$T/calls.log"; run_module >/dev/null 2>&1
+! grep -q "restart medialib-api" "$T/calls.log" && ok "nothing changed: the API keeps running" || bad "API restarted for nothing"
+echo "# older code" >>"$R/usr/local/lib/medialib/catalog.py"; : >"$T/calls.log"; run_module >/dev/null 2>&1
+grep -q "restart medialib-api.service" "$T/calls.log" && ok "new code: the API restarts (it keeps the old code in memory otherwise)" || bad "API not restarted after a code change: $(cat "$T/calls.log")"
 # the hook, with the container's /data pointing at this library
 sed "s|/data/|$T/lib2/|" "$T/appdata2/medialib/hook.sh" >"$T/hook-local.sh"
 env -i PATH="$PATH" sonarr_eventtype=Download sonarr_episodefile_path=/data/tv/x.mkv radarr_unrelated=1 OTHER=secret sh "$T/hook-local.sh"

@@ -587,16 +587,17 @@ class Api(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """POST /api/wanted (or /api/titles) {"query", "kind", "year", "artist", "status": "wanted"|"known"};
+        /api/import {"text": a watchlist export, "status": "wanted"|"known"};
         /api/titles/<id> {"status": "wanted"|"known"}; /api/titles/<id>/forget; /api/franchise {"items": [...]}"""
         path = urlparse(self.path).path
-        if path not in ("/api/wanted", "/api/titles", "/api/franchise") and not re.fullmatch(r"/api/titles/\d+(/forget)?", path):
+        if path not in ("/api/wanted", "/api/titles", "/api/franchise", "/api/import") and not re.fullmatch(r"/api/titles/\d+(/forget)?", path):
             return self.send_json({"error": "not found"}, 404)
         # a browser page elsewhere must not be able to add downloads: JSON only, no cross-site form posts
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
             return self.send_json({"error": "send JSON (Content-Type: application/json)"}, 415)
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            d = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
+            d = json.loads(self.rfile.read(min(n, 2 << 20 if path == "/api/import" else 65536)) or b"{}")
             c = db()
             try:
                 m = re.fullmatch(r"/api/titles/(\d+)(/forget)?", path)
@@ -608,6 +609,8 @@ class Api(BaseHTTPRequestHandler):
                     row = catalog.set_status(c, m.group(1), d.get("status"))
                     return self.send_json({"title": row, "sync": sync(c)})
                 by = str(d.get("by") or "")[:32] or None   # who asked (the app's gateway passes the signed-in user)
+                if path == "/api/import":   # a watchlist from elsewhere: {"text", "status": "wanted"|"known", "kind"?}
+                    return self.send_json(catalog.import_list(c, str(d.get("text") or ""), d.get("status") or "wanted", d.get("kind"), by), 201)
                 if path == "/api/franchise":
                     ids = catalog.want_many(c, d.get("items") or [])
                     if by:

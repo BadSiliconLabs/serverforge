@@ -780,6 +780,89 @@ def franchise(c, name, source=None):
     return {"name": chosen, "source": source, "alternatives": alts, "items": annotate(c, items)}
 
 
+IMPORT_MAX = 1000
+
+
+def parse_list(text):
+    """a watchlist from elsewhere: [{query, year, kind}]. Understands IMDb list exports (CSV with Const,
+    Title, Year, Title Type), Letterboxd exports (Date,Name,Year,Letterboxd URI), Trakt exports (JSON:
+    [{"movie"|"show": {"title", "year", "ids": {"tmdb"}}}]) and plain lines ("Title (Year)", "Title")."""
+    import csv
+    import io
+    text = (text or "").lstrip("\ufeff").strip()
+    if not text:
+        return []
+    out = []
+    if text[:1] in "[{":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            data = data.get("items") or data.get("list") or []
+        if isinstance(data, list):
+            for it in data:
+                if not isinstance(it, dict):
+                    continue
+                kind = "show" if "show" in it else "movie"
+                m = it.get(kind) if isinstance(it.get(kind), dict) else it
+                tmdb = str(((m.get("ids") or {}).get("tmdb")) or "")
+                q = f"tmdb:{tmdb}" if tmdb.isdigit() else (m.get("title") or "").strip()
+                if q:
+                    out.append({"query": q, "year": m.get("year") if isinstance(m.get("year"), int) else None, "kind": kind, "title": m.get("title")})
+            return out[:IMPORT_MAX]
+    first = text.splitlines()[0]
+    if "," in first and any(h in first for h in ("Const", "Letterboxd URI", "Name,Year", "Title,")):
+        for r in csv.DictReader(io.StringIO(text)):
+            title = (r.get("Title") or r.get("Name") or r.get("Original Title") or "").strip()
+            if not title:
+                continue
+            y = (r.get("Year") or "").strip()
+            tt = (r.get("Title Type") or r.get("Type") or "").lower()
+            kind = "show" if tt.startswith("tv") and tt not in ("tvmovie", "tv movie", "tvspecial", "tv special") else "movie"
+            out.append({"query": title, "year": int(y) if y.isdigit() else None, "kind": kind, "title": title})
+        return out[:IMPORT_MAX]
+    for line in text.splitlines():
+        line = line.strip().lstrip("-*•").strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.fullmatch(r"(.+?)\s*\((\d{4})\)\s*", line)
+        title, year = (m.group(1), int(m.group(2))) if m else (line, None)
+        out.append({"query": title[:200], "year": year, "kind": "movie", "title": title[:200]})
+    return out[:IMPORT_MAX]
+
+
+def import_list(c, text, status="wanted", kind=None, by=None):
+    """a watchlist into the catalog: wanted (handed over by the next sync) or known (looked up now).
+    Nothing is listed twice. {"listed": n, "already": n, "failed": [...]}"""
+    if status not in ("wanted", "known"):
+        raise ValueError("status: wanted or known")
+    rows = parse_list(text)
+    if not rows:
+        raise ValueError("no titles found: an IMDb or Letterboxd CSV export, a Trakt JSON export, or one title per line")
+    before = c.execute("SELECT COUNT(*) FROM wanted").fetchone()[0]
+    failed = []
+    for r in rows:
+        k = kind or r["kind"]
+        try:
+            if status == "known":
+                wid, cands = know(c, r["query"], k, r["year"])
+                if not wid:
+                    failed.append(f"{r['title'] or r['query']}{' (' + str(r['year']) + ')' if r['year'] else ''}: "
+                                  + ("which one? " + "; ".join(describe(x) for x in cands or []) if cands else "not found"))
+                    continue
+            else:
+                wid = want(c, r["query"], k, r["year"])
+            if by:
+                c.execute("UPDATE wanted SET requested_by = COALESCE(requested_by, ?) WHERE id = ?", (by, wid))
+        except (ValueError, OSError) as e:
+            failed.append(f"{r['title'] or r['query']}: {e}")
+    c.commit()
+    listed = c.execute("SELECT COUNT(*) FROM wanted").fetchone()[0] - before
+    return {"read": len(rows), "listed": listed, "already": len(rows) - listed - len(failed), "failed": failed[:50],
+            "next": "handed over at the next sync" if status == "wanted" else None}
+
+
 def want_many(c, items):
     """several titles at once (franchise, related): by id, so there is nothing to guess"""
     ids = []
@@ -982,6 +1065,25 @@ def cmd_collections(args):
     return 0
 
 
-COMMANDS = {"want": cmd_want, "know": cmd_know, "wanted": cmd_wanted, "titles": cmd_wanted, "unwant": cmd_unwant,
+def cmd_import(args):
+    """medialib import FILE|- [--known] [--kind movie|show]"""
+    src = next((x for x in args if not x.startswith("--") and x != opt(args, "--kind")), None)
+    if not src:
+        print("usage: medialib import FILE|- [--known] [--kind movie|show]   (IMDb/Letterboxd CSV, Trakt JSON, or one title per line)", file=sys.stderr)
+        return 2
+    text = sys.stdin.read() if src == "-" else open(src, encoding="utf-8-sig", errors="replace").read()
+    c = db()
+    try:
+        r = import_list(c, text, "known" if "--known" in args else "wanted", opt(args, "--kind"))
+    except ValueError as e:
+        print(f"medialib: {e}", file=sys.stderr)
+        return 1
+    print(f"{r['read']} read, {r['listed']} added, {r['already']} already listed" + (f", {len(r['failed'])} not added:" if r["failed"] else ""))
+    for f in r["failed"]:
+        print("  " + f)
+    return 0
+
+
+COMMANDS = {"import": cmd_import, "want": cmd_want, "know": cmd_know, "wanted": cmd_wanted, "titles": cmd_wanted, "unwant": cmd_unwant,
             "forget": cmd_unwant, "sync": cmd_sync, "lookup": cmd_lookup, "related": cmd_related,
             "franchise": cmd_franchise, "collections": cmd_collections}

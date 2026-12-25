@@ -18,6 +18,7 @@ The media catalog (medialib, when installed): what you have, want and know about
   media_want(query, kind?, year?, artist?) / media_want_many(items)   request downloads
   media_know(query, ...)               record a title without downloading it
   media_set_status(entry, status)      wanted <-> known
+  media_import(text, status?)          a whole watchlist (IMDb/Letterboxd CSV, Trakt JSON, one title per line)
 Downloads use bandwidth and disk: tell the user exactly which titles will be requested first.
 
 The services' plugins (the plugins module: Jellyfin, Navidrome, Nextcloud, CrowdSec, qBittorrent):
@@ -198,6 +199,12 @@ MEDIA_TOOLS = {
         "inputSchema": {"type": "object", "required": ["name"], "additionalProperties": False, "properties": {
             "name": {"type": "string"}, "source": {"type": "string", "description": "e.g. keyword:180547, from a previous answer's alternatives"}}},
         "run": media_tool(lambda a: medialib("GET", "/api/franchise", {"q": a["name"], **({"source": a["source"]} if a.get("source") else {})})),
+    },
+    "media_import": {
+        "description": "Put a whole watchlist on the list: an IMDb or Letterboxd CSV export, a Trakt JSON export, or one title per line ('Title (Year)'). status=wanted downloads them (tell the user how many titles first), status=known only records them. Nothing is listed twice.",
+        "inputSchema": {"type": "object", "required": ["text"], "additionalProperties": False, "properties": {
+            "text": {"type": "string"}, "status": {"type": "string", "enum": ["wanted", "known"]}}},
+        "run": media_tool(lambda a: medialib("POST", "/api/import", body={"text": a["text"], "status": a.get("status", "wanted")})),
     },
     "media_want": {
         "description": "Request a download (through Jellyseerr when installed, else Radarr/Sonarr/Lidarr). Use an id from media_search (tmdb:ID, tvdb:ID, an album's MusicBrainz id) when you have one; a plain title is only taken when unambiguous. Confirm the title with the user first.",

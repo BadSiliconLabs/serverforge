@@ -326,7 +326,7 @@ class Api(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def body(self):
+    def body(self, limit=65536):
         if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
             raise ValueError("JSON only")
         if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
@@ -336,13 +336,13 @@ class Api(BaseHTTPRequestHandler):
                 if size == 0:
                     self.rfile.readline(64)
                     break
-                if len(raw) + size > 65536:
+                if len(raw) + size > limit:
                     raise ValueError("request too large")
                 raw += self.rfile.read(size)
                 self.rfile.readline(64)
         else:
             n = int(self.headers.get("Content-Length") or 0)
-            if n < 0 or n > 65536:
+            if n < 0 or n > limit:
                 raise ValueError("request too large")
             raw = self.rfile.read(n)
         d = json.loads(raw or b"{}")
@@ -466,16 +466,16 @@ class Api(BaseHTTPRequestHandler):
             devs = [dict(r) for r in c.execute("SELECT name, created, last_seen, revoked FROM devices WHERE user = ? ORDER BY name", (me["user"],))]
             return self.send(200, {"user": me["user"], "role": me["role"], "device": devname, "devices": devs, "server": {"id": server_id(c), "name": CFG["server_name"]}})
         # media: everyone (the catalog is the family's), through medialib's own API
-        mm = re.fullmatch(r"/api/v1/media/(lookup|titles|related|franchise|items|stats|titles/\d+|titles/\d+/forget)", p)
+        mm = re.fullmatch(r"/api/v1/media/(lookup|titles|related|franchise|items|stats|import|titles/\d+|titles/\d+/forget)", p)
         if mm:
             sub = mm.group(1)
             if m == "GET" and sub in ("lookup", "titles", "related", "franchise", "items", "stats"):
                 code, data, _ = http_json(CFG["medialib_url"] + "/api/" + sub + ("?" + urllib.parse.urlencode(q) if q else ""))
                 return self.send(code, data)
-            if m == "POST" and sub in ("titles", "franchise") or re.fullmatch(r"titles/\d+(/forget)?", sub) and m == "POST":
-                d = self.body()
-                d = {k: v for k, v in d.items() if k in ("query", "kind", "year", "artist", "status", "items")}
-                if sub in ("titles", "franchise"):
+            if m == "POST" and sub in ("titles", "franchise", "import") or re.fullmatch(r"titles/\d+(/forget)?", sub) and m == "POST":
+                d = self.body(limit=2 << 20 if sub == "import" else 65536)
+                d = {k: v for k, v in d.items() if k in ("query", "kind", "year", "artist", "status", "items", "text")}
+                if sub in ("titles", "franchise", "import"):
                     d["by"] = me["user"]
                 code, data, _ = http_json(CFG["medialib_url"] + "/api/" + sub, "POST", d)
                 audit(c, me["user"], devname, self.ip(), "media " + sub, json.dumps(d)[:300])

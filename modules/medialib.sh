@@ -37,9 +37,12 @@ module_medialib() {
   is_true "$MEDIALIB_PROBE" && pkgs+=(ffmpeg)
   pkg_install "${pkgs[@]}" || warn "could not install ${pkgs[*]}"
 
+  local code_changed=0   # the API server keeps the old code in memory until it restarts
   write_file "$R/usr/local/bin/medialib" 0755 <"$FORGE_DIR/medialib/medialib"
+  [[ "$FILE_CHANGED" -eq 1 ]] && code_changed=1
   run install -d -m 0755 "$R/usr/local/lib/medialib"
   write_file "$R/usr/local/lib/medialib/catalog.py" 0644 <"$FORGE_DIR/medialib/catalog.py"
+  [[ "$FILE_CHANGED" -eq 1 ]] && code_changed=1
   # root-only: it can hold your TMDB key
   write_file "$etc/medialib.env" 0600 <<EOF
 # managed by serverforge (medialib): rewritten on every run
@@ -56,6 +59,7 @@ MEDIALIB_NOTIFY=$MEDIALIB_NOTIFY
 MEDIALIB_QUALITY=$(printf '%q' "$MEDIALIB_QUALITY")
 MEDIALIB_UNAVAILABLE_DAYS=$MEDIALIB_UNAVAILABLE_DAYS
 EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && code_changed=1   # the API reads its settings at start
 
   # the inbox: written by the *arr apps (they run as the media user), read by root
   local uid gid
@@ -78,7 +82,7 @@ exit 0
 EOF
 
   # ---- systemd: apply events as they arrive, rescan hourly, serve the API
-  local changed=0
+  local changed=$code_changed
   write_file "$sd/medialib-ingest.service" 0644 <<EOF
 # managed by serverforge (medialib)
 [Unit]

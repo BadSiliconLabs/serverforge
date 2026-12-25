@@ -30,7 +30,7 @@ iserr() { jq -r "select(.id == $1) | .result.isError" <<<"$2"; }
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 [[ "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$out")" == serverforge && "$(jq -r 'select(.id == 1) | .result.capabilities | has("tools")' <<<"$out")" == true ]] && ok "initialize: server info, tools capability" || bad "initialize: $out"
 [[ "$(wc -l <<<"$out")" -eq 2 ]] && ok "no answer to the notification" || bad "answered a notification"
-[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,drift,dry_run,list_modules,media_franchise,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,plugins_change,plugins_inspect,plugins_list,plugins_preview,status" ]] && ok "six setup tools, eight for the media catalog, four for plugins" || bad "tools: $out"
+[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,drift,dry_run,list_modules,media_franchise,media_import,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,plugins_change,plugins_inspect,plugins_list,plugins_preview,status" ]] && ok "six setup tools, nine for the media catalog, four for plugins" || bad "tools: $out"
 
 C="$T/config.env"
 out="$(mcp "$(call 3 apply "{\"config\":\"$C\",\"approval_token\":\"made-up\"}")")"

@@ -12,6 +12,11 @@
   every run and backed up). Managed remotely from the app and the gateway API (`/api/v1/plugins`): what
   you install or set there is recorded in those files, so a rebuilt server gets it back. A run installs
   and configures; it never removes a plugin.
+- Fixed: medialib's API kept serving the old code after an update (it restarted only when its
+  systemd units changed); it now restarts when its code or settings change.
+- Import a watchlist into the catalog: an IMDb or Letterboxd CSV export, a Trakt JSON export, or one
+  title per line ("Title (Year)"), as wanted (handed over at the next sync) or known. `medialib import
+  FILE [--known]`, `POST /api/import`, the app (My list > Import), MCP `media_import`. Nothing is listed twice.
 - Dashboard and app: "Upcoming" in My list, the titles on your list that are not out yet, soonest first,
   with their release dates.
 - The catalog sends a message when a title on the wanted list arrives ("Dune (2021) is in the library

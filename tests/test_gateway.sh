@@ -205,6 +205,8 @@ echo "# edited by hand" >>"$T/config.env"
 [[ "$(cl POST /api/v1/plan "$A" '{"set":{"BROKEN":"x"}}' | jq .code)" == 409 ]] && ok "a failing dry run: no approval token" || bad "broken plan approved"
 [[ "$(cl POST /api/v1/plan "$A" '{"set":{"BAD KEY":"x"}}' | jq .code)" == 400 ]] && ok "bad setting names refused" || bad "bad key"
 
+cl POST /api/v1/media/import "$F" '{"text":"Heat (1995)\nArrival (2016)","status":"wanted","evil":1}' >/dev/null
+grep -qF 'POST /api/import {"text": "Heat (1995)\nArrival (2016)", "status": "wanted", "by": "maria"}' "$T/fake.log" && ok "media import: the list and who asked, nothing else" || bad "media import: $(grep import "$T/fake.log")"
 echo "== plugins"
 [[ "$(cl GET /api/v1/plugins "$A" | jq -r '.body[0].service')" == jellyfin && "$(cl GET /api/v1/plugins "$F" | jq .code)" == 403 ]] && ok "plugins: admins only" || bad "plugins services"
 cl POST /api/v1/plugins/jellyfin/install "$A" '{"id":"Fanart","version":"15.0.0.0"}' >/dev/null

@@ -414,7 +414,7 @@
     ]
    },
    "post": {
-    "summary": "Add titles (what = titles: {query, kind, year, artist, status}) or a franchise's picks (what = franchise: {items}); recorded as requested by this user",
+    "summary": "Add titles (what = titles: {query, kind, year, artist, status}), a franchise's picks (what = franchise: {items}), or a whole watchlist (what = import: {text: an IMDb/Letterboxd CSV, a Trakt JSON export or one title per line, status: wanted|known}); recorded as requested by this user",
     "tags": [
      "media"
     ],
@@ -450,6 +450,9 @@
          },
          "items": {
           "type": "array"
+         },
+         "text": {
+          "type": "string"
          }
         }
        }

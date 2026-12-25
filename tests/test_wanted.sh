@@ -76,4 +76,27 @@ jq -e '.wanted.status == "added" and .wanted.tmdb == "693134"' <<<"$r" >/dev/nul
 code="$(curl -s -o /dev/null -w '%{http_code}' -d 'query=Evil' "http://127.0.0.1:$PORT/api/wanted")"
 [[ "$code" == 415 ]] && ok "a form post (what another web page could send) is refused" || bad "form post: $code"
 [[ "$(curl -s "http://127.0.0.1:$PORT/api/wanted" | jq 'length')" -ge 4 ]] && ok "GET /api/wanted lists it" || bad "api list"
+
+echo "== importing a watchlist"
+parsed="$(python3 - "$HERE/medialib" <<'EOP'
+import json, sys
+sys.path.insert(0, sys.argv[1]); import catalog
+imdb = "Const,Your Rating,Date Rated,Title,URL,Title Type,IMDb Rating,Runtime (mins),Year\ntt1160419,,,Dune,https://x,movie,8,155,2021\ntt11280740,,,Severance,https://x,tvSeries,8.7,55,2022\n"
+lbx = "\ufeffDate,Name,Year,Letterboxd URI\n2024-01-02,Past Lives,2023,https://boxd.it/x\n"
+trakt = json.dumps([{"type": "movie", "movie": {"title": "Arrival", "year": 2016, "ids": {"tmdb": 329865}}}, {"type": "show", "show": {"title": "Dark", "year": 2017, "ids": {"tmdb": 70523}}}])
+plain = "# my list\nBlade Runner 2049 (2017)\n- Heat\n\n"
+out = [[(r["query"], r["year"], r["kind"]) for r in catalog.parse_list(t)] for t in (imdb, lbx, trakt, plain)]
+print(json.dumps(out))
+EOP
+)"
+[[ "$parsed" == '[[["Dune", 2021, "movie"], ["Severance", 2022, "show"]], [["Past Lives", 2023, "movie"]], [["tmdb:329865", 2016, "movie"], ["tmdb:70523", 2017, "show"]], [["Blade Runner 2049", 2017, "movie"], ["Heat", null, "movie"]]]' ]] \
+  && ok "lists read: IMDb CSV (shows by Title Type), Letterboxd CSV, Trakt JSON (by TMDB id), plain lines" || bad "parse_list: $parsed"
+printf 'Blade Runner 2049 (2017)\nHeat (1995)\n' >"$T/list.txt"
+o1="$(python3 "$ML" import "$T/list.txt")"; o2="$(python3 "$ML" import "$T/list.txt")"
+[[ "$o1" == "2 read, 2 added, 0 already listed" && "$o2" == "2 read, 0 added, 2 already listed" ]] \
+  && [[ "$(python3 "$ML" wanted --json | jq -r '[.[] | select(.query == "Heat") | .status] | join(",")')" == pending ]] && ok "medialib import: on the list (handed over at the next sync), never twice" || bad "import cli: $o1 / $o2"
+r="$(curl -s -H 'Content-Type: application/json' -d '{"text":"Arrival (2016)","by":"maria"}' "http://127.0.0.1:$PORT/api/import")"
+[[ "$(jq -r '"\(.read) \(.listed)"' <<<"$r")" == "1 1" && "$(python3 "$ML" wanted --json | jq -r '.[] | select(.query == "Arrival") | .requested_by')" == maria ]] && ok "POST /api/import: who asked recorded" || bad "api import: $r"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"text":"   "}' "http://127.0.0.1:$PORT/api/import")" == 400 ]] && ok "an empty list: 400, says what it reads" || bad "empty import"
+
 [[ $fail -eq 0 ]] && echo "WANTED TESTS PASSED" || { echo "WANTED TESTS FAILED"; exit 1; }

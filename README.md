@@ -482,6 +482,8 @@ $ medialib export --csv library.csv
   sudo medialib related "Dune"                   # the film series, in order, with what you have
   sudo medialib franchise MCU                    # every MCU film and show, have it / wanted / known
   sudo medialib franchise MCU --source keyword:180547 --want missing   # ... and get the rest
+  sudo medialib import watchlist.csv             # an IMDb/Letterboxd CSV, a Trakt JSON export, or one title per line
+  sudo medialib import mylist.txt --known        # ... recorded, not downloaded
   ```
 
   - **With Jellyseerr** (installed with the media stack): every request made there lands on the list
