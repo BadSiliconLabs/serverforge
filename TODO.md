@@ -62,7 +62,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
       (Docker bypasses ufw), so it survives address changes.
 - [x] Multi-uplink return routing: replies leave through the connection the request came in on
       (connmark + `ip rule fwmark` + a routing table per link).
-- [ ] Per-app egress through a host connection (`MEDIA_ROUTES="sonarr=link:wan"`), next to `app=<tunnel>`.
+- [x] Per-app egress through a host connection (`MEDIA_ROUTES="sonarr=link:wan"`), next to `app=<tunnel>`.
 - [x] A `connections` view: links, addresses, which apps listen and route where (`sf-links status`).
 - [x] The connections view in the dashboard.
 - [x] VPN port forwarding (ProtonVPN/PIA via gluetun) kept in sync with qBittorrent's listening port.

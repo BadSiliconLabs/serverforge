@@ -77,6 +77,23 @@ SF_LINKS_ENV="$T/links.env" "$HERE/links/sf-links" status >"$T/status"
 grep -qE '^lan +wlan0 +address 192.168.1.20/24 +gateway 192.168.1.1 +table 201, mark 1' "$T/status" && grep -q "replies on wan leave via: 1.1.1.1 via 203.0.113.1 dev eth0 table 202" "$T/status" \
   && grep -qE '^jellyfin +port 8096 +reachable on: lan,wan' "$T/status" && ok "status: links, reply routes, exposed apps" || bad "status: $(cat "$T/status")"
 
+echo "== apps sent out through a link (EGRESS)"
+printf 'EGRESS="sonarr=media-sonarr-1:wan qbittorrent=media-qbittorrent-1:lan gone=media-gone-1:wan bad=media-x-1:nowhere"\n' >"$T/egress.env"
+cat >"$T/bin/fdocker" <<'EOS'
+#!/bin/sh
+case "$*" in *media-sonarr-1*) echo "172.20.0.5 " ;; *media-qbittorrent-1*) echo "172.20.0.7 10.66.0.2 " ;; *) exit 1 ;; esac
+EOS
+chmod +x "$T/bin/fdocker"
+SF_LINKS_ENV="$T/links.env" SF_LINKS_EGRESS="$T/egress.env" SF_LINKS_DOCKER="$T/bin/fdocker" SF_LINKS_DRY=1 "$HERE/links/sf-links" apply >"$T/cmds4" 2>&1
+grep -qx "iptables -t mangle -A SF-LINKS -s 172.20.0.5 -m conntrack --ctstate NEW -m connmark --mark 0/0xff -j CONNMARK --set-xmark 2/0xff" "$T/cmds4" \
+  && ok "Sonarr's new connections get the wan link's mark (its container's address, looked up)" || bad "egress mark: $(grep 172.20 "$T/cmds4")"
+grep -q -- "-s 172.20.0.7 .* --set-xmark 1/0xff" "$T/cmds4" && grep -q -- "-s 10.66.0.2 .* --set-xmark 1/0xff" "$T/cmds4" && ok "every address of a container (several networks)" || bad "multi-network container"
+e="$(grep -n -- '-s 172.20.0.5' "$T/cmds4" | cut -d: -f1)"; r="$(grep -n 'SF-LINKS -j CONNMARK --restore-mark' "$T/cmds4" | cut -d: -f1)"
+[[ -n "$e" && -n "$r" && "$e" -lt "$r" ]] && ok "(marked before the mark is restored, so the routing sees it)" || bad "egress order"
+! grep -q "media-gone" "$T/cmds4" && grep -q "bad: unknown link 'nowhere'" "$T/cmds4" && ok "a stopped container adds nothing; an unknown link is reported" || bad "egress edge cases"
+SF_LINKS_ENV="$T/links.env" SF_LINKS_EGRESS="$T/egress.env" SF_LINKS_DOCKER="$T/bin/fdocker" "$HERE/links/sf-links" status >"$T/status2"
+grep -qE '^sonarr +goes out through: wan \(container media-sonarr-1: 172.20.0.5\)' "$T/status2" && ok "status: which app goes out where" || bad "egress status: $(cat "$T/status2")"
+
 echo "== down"
 SF_LINKS_ENV="$T/links.env" SF_LINKS_DRY=1 "$HERE/links/sf-links" down >"$T/cmds3" 2>&1
 grep -qx "ip route flush table 201" "$T/cmds3" && grep -qx "iptables -t mangle -D PREROUTING -j SF-LINKS" "$T/cmds3" && grep -qx "iptables -D DOCKER-USER -j SF-EXPOSE" "$T/cmds3" \

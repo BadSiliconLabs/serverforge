@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- Per-app egress through a connection: `MEDIA_ROUTES="sonarr=link:wan"` sends an app's own connections out
+  through one of `NET_LINKS` (next to `app=<tunnel>` for a VPN). sf-links looks the container's addresses
+  up every round (they change when it restarts) and marks its new connections for that link's routing
+  table; traffic to the LAN and the other containers keeps its usual way. `sf-links status` shows it.
 - NVIDIA GPUs (`GPU_NVIDIA`: auto when there is no Intel/AMD GPU, yes, no; or `GPU_DEVICE` naming the
   card): the driver (Debian: `nvidia-driver` from contrib/non-free, with a clear message when those are
   not enabled; Ubuntu: `ubuntu-drivers`), NVIDIA's container toolkit from its signed repository (Docker

@@ -11,6 +11,8 @@
 #   - JELLYFIN_DOMAIN publishes it over HTTPS through Caddy.
 #
 # Routing (where an app's own traffic goes out):
+#   MEDIA_ROUTES="sonarr=link:wan"     sends Sonarr's own connections out through the link "wan" (NET_LINKS,
+#                                      the links module: sf-links marks them for that link's routing table)
 #   MEDIA_ROUTES="qbittorrent=proton"  sends qBittorrent through the tunnel "proton": a gluetun
 #   container (ProtonVPN, Mullvad, PIA, ... or any WireGuard/OpenVPN server of your own) configured by
 #   $TUNNELS_DIR/proton.env. The app shares the tunnel's network: if the tunnel is down, the app has
@@ -115,16 +117,34 @@ module_media() {
   local -A route=()
   local -A tun_ports=() tun_alias=()
   local r app tun tunnels=()
+  local egress="" l
   for r in $MEDIA_ROUTES; do
-    [[ "$r" =~ ^([a-z]+)=([a-z0-9][a-z0-9-]{0,30})$ ]] || die "MEDIA_ROUTES: '$r' is not app=tunnel (e.g. qbittorrent=proton)"
+    [[ "$r" =~ ^([a-z]+)=(link:[a-z][a-z0-9]{0,9}|[a-z0-9][a-z0-9-]{0,30})$ ]] || die "MEDIA_ROUTES: '$r' is not app=tunnel or app=link:NAME (e.g. qbittorrent=proton, sonarr=link:wan)"
     app="${BASH_REMATCH[1]}" tun="${BASH_REMATCH[2]}"
     [[ "$known" == *" $app "* ]] || die "MEDIA_ROUTES: unknown app '$app'"
     _svc_enabled "$app" || die "MEDIA_ROUTES: '$app' is not in MEDIA_SERVICES"
     [[ "$tun" == direct ]] && continue
+    if [[ "$tun" == link:* ]]; then
+      l="${tun#link:}"
+      [[ " ${NET_LINKS:-} " =~ [[:space:]]$l= ]] || die "MEDIA_ROUTES: '$app=link:$l': '$l' is not one of NET_LINKS (the links module names the connections)"
+      [[ ",${SF_CONFIG_MODULES:-${MODULES:-links}}," == *",links,"* ]] || die "MEDIA_ROUTES: '$app=link:$l' needs the links module (add links to MODULES)"
+      egress+="$app=media-$app-1:$l "
+      continue
+    fi
     route[$app]="$tun"
     [[ " ${tunnels[*]} " == *" $tun "* ]] || tunnels+=("$tun")
   done
   if [[ ${#tunnels[@]} -gt 0 ]]; then mapfile -t tunnels < <(printf '%s\n' "${tunnels[@]}" | sort); fi
+  # app=link:NAME: sf-links (the links module) marks those containers' connections for the link's table
+  local egress_env="${LINKS_ROOT:-}/etc/serverforge/links/egress.env"
+  if [[ -n "$egress" || -e "$egress_env" ]]; then
+    run install -d -m 0755 "$(dirname "$egress_env")"
+    write_file "$egress_env" 0644 <<EOF
+# managed by serverforge (media): MEDIA_ROUTES=app=link:NAME, read by sf-links every round
+EGRESS=$(printf '%q' "$(trim "$egress")")
+EOF
+    if [[ "$FILE_CHANGED" -eq 1 ]] && have sf-links && [[ -z "${LINKS_ROOT:-}" ]]; then run sf-links apply >/dev/null || warn "sf-links could not apply the new routes yet"; fi
+  fi
   local missing=()
   for tun in "${tunnels[@]}"; do
     if ! _media_tunnel_ok "$TUNNELS_DIR/$tun.env"; then

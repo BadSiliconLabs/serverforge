@@ -191,4 +191,15 @@ grep -q -- "- /dev/dri:/dev/dri" <<<"$j" && ! grep -q "driver: nvidia" <<<"$j" &
 rm -f "$T/gpu/gpu.json"; run_media GPU_ETC="$T/gpu" MEDIA_DRI="$T/no-dri" >/dev/null 2>&1; j="$(svc jellyfin)"
 ! grep -qE "/dev/dri|nvidia" <<<"$j" && ok "no GPU: nothing mapped (the container would not start)" || bad "no-gpu compose: $j"
 
+echo "== an app out through a link (MEDIA_ROUTES app=link:NAME)"
+set +e; run_media MEDIA_ROUTES="sonarr=link:wan" NET_LINKS="lan=wlan0 wan=eth0" MODULES="links,media" LINKS_ROOT="$T/lr" >"$T/eg1.log" 2>&1; rc=$?; set -e
+[[ $rc -eq 0 ]] && grep -qx "EGRESS=sonarr=media-sonarr-1:wan" "$T/lr/etc/serverforge/links/egress.env" && ! grep -q "network_mode" <<<"$(svc sonarr)" \
+  && ok "Sonarr's container handed to sf-links for the wan link (no tunnel, its own network)" || { bad "egress: rc=$rc"; tail -3 "$T/eg1.log"; }
+set +e; run_media MEDIA_ROUTES="sonarr=link:wifi" NET_LINKS="lan=wlan0 wan=eth0" MODULES="links,media" LINKS_ROOT="$T/lr" >"$T/eg2.log" 2>&1; r1=$?
+run_media MEDIA_ROUTES="sonarr=link:wan" NET_LINKS="lan=wlan0 wan=eth0" MODULES="media" LINKS_ROOT="$T/lr" >"$T/eg3.log" 2>&1; r2=$?; set -e
+[[ $r1 -ne 0 && $r2 -ne 0 ]] && grep -q "'wifi' is not one of NET_LINKS" "$T/eg2.log" && grep -q "needs the links module" "$T/eg3.log" \
+  && ok "refused: a link that is not in NET_LINKS, or without the links module" || bad "egress checks"
+run_media NET_LINKS="lan=wlan0 wan=eth0" MODULES="links,media" LINKS_ROOT="$T/lr" >/dev/null 2>&1
+grep -qx "EGRESS=''" "$T/lr/etc/serverforge/links/egress.env" && ok "taken out of MEDIA_ROUTES: sf-links forgets it" || bad "egress not cleared: $(cat "$T/lr/etc/serverforge/links/egress.env")"
+
 [[ $fail -eq 0 ]] && echo "MEDIA TESTS PASSED" || { echo "MEDIA TESTS FAILED"; exit 1; }

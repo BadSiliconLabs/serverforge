@@ -10,6 +10,9 @@
 # Settings: /etc/serverforge/links/links.env (written by the links module):
 #   LINKS="lan=wlan0 wan=eth0"            name=interface, in order (link n uses table 200+n, mark n)
 #   EXPOSE="jellyfin=8096:lan,wan navidrome=4533:lan"   app=host-port:links (Docker-published ports)
+# and /etc/serverforge/links/egress.env (written by the media module, read again every round):
+#   EGRESS="sonarr=media-sonarr-1:wan"     app=container:link: the container's own new connections
+#                                         leave through that link (its addresses are looked up each round)
 #
 # What it does, per link n:
 #   - routing table 200+n: the link's subnet and its default gateway;
@@ -25,10 +28,23 @@
 set -uo pipefail
 
 ENV_FILE="${SF_LINKS_ENV:-/etc/serverforge/links/links.env}"
-LINKS="" EXPOSE=""
+EGRESS_FILE="${SF_LINKS_EGRESS:-$(dirname "$ENV_FILE")/egress.env}"
+DOCKER="${SF_LINKS_DOCKER:-docker}"
+LINKS="" EXPOSE="" EGRESS=""
 # shellcheck disable=SC1090
 [[ -r "$ENV_FILE" ]] && . "$ENV_FILE"
 TABLE_BASE=200 PREF_FROM=10100 PREF_MARK=10200
+
+load_egress() { EGRESS=""; if [[ -r "$EGRESS_FILE" ]]; then
+  # shellcheck disable=SC1090
+  . "$EGRESS_FILE"; fi; }
+load_egress
+
+# container_ips NAME : the container's IPv4 addresses (none when it is not running)
+container_ips() { "$DOCKER" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$1" 2>/dev/null || true; }
+
+# link_number NAME : n for the link called NAME (empty when there is none)
+link_number() { local n=0 pair; for pair in $LINKS; do n=$((n + 1)); [[ "${pair%%=*}" == "$1" ]] && { echo "$n"; return; }; done; }
 
 x() { if [[ "${SF_LINKS_DRY:-0}" == 1 ]]; then echo "$*"; else "$@"; fi; }
 q() { if [[ "${SF_LINKS_DRY:-0}" == 1 ]]; then echo "$*"; else "$@" 2>/dev/null; fi; }   # allowed to fail
@@ -77,6 +93,17 @@ apply_marks() {
     n=$((n + 1)); dev="${pair#*=}"
     # a new connection arriving on link n is marked n (only if nothing marked it yet)
     x iptables -t mangle -A SF-LINKS -i "$dev" -m conntrack --ctstate NEW -m connmark --mark 0/0xff -j CONNMARK --set-xmark "$n/0xff"
+  done
+  # apps sent out through a link (EGRESS): their containers' own new connections get that link's mark
+  local item app rest ctr l n2 ip
+  for item in $EGRESS; do
+    app="${item%%=*}" rest="${item#*=}" ctr="${rest%%:*}" l="${rest#*:}"
+    n2="$(link_number "$l")"
+    [[ -n "$n2" ]] || { say "$app: unknown link '$l'"; continue; }
+    for ip in $(container_ips "$ctr"); do
+      [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+      x iptables -t mangle -A SF-LINKS -s "$ip" -m conntrack --ctstate NEW -m connmark --mark 0/0xff -j CONNMARK --set-xmark "$n2/0xff"
+    done
   done
   # packets arriving FROM a link are requests: they route normally (to the host or into a container).
   # A link's table has a default route, and it would send them straight back out.
@@ -158,6 +185,10 @@ status() {
     app="${item%%=*}" rest="${item#*=}"
     printf '%-10s port %-6s reachable on: %s\n' "$app" "${rest%%:*}" "${rest#*:}"
   done
+  for item in $EGRESS; do
+    app="${item%%=*}" rest="${item#*=}"
+    printf '%-10s goes out through: %s (container %s: %s)\n' "$app" "${rest#*:}" "${rest%%:*}" "$(container_ips "${rest%%:*}" | xargs || true)"
+  done
 }
 
 # signature : the links as they are now (routing is redone only when this changes)
@@ -176,8 +207,9 @@ watch() {
     if [[ "$sig" != "$last" ]]; then
       apply_routing; last="$sig"; say "links now: $sig"
     fi
-    # firewall rules every round (cheap, no gap): Docker or someone else may have removed them
-    apply_marks; apply_expose
+    # firewall rules every round (cheap, no gap): Docker or someone else may have removed them, and the
+    # apps sent out through a link may have restarted with another address
+    load_egress; apply_marks; apply_expose
     exec 8>&-
     # wait for an address/route change (then let it settle), or a minute
     if timeout 60 ip monitor address route 2>/dev/null | head -n1 >/dev/null; then sleep 3; fi
