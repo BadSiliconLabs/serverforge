@@ -18,6 +18,7 @@ module_plugins() {
   cfg NAVIDROME_PLUGINS ""
   cfg QBIT_SEARCH_PLUGINS ""
   cfg CROWDSEC_HUB ""
+  cfg JELLYFIN_THEME ""
   local R="${PLUGINS_ROOT:-}" etc i py="${PLUGINS_PY:-python3}"
   etc="$R/etc/serverforge/plugins"
   for i in $NAVIDROME_PLUGINS; do
@@ -27,12 +28,19 @@ module_plugins() {
   for i in $QBIT_SEARCH_PLUGINS; do
     [[ "$i" =~ ^https://[^[:space:]]+\.py$ ]] || die "QBIT_SEARCH_PLUGINS: '$i' is not an https:// address of a .py file"
   done
+  [[ -z "$JELLYFIN_THEME" || "$JELLYFIN_THEME" =~ ^(none|[a-z0-9-]+|https://[^[:space:]]+\.css[[:space:]]+[0-9a-f]{64})$ ]] \
+    || die "JELLYFIN_THEME: '$JELLYFIN_THEME' is not none, a theme id (sf-plugins themes jellyfin) or \"https://....css SHA256\""
   for i in $CROWDSEC_HUB; do
     [[ "$i" =~ ^(collections|parsers|scenarios|postoverflows|contexts|appsec-configs|appsec-rules)/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
       || die "CROWDSEC_HUB: '$i' is not TYPE/AUTHOR/NAME (e.g. collections/crowdsecurity/nginx)"
   done
 
   write_file "$R/usr/local/sbin/sf-plugins" 0755 <"$FORGE_DIR/plugins/sf-plugins"
+  # Jellyfin's themes: the catalog (each pinned to its SHA-256) and Forge, serverforge's own
+  [[ -d "$R/usr/local/share/serverforge/jellyfin-themes" ]] || run install -d -m 0755 "$R/usr/local/share/serverforge/jellyfin-themes"
+  for i in catalog.json forge.css; do
+    write_file "$R/usr/local/share/serverforge/jellyfin-themes/$i" 0644 <"$FORGE_DIR/plugins/jellyfin-themes/$i"
+  done
   [[ -d "$etc" ]] || run install -d -m 0700 "$etc"
   write_file "$etc/README" 0644 <<'EOF'
 # managed by serverforge (plugins): this README only. Everything else here is yours and never rewritten.

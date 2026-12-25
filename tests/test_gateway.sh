@@ -290,6 +290,13 @@ r="$(cl POST /api/v1/plugins/jellyfin/install "$A" '{"id":"Bad one"}')"
 [[ "$(jq -r '"\(.code) \(.body.error)"' <<<"$r")" == "409 not in the catalog" ]] && ok "sf-plugins' error comes back as it is" || bad "plugins error: $r"
 grep -q 'plugins install jellyfin.*Bad one failed' < <(gw audit 20) && ok "audit: plugin changes, failures marked" || bad "plugins audit"
 
+cl POST /api/v1/plugins/jellyfin/theme "$A" '{"id":"forge"}' >/dev/null
+grep -qF "theme|jellyfin|forge|--record|" "$T/sfp.log" && grep -q 'jellyfin theme  *forge' < <(gw audit 30) && ok "jellyfin theme: applied and kept for every run, audited" || bad "theme: $(tail -1 "$T/sfp.log")"
+cl POST /api/v1/plugins/jellyfin/theme "$A" '{"id":"https://x.example/t.css","check":true}' >/dev/null
+grep -qF "theme|jellyfin|https://x.example/t.css|--check|" "$T/sfp.log" && ok "a theme from an address: checked first (its SHA-256, what it loads)" || bad "theme check: $(tail -1 "$T/sfp.log")"
+t1="$(cl POST /api/v1/plugins/jellyfin/theme "$A" '{"id":"--record"}' | jq .code)" t2="$(cl POST /api/v1/plugins/jellyfin/theme "$A" '{"id":"http://x/t.css"}' | jq .code)" t3="$(cl POST /api/v1/plugins/jellyfin/theme "$F" '{"id":"forge"}' | jq .code)"
+[[ "$t1 $t2 $t3" == "400 400 403" ]] && ok "theme: only ids, none or https; admins only" || bad "theme refusals: $t1 $t2 $t3"
+
 echo "== containers"
 r="$(cl GET '/api/v1/containers/media-jellyfin-1/logs?lines=3' "$A")"
 [[ "$(jq -r '.body.lines | length' <<<"$r")" == 3 ]] && grep -q 'logs --tail 3 --timestamps media-jellyfin-1' "$T/docker.log" && ok "container logs: the last lines asked for" || bad "container logs: $r"

@@ -1087,6 +1087,26 @@ class Api(BaseHTTPRequestHandler):
 
         if p == "/api/v1/plugins" and m == "GET":
             return self.send(*sfp("services"))
+        mt = re.fullmatch(r"/api/v1/plugins/jellyfin/(themes|theme)", p)
+        if mt:   # Jellyfin's themes: the catalog and the current one (GET), check one or apply it (POST, recorded)
+            if mt.group(1) == "themes" and m == "GET":
+                return self.send(*sfp("themes", "jellyfin"))
+            if mt.group(1) != "theme" or m != "POST":
+                return self.send(405, {"error": "method not allowed"})
+            d = self.body()
+            ident = str(d.get("id") or "")[:500]
+            if not re.fullmatch(r"none|[a-z0-9][a-z0-9-]{0,39}|https://[^\s]+\.css", ident):
+                raise ValueError("id: none, a theme id from the catalog, or an https://....css address")
+            extra = []
+            if d.get("sha256"):
+                if not re.fullmatch(r"[0-9a-f]{64}", str(d["sha256"])):
+                    raise ValueError("sha256: 64 hex digits")
+                extra += ["--sha256", str(d["sha256"])]
+            if d.get("check"):
+                return self.send(*sfp("theme", "jellyfin", ident, *extra, "--check"))
+            code, doc = sfp("theme", "jellyfin", ident, *extra, "--record")
+            audit(c, me["user"], devname, self.ip(), "jellyfin theme", ident[:200] + ("" if code == 200 else " failed"))
+            return self.send(code, doc)
         mm = re.fullmatch(r"/api/v1/plugins/([a-z]+)(?:/(inspect|install|remove|enable|config|restart))?", p)
         if not mm:
             return self.send(404, {"error": "not found"})

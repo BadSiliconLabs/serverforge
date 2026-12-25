@@ -1093,6 +1093,76 @@
     }
    }
   },
+  "/api/v1/plugins/jellyfin/themes": {
+   "get": {
+    "summary": "Jellyfin's themes: the catalog (Forge, serverforge's own; community themes pinned to a release and its SHA-256, with what each loads from outside), the one applied now, whether there is Custom CSS of your own (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "current, your_own_css, kept, themes",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/plugins/jellyfin/theme": {
+   "post": {
+    "summary": "Apply a Jellyfin theme (id from the catalog, none, or an https://....css address with its sha256), kept for every run; with check: true only what it is (SHA-256, what it loads from outside, the imports dropped). Your own Custom CSS stays. Admin accounts only; audited.",
+    "tags": [
+     "plugins"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "id"
+        ],
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "sha256": {
+          "type": "string"
+         },
+         "check": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "theme, changed, name, sha256, dropped, outside (or, with check, the theme's details)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Not an id, none or an https .css address"
+     },
+     "409": {
+      "description": "sf-plugins refused it (the error says why)"
+     }
+    }
+   }
+  },
   "/api/v1/sessions/seerr": {
    "post": {
     "summary": "A Jellyseerr (Seerr) session with the same Jellyfin account as /sessions/jellyfin (Seerr makes the account on the first sign-in, allowed to request)",

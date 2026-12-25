@@ -76,6 +76,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if mm:
             if m == "GET": return self.out(200, S["conf"].get(mm.group(1), {}))
             S["conf"][mm.group(1)] = json.loads(b); return self.out(204, None)
+        if p == "/System/Configuration/branding":
+            if m == "GET": return self.out(200, S.setdefault("brand", {"LoginDisclaimer": "Hello", "CustomCss": ".mine { color: red; }", "SplashscreenEnabled": False}))
+            S["brand"] = json.loads(b); return self.out(204, None)
         if p == "/System/Restart":
             for x in S["plugins"]:
                 if x["Status"] == "Restart": x["Status"] = "Active"
@@ -180,6 +183,36 @@ set +e; sp remove jellyfin AudioDB >"$T/o" ; rc=$?; set -e
 sp remove jellyfin Fanart --record >/dev/null && ! grep -qi fanart "$T/etc/plugins/jellyfin/plugins.list" && ok "remove: gone from the records too" || bad "jf remove"
 set +e; sp install jellyfin "No Such" >"$T/o"; rc=$?; set -e
 [[ $rc -eq 1 && "$(jq -r .error "$T/o")" == *"not in Jellyfin's plugin catalog"* ]] && ok "unknown plugin: a plain error (JSON)" || bad "jf unknown"
+
+echo "== jellyfin themes"
+cat >"$T/brand.py" <<'EOS'
+import json, sys, urllib.request
+r = urllib.request.Request(sys.argv[1] + "/Users/AuthenticateByName", json.dumps({"Username": "jfadmin", "Pw": "jfpw"}).encode(), {"Authorization": "x"})
+tok = json.load(urllib.request.urlopen(r))["AccessToken"]
+print(json.load(urllib.request.urlopen(urllib.request.Request(sys.argv[1] + "/System/Configuration/branding", headers={"Authorization": f'x, Token="{tok}"'})))["CustomCss"])
+EOS
+css() { "$PY" "$T/brand.py" "http://127.0.0.1:$FP"; }
+r="$(sp themes jellyfin)"
+[[ "$(jq -r '[.current, .your_own_css, (.themes | map(.id) | join(","))] | map(tostring) | join(" ")' <<<"$r")" == "null true forge,elegantfin,finimalism" ]] \
+  && [[ "$(jq -r '.themes[] | select(.id == "elegantfin") | .sha256 | length' <<<"$r")" == 64 ]] && ok "themes: the catalog (pinned), none applied, your own CSS seen" || bad "themes: $r"
+r="$(sp theme jellyfin forge --record)"
+c="$(css)"
+[[ "$(jq -r .changed <<<"$r")" == true ]] && grep -q "^/\* serverforge theme: forge " <<<"$c" && grep -q -- "--sf-accent:#ff8a3d" <<<"$c" && [[ "$(tail -1 <<<"$c")" == ".mine { color: red; }" ]] \
+  && grep -qx forge "$T/etc/plugins/jellyfin/theme" && ok "forge applied: its tokens in, your own CSS after it (so yours wins), kept for every run" || bad "apply forge: $r / $c"
+[[ "$(sp theme jellyfin forge | jq -r .changed)" == false && "$(sp themes jellyfin | jq -r .current)" == forge ]] && ok "again: nothing changes; it says which theme is on" || bad "forge twice"
+sp theme jellyfin none >/dev/null; [[ "$(css)" == ".mine { color: red; }" ]] && ok "none: the theme goes, your own CSS stays exactly" || bad "none: $(css)"
+r="$(sp theme jellyfin https://x.example/t.css || true)"; [[ "$(jq -r .error <<<"$r")" == *"--sha256"* ]] && ok "a theme from an address needs its SHA-256" || bad "url without sha: $r"
+r="$(sp theme jellyfin nosuch || true)"; [[ "$(jq -r .error <<<"$r")" == *"no theme"* ]] && ok "an unknown theme: refused, by name" || bad "unknown theme: $r"
+cat >"$T/drop.py" <<'EOS'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("sfp", sys.argv[1]); spec = importlib.util.spec_from_loader("sfp", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+css, dropped = m.drop_imports('@import url("https://cdn.example/x.css");\n@import url(https://fonts.googleapis.com/css2?family=Inter);\n.a{b:c}')
+print(dropped, "fonts kept" if "@import url(https://fonts.googleapis.com" in css else "fonts gone", m.outside_of(css))
+EOS
+r="$("$PY" "$T/drop.py" "$HERE/plugins/sf-plugins")"
+[[ "$r" == "['https://cdn.example/x.css'] fonts kept ['fonts.googleapis.com']" ]] && ok "imports of other style sheets are dropped (they could change); a font's stays and is listed as outside" || bad "drop_imports: $r"
+sp apply >/dev/null; c="$(css)"; grep -q "serverforge theme: forge" <<<"$c" && ok "apply: the recorded theme comes back" || bad "apply theme: $c"
 
 echo "== navidrome"
 set +e; sp install navidrome https://example.org/x.ndp >"$T/o"; rc=$?; set -e

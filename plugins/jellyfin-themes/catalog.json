@@ -1,0 +1,39 @@
+{
+  "_": "Jellyfin themes sf-plugins can apply (sf-plugins themes jellyfin). A theme is CSS that every Jellyfin page loads: each one here is pinned to a release and its SHA-256, and its @import of other style sheets is dropped (they could change at any time); what it still loads from outside is listed in outside. Forge is serverforge's own (forge.css, from design/tokens.json).",
+  "jellyfin": [
+    {
+      "id": "forge",
+      "name": "Forge",
+      "author": "serverforge",
+      "description": "serverforge's look: warm charcoal and the ember accent, as the app and the dashboard.",
+      "homepage": "https://github.com/BadSiliconLabs/serverforge",
+      "license": "AGPL-3.0",
+      "file": "forge.css",
+      "outside": []
+    },
+    {
+      "id": "elegantfin",
+      "name": "ElegantFin",
+      "author": "lscambo13",
+      "description": "A clean dark theme with rounded cards and a frosted header.",
+      "homepage": "https://github.com/lscambo13/ElegantFin",
+      "license": "GPL-2.0",
+      "version": "v26.09.05",
+      "source": "https://raw.githubusercontent.com/lscambo13/ElegantFin/v26.09.05/Theme/ElegantFin-jellyfin-theme-build-latest-minified.css",
+      "sha256": "779aa801b912d21089d488ddf5a426fc8c02970ec953566ceee416e0d8bce643",
+      "outside": ["fonts.googleapis.com and fonts.gstatic.com (the Inter font)"]
+    },
+    {
+      "id": "finimalism",
+      "name": "Finimalism",
+      "author": "tedhinklater",
+      "description": "A minimal, flat theme made for Jellyfin 10.11 (parts may look off on newer versions).",
+      "homepage": "https://github.com/tedhinklater/finimalism",
+      "license": "GPL-3.0",
+      "version": "v10.11",
+      "source": "https://raw.githubusercontent.com/tedhinklater/finimalism/v10.11/finimalism10.11.css",
+      "sha256": "753798a3073a29eef0d64f1d5ead5604a54d95357c58d0973599901d9464bbe7",
+      "outside": ["fonts.googleapis.com (the Sofia Sans font)", "i.ibb.co (small logos for TVDB, TMDB, Trakt)"]
+    }
+  ]
+}

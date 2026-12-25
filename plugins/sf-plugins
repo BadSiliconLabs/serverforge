@@ -11,6 +11,10 @@
     sf-plugins config SERVICE ID [--set] [--record]   show a plugin's settings; --set reads new ones (JSON) on stdin
     sf-plugins restart SERVICE                     some plugins work only after the service restarts
     sf-plugins apply [--config FILE]               what the config and /etc/serverforge/plugins ask for
+    sf-plugins themes jellyfin                     the themes for Jellyfin (catalog: pinned, what each loads from outside)
+    sf-plugins theme jellyfin ID|URL|none [--sha256 HEX] [--check] [--record]
+                                                   apply a theme (Forge, a catalog one, or a URL with its SHA-256), or
+                                                   none; --check only shows what it is. Your own Custom CSS stays.
 
 Services: jellyfin (catalog plugins), navidrome (.ndp plugins), nextcloud (apps), crowdsec (hub
 collections, parsers, scenarios...), qbittorrent (search plugins).
@@ -19,6 +23,7 @@ Your own setups live in /etc/serverforge/plugins/<service>/ and are never rewrit
   plugins.list         one plugin per line, installed by every run (--record adds and removes lines;
                        navidrome: "URL SHA256", qbittorrent: "URL", others: the plugin's id or name)
   config/<id>.json     the plugin's settings, applied by every run (--record writes it)
+  jellyfin/theme       the Jellyfin theme every run keeps (--record writes it; else JELLYFIN_THEME in the config)
 Every answer is one JSON document on stdout; errors: {"error": "..."} and exit code 1.
 """
 import hashlib
@@ -40,6 +45,11 @@ MEDIA_ETC = os.environ.get("SF_MEDIA_ETC", "/etc/serverforge/media")
 DOCKER = os.environ.get("SF_DOCKER", "docker")
 SYSTEMCTL = os.environ.get("SF_SYSTEMCTL", "systemctl")
 MAX_DOWNLOAD = 64 * 1024 * 1024
+THEMES = os.environ.get("SF_THEMES_DIR") or next((d for d in ("/usr/local/share/serverforge/jellyfin-themes",
+                                                               os.path.join(os.path.dirname(os.path.abspath(__file__)), "jellyfin-themes"))
+                                                  if os.path.isfile(os.path.join(d, "catalog.json"))), "")
+THEME_BEGIN = "/* serverforge theme: {} (sf-plugins theme jellyfin none takes it away; your own CSS goes below the end line) */"
+THEME_END = "/* end of serverforge theme */"
 
 
 class Fail(Exception):
@@ -831,13 +841,174 @@ def cmd_apply(args, conf):
                     r["configured"].append(c)
             except Fail as e:
                 r["failed"].append(f"config/{c}.json: {e}")
+    apply_theme(conf, report)
     report["ok"] = not any(v["failed"] for v in report.values() if isinstance(v, dict))
     return report
 
 
+# ---------------------------------------------------------------- Jellyfin themes (its Custom CSS, between markers)
+
+def theme_catalog():
+    try:
+        return json.load(open(os.path.join(THEMES, "catalog.json")))["jellyfin"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Fail("the theme catalog is missing (re-run the plugins module)")
+
+
+def outside_of(css):
+    """the hosts a style sheet still loads from (fonts, images): what you are told before it is applied"""
+    return sorted({h for h in re.findall(r"url\(\s*['\"]?https?://([^/'\")\s]+)", css, re.I)}
+                  | {h for h in re.findall(r"@import\s+(?:url\()?\s*['\"]https?://([^/'\")\s]+)", css, re.I)})
+
+
+def drop_imports(css):
+    """@import of other style sheets goes: once inlined they could change at any time (a font's @import stays)"""
+    dropped = []
+
+    def repl(m):
+        target = m.group(1)
+        if re.search(r"fonts\.googleapis\.com|fonts\.bunny\.net", target):
+            return m.group(0)
+        dropped.append(target)
+        return f"/* serverforge dropped: @import {target[:120].replace('*/', '')} */"
+    return re.sub(r"@import\s+(?:url\()?\s*['\"]?([^'\")\s;]+)['\"]?\s*\)?[^;]*;", repl, css), dropped
+
+
+def theme_css(ident, sha256=None):
+    """(entry, css) for a catalog id or an https URL (with its SHA-256); the file must match its pinned hash"""
+    if ident.startswith("https://"):
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256 or ""):
+            raise Fail("a theme from a URL needs --sha256 (sf-plugins theme jellyfin URL --check shows it)")
+        entry = {"id": "url", "name": ident.rsplit("/", 1)[-1], "source": ident, "sha256": sha256, "author": "", "outside": []}
+    else:
+        entry = next((x for x in theme_catalog() if x["id"] == ident.lower()), None)
+        if not entry:
+            raise Fail(f"no theme {ident!r} (sf-plugins themes jellyfin lists them)")
+    if entry.get("file"):
+        css = open(os.path.join(THEMES, entry["file"]), encoding="utf-8").read()
+    else:
+        path, got = download(entry["source"])
+        try:
+            if os.path.getsize(path) > 2 * 1024 * 1024:
+                raise Fail("larger than 2 MB: not a theme")
+            if entry.get("sha256") and got != entry["sha256"]:
+                raise Fail(f"{entry['name']}: the file is not the one pinned (SHA-256 {got}, wanted {entry['sha256']}): not applied")
+            entry = dict(entry, sha256=got)
+            css = open(path, encoding="utf-8", errors="replace").read()
+        finally:
+            os.unlink(path)
+    css, dropped = drop_imports(css.replace(THEME_END, ""))
+    return dict(entry, dropped=dropped, outside_found=outside_of(css)), css
+
+
+def split_custom(custom):
+    """(the serverforge theme's id or None, its block, the rest: your own CSS)"""
+    m = re.search(r"/\* serverforge theme: ([A-Za-z0-9_.:/-]+) .*?\*/.*?" + re.escape(THEME_END) + r"\n?", custom or "", re.S)
+    if not m:
+        return None, "", custom or ""
+    return m.group(1), m.group(0), (custom[:m.start()] + custom[m.end():]).lstrip("\n")
+
+
+def jf_branding(jf):
+    return jf.api("GET", "/System/Configuration/branding") or {}
+
+
+def cmd_themes(args, conf):
+    if args[0] != "jellyfin":
+        raise Fail("themes: only jellyfin has them")
+    jf = PROVIDERS["jellyfin"]
+    current, own = None, False
+    if jf.available():
+        current, _, rest = split_custom(jf_branding(jf).get("CustomCss"))
+        own = bool(rest.strip())
+    rec = records_theme()
+    return {"current": current, "your_own_css": own, "kept": rec or conf.get("JELLYFIN_THEME") or None,
+            "themes": [{k: v for k, v in x.items() if k != "file"} for x in theme_catalog()]}
+
+
+def records_theme():
+    try:
+        return open(os.path.join(ETC, "jellyfin", "theme")).read().strip() or None
+    except OSError:
+        return None
+
+
+def set_theme(jf, ident, sha256=None):
+    """apply (or, with none, take away) the theme; True when Jellyfin's Custom CSS changed"""
+    b = jf_branding(jf)
+    _, _, rest = split_custom(b.get("CustomCss"))
+    info = {"id": "none"}
+    if ident.lower() == "none":
+        new = rest
+    else:
+        info, css = theme_css(ident, sha256)
+        tag = info["id"] if info["id"] != "url" else "url"
+        new = THEME_BEGIN.format(tag) + "\n" + css.strip() + "\n" + THEME_END + "\n" + rest
+    if new == (b.get("CustomCss") or ""):
+        return False, info
+    jf.api("POST", "/System/Configuration/branding", dict(b, CustomCss=new))
+    return True, info
+
+
+def cmd_theme(args, conf):
+    if args[0] != "jellyfin":
+        raise Fail("theme: only jellyfin has them")
+    ident = args[1]
+    if ident.startswith("-"):
+        raise Fail("theme: a theme id, an https URL or none")
+    sha = opt(args, "--sha256")
+    if "--check" in args:
+        if ident.lower() == "none":
+            return {"id": "none", "name": "Jellyfin's own look"}
+        info, css = _check_url(ident) if ident.startswith("https://") and not sha else theme_css(ident, sha)
+        return dict({k: v for k, v in info.items() if k != "file"}, size=len(css.encode()))
+    jf = PROVIDERS["jellyfin"]
+    if not jf.available():
+        raise Fail("Jellyfin is not running here (or medialink has not set up its admin)")
+    changed, info = set_theme(jf, ident, sha)
+    if "--record" in args:
+        os.makedirs(os.path.join(ETC, "jellyfin"), mode=0o700, exist_ok=True)
+        with open(os.path.join(ETC, "jellyfin", "theme"), "w") as f:
+            f.write((ident if not ident.startswith("https://") else f"{ident} {sha}") + "\n")
+    return {"theme": ident, "changed": changed, "name": info.get("name", "Jellyfin's own look"), "sha256": info.get("sha256"),
+            "dropped": info.get("dropped", []), "outside": info.get("outside_found", []),
+            "note": "reload Jellyfin in the browser (the apps on TVs keep their own look)"}
+
+
+def _check_url(url):
+    """a theme URL before it is applied: its SHA-256 (to pin) and what it loads from outside"""
+    path, got = download(url)
+    try:
+        css = open(path, encoding="utf-8", errors="replace").read()
+    finally:
+        os.unlink(path)
+    css, dropped = drop_imports(css)
+    return {"id": "url", "name": url.rsplit("/", 1)[-1], "source": url, "sha256": got, "dropped": dropped, "outside_found": outside_of(css)}, css
+
+
+def apply_theme(conf, report):
+    """the theme the app recorded (jellyfin/theme) or JELLYFIN_THEME; unset: Jellyfin's Custom CSS is left alone"""
+    want = records_theme() or conf.get("JELLYFIN_THEME", "").strip()
+    if not want:
+        return
+    r = report.setdefault("jellyfin", {"installed": [], "configured": [], "failed": []})
+    jf = PROVIDERS["jellyfin"]
+    if not jf.available():
+        r["failed"].append("theme: Jellyfin is not running here")
+        return
+    ident, _, sha = want.partition(" ")
+    try:
+        changed, _ = set_theme(jf, ident, sha.strip() or None)
+        if changed:
+            r["configured"].append(f"theme {ident if not ident.startswith('https://') else 'from ' + ident}")
+    except Fail as e:
+        r["failed"].append(f"theme {ident}: {e}")
+
+
 COMMANDS = {"services": (cmd_services, 0), "list": (cmd_list, 1), "inspect": (cmd_inspect, 2), "install": (cmd_install, 2),
             "remove": (cmd_remove, 2), "enable": (cmd_enable, 2), "disable": (lambda a, c: cmd_enable(a, c, False), 2),
-            "config": (cmd_config, 2), "restart": (cmd_restart, 1), "apply": (cmd_apply, 0)}
+            "config": (cmd_config, 2), "restart": (cmd_restart, 1), "apply": (cmd_apply, 0),
+            "themes": (cmd_themes, 1), "theme": (cmd_theme, 2)}
 
 
 def main(argv):

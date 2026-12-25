@@ -12,6 +12,14 @@
   and a coloured initial for each app.
 
 ### Added
+- Themes for Jellyfin (plugins module): `sf-plugins themes jellyfin` / `sf-plugins theme jellyfin ID`,
+  `JELLYFIN_THEME`, and from the app (Server > Plugins > Jellyfin theme). Forge is serverforge's own look
+  (from `design/tokens.json`, so Jellyfin matches the app and the dashboard; nothing loaded from outside);
+  ElegantFin and Finimalism are community themes, each pinned to a release and its SHA-256, with what it
+  loads from outside (fonts, images) shown before you apply it; a theme of your own from an https address
+  needs its SHA-256. A theme's `@import` of other style sheets is dropped (they could change at any time).
+  Your own Custom CSS stays, after the theme (so it wins). Jellyfin's own dashboard (settings) keeps its
+  look: Jellyfin 12 does not load Custom CSS there. The TV and phone apps keep their own look.
 - App updates with automatic rollback: `sf-app-update <container>` (installed by the docker module)
   recreates one of serverforge's apps on the newer image the weekly check already downloaded (only
   containers whose compose file says "managed by serverforge"). If it does not come up running (and
