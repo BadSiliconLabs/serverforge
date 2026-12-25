@@ -36,6 +36,8 @@ e.g. `/etc/serverforge/myaddon/addon.env`, rather than having them parse the con
 
 ### addon.json
 
+The panel: tabs of blocks, and the actions they use. `addons/minecraft/addon.json` uses all of it.
+
 ```json
 {
   "name": "myaddon",
@@ -47,30 +49,62 @@ e.g. `/etc/serverforge/myaddon/addon.env`, rather than having them parse the con
   "panel": {
     "status": "status",
     "logs": "logs",
+    "tabs": [
+      {"title": "Overview", "icon": "speed", "blocks": [
+        {"type": "status"},
+        {"type": "actions", "title": "Server", "actions": ["start", "stop"]}
+      ]},
+      {"title": "Users", "icon": "groups", "blocks": [
+        {"type": "list", "title": "Users", "source": "users", "add": "add-user", "item_actions": ["remove-user"], "refresh": 10}
+      ]},
+      {"title": "Console", "icon": "terminal", "blocks": [{"type": "console", "action": "run", "log": "logs"}]},
+      {"title": "Settings", "icon": "settings", "blocks": [
+        {"type": "settings", "note": "Applied by serverforge after you review the change.", "settings": [
+          {"key": "MYADDON_PORT", "label": "Port", "type": "number", "default": "8080", "min": 1024, "max": 65535}
+        ]}
+      ]}
+    ],
     "actions": [
       {"id": "start", "label": "Start", "icon": "play_arrow", "when": ["stopped"]},
       {"id": "stop", "label": "Stop", "icon": "stop", "when": ["running"], "confirm": "Everyone is disconnected."},
-      {"id": "say", "label": "Message everyone", "icon": "chat", "when": ["running"],
-       "input": {"label": "Message", "pattern": "^[^\\x00-\\x1f]{1,200}$"}}
+      {"id": "add-user", "label": "Add a user", "icon": "person_add", "input": {"type": "text", "label": "Name", "pattern": "^[a-z]{1,16}$"}},
+      {"id": "remove-user", "label": "Remove", "icon": "person_remove", "input": {"type": "text", "label": "Name", "pattern": "^[a-z]{1,16}$"}},
+      {"id": "mode", "label": "Mode", "icon": "settings", "input": {"type": "choice", "label": "Pick one", "options": [{"value": "fast", "label": "Fast"}, "safe"]}},
+      {"id": "run", "label": "Command", "icon": "terminal", "input": {"type": "text", "label": "Command", "pattern": "^[^\\x00-\\x1f]{1,200}$"}}
     ]
   }
 }
 ```
 
-- `status` (optional): the action the app runs to show the add-on's state. It prints JSON:
+- `status` (optional): the action that tells the panel the add-on's state. It prints JSON:
   `{"state": "running", "summary": "2 of 10 players online", "facts": [{"label": "Address", "value": "..."}]}`.
   The states `running`/`ok`, `starting`/`busy`, `error`/`failed` and `stopped` get their colours.
-- `logs` (optional): an action whose output the app shows as the log.
-- `actions`: the buttons. `id` is the file in `actions/` (letters, digits, `-`, `_`). `when` lists the
-  states the button shows in (leave it out for always). `confirm` asks first, with that text. `input` asks
-  for one line of text, which must match `pattern` (checked by the app and again by the gateway; no
-  newlines, at most 1000 characters).
-- `icon`: one of extension, sports_esports, play_arrow, stop, restart_alt, refresh, backup, restore, chat,
-  person_add, person_remove, terminal, settings, download, upload, delete, bolt, cloud, storage, dns,
-  public, lock, key, music_note, movie, photo, home, lightbulb, thermostat, videocam, smart_toy, code,
-  build, send, save, speed, groups, shield.
+- `logs` (optional): an action whose output is the log.
+- `tabs` (optional; without them the app shows one tab with the status, every action and the log). Blocks:
+  - `status`: the status card.
+  - `actions`: a group of buttons (`title`, `actions`: ids).
+  - `list`: items from a `source` action, which prints
+    `{"items": [{"id": "alice", "title": "alice", "subtitle": "operator", "state": "true"}], "empty": "...", "note": "..."}`.
+    `item_actions` are offered for each item (the item's `id` is their input); `add` puts a button on the
+    list; `toggle` (`{"on": id, "off": id, "state_on": "true"}`) shows a switch for items whose `state` is
+    true or false; `refresh` reloads it every so many seconds.
+  - `console`: the log (`log`, refreshed every few seconds) and a line that runs `action` with what you type.
+  - `log`: a button that opens the log.
+  - `settings`: settings of serverforge's config (the ones your module reads with `cfg`). The app shows
+    their values and edits them; the change goes through the same review (a dry run) as any config change,
+    then serverforge runs. Types: `choice` (`options`), `toggle` (yes/no), `number` (`min`, `max`), `text`
+    (`pattern`); `help` explains one.
+- `actions`: what can run. `id` is the file in `actions/` (letters, digits, `-`, `_`). `when` lists the
+  states it is offered in (leave it out for always). `confirm` asks first, with that text. `input` is
+  `{"type": "text", "pattern": ...}` (one line matching the pattern) or `{"type": "choice", "options": [...]}`
+  (one of the values); the app asks for it, and the gateway checks it again (no newlines, 1000 characters at most).
+- `icon` (the add-on's, a tab's, an action's): one of extension, sports_esports, play_arrow, stop,
+  restart_alt, refresh, backup, restore, chat, person_add, person_remove, terminal, settings, download,
+  upload, delete, bolt, cloud, storage, dns, public, lock, key, music_note, movie, photo, home, lightbulb,
+  thermostat, videocam, smart_toy, code, build, send, save, speed, groups, shield.
 
-New actions in addon.json show up in the app at once: no app update needed.
+New tabs, lists and actions in addon.json show up in the app at once: no app update needed. Source
+actions, `status` and `logs` run without input; every other action must be in `actions`.
 
 ### actions/
 

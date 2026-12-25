@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# the whitelist (whitelist.json), and whether the server enforces it
+on="$(sed -n 's/^white-list=//p' "$MINECRAFT_DIR/data/server.properties" 2>/dev/null || true)"
+jq -n --slurpfile w <(cat "$MINECRAFT_DIR/data/whitelist.json" 2>/dev/null || echo '[]') --arg on "$on" \
+  '{items: [$w[0][]? | {id: .name, title: .name}], empty: "Nobody yet.",
+    note: (if $on == "true" then "Only these players can join." else "Not enforced: anyone with the address can join. Turn it on in Settings (Whitelist)." end)}'

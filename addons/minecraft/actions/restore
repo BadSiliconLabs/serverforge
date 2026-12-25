@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# put a backup back: the server stops, the current world is kept aside (the latest one only), the backup goes in
+backup_arg
+cd "$MINECRAFT_DIR"
+tar -tzf "backups/$SF_INPUT" >/dev/null || { echo "that backup cannot be read" >&2; exit 1; }
+was="$(mc_state)"
+"$DOCKER" compose -f "$MINECRAFT_COMPOSE" stop >/dev/null 2>&1 || true
+set_aside "before-restore"
+tar -xzf "backups/$SF_INPUT" -C "$MINECRAFT_DIR"
+chown -R "$(stat -c %u:%g data)" "data/$(mc_level)"* 2>/dev/null || true
+[[ "$was" == stopped ]] || "$DOCKER" compose -f "$MINECRAFT_COMPOSE" up -d >/dev/null 2>&1
+aside=""; [[ -d "data/$(mc_level).before-restore" ]] && aside=" (the world it replaced: $MINECRAFT_DIR/data/$(mc_level).before-restore)"
+echo "the world from $SF_INPUT is back$aside"

@@ -21,3 +21,29 @@ mc_state() {
 rcon() { "$DOCKER" exec "$C" rcon-cli "$@"; }
 
 need_running() { [[ "$(mc_state)" == running ]] || { echo "the server is not running (yet)" >&2; exit 1; }; }
+
+# mc_level : the world's folder name (level-name in server.properties)
+mc_level() {
+  local l
+  l="$(sed -n 's/^level-name=//p' "$MINECRAFT_DIR/data/server.properties" 2>/dev/null | tail -1 || true)"
+  [[ "$l" =~ ^[A-Za-z0-9._\ -]+$ && "$l" != *..* ]] && echo "$l" || echo world
+}
+
+# player_arg : SF_INPUT must be a Minecraft player name
+player_arg() { [[ "$SF_INPUT" =~ ^[A-Za-z0-9_]{3,16}$ ]] || { echo "not a player name" >&2; exit 1; }; }
+
+# backup_arg : SF_INPUT must name one of the backups
+backup_arg() {
+  [[ "$SF_INPUT" =~ ^world-[0-9]{8}-[0-9]{6}\.tar\.gz$ && -f "$MINECRAFT_DIR/backups/$SF_INPUT" ]] || { echo "no such backup" >&2; exit 1; }
+}
+
+# set_aside SUFFIX : move the world folders to <folder>.SUFFIX, replacing the previous ones set aside
+set_aside() {
+  local l w
+  l="$(mc_level)"
+  for w in "$l" "${l}_nether" "${l}_the_end"; do
+    rm -rf "${MINECRAFT_DIR:?}/data/$w.$1"
+    [[ -d "$MINECRAFT_DIR/data/$w" ]] && mv "$MINECRAFT_DIR/data/$w" "$MINECRAFT_DIR/data/$w.$1"
+  done
+  return 0
+}

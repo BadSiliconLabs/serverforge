@@ -501,16 +501,12 @@ class Api(BaseHTTPRequestHandler):
             if name not in installed:
                 return self.send(409, {"error": f"{man['title']} is not set up on this server (add {name} to MODULES)"})
             spec = next((a for a in man["panel"]["actions"] if a["id"] == act), None)
-            if spec is None and act not in (man["panel"]["status"], man["panel"]["logs"]):
+            if spec is None and act not in man["panel"]["sources"]:
                 return self.send(404, {"error": f"{man['title']} has no action {act}"})
             text = str(self.body().get("input", ""))
-            want = (spec or {}).get("input")
-            if want:
-                pat = str(want.get("pattern", r"^[^\x00-\x1f]{1,200}$")) if isinstance(want, dict) else r"^[^\x00-\x1f]{1,200}$"
-                if len(text) > 1000 or "\n" in text or "\x00" in text or not re.fullmatch(pat, text):
-                    raise ValueError(f"{(want.get('label') if isinstance(want, dict) else None) or 'the input'}: not accepted")
-            elif text:
-                raise ValueError(f"{act} takes no input")
+            if not addon_input_ok(spec, text):
+                want = (spec or {}).get("input")
+                raise ValueError(f"{(want.get('label') if isinstance(want, dict) else None) or 'the input'}: not accepted" if want else f"{act} takes no input")
             code, data = addon_run(name, d, shipped, act, text)
             if spec is not None:
                 audit(c, me["user"], devname, self.ip(), f"addon {name} {act}", (text[:60] + " " if text else "") + ("ok" if code == 0 else f"failed ({code})"))
@@ -1108,17 +1104,39 @@ def addon_dirs():
 
 
 def addon_manifest(name, d):
+    """addon.json, checked: the actions (with their input), the tabs the app draws, and the read-only actions
+    the panel calls (status, logs, the lists' sources)."""
     with open(os.path.join(d, "addon.json"), encoding="utf-8") as f:
         m = json.load(f)
     if not isinstance(m, dict) or m.get("name") != name:
         raise ValueError(f"{name}: addon.json must name it")
     panel = m.get("panel") if isinstance(m.get("panel"), dict) else {}
-    acts = [a for a in panel.get("actions", []) if isinstance(a, dict) and ACTION_RE.fullmatch(str(a.get("id", "")))]
+    ok_id = lambda v: isinstance(v, str) and bool(ACTION_RE.fullmatch(v))  # noqa: E731
+    acts = [a for a in panel.get("actions", []) if isinstance(a, dict) and ok_id(a.get("id"))]
+    tabs = [t for t in panel.get("tabs", []) if isinstance(t, dict) and isinstance(t.get("blocks"), list)]
+    sources = {v for v in (panel.get("status"), panel.get("logs")) if ok_id(v)}
+    for t in tabs:
+        for blk in t["blocks"]:
+            if isinstance(blk, dict):
+                sources |= {v for v in (blk.get("source"), blk.get("log")) if ok_id(v)}
     return {"name": name, "title": str(m.get("title") or name), "description": str(m.get("description", "")),
             "icon": str(m.get("icon", "extension")), "color": str(m.get("color", "")), "version": str(m.get("version", "")),
-            "panel": {"status": panel.get("status") if ACTION_RE.fullmatch(str(panel.get("status", ""))) else None,
-                      "logs": panel.get("logs") if ACTION_RE.fullmatch(str(panel.get("logs", ""))) else None,
-                      "actions": acts}}
+            "panel": {"status": panel.get("status") if ok_id(panel.get("status")) else None,
+                      "logs": panel.get("logs") if ok_id(panel.get("logs")) else None,
+                      "actions": acts, "tabs": tabs, "sources": sorted(sources)}}
+
+
+def addon_input_ok(spec, text):
+    """The input an action may get: none, a line matching its pattern (text, item), or one of its choices."""
+    want = spec.get("input") if spec else None
+    if not want:
+        return text == ""
+    if not isinstance(want, dict) or len(text) > 1000 or "\n" in text or "\x00" in text:
+        return False
+    kind = want.get("type", "text")
+    if kind == "choice":
+        return text in {str(o.get("value") if isinstance(o, dict) else o) for o in want.get("options", [])}
+    return bool(re.fullmatch(str(want.get("pattern", r"^[^\x00-\x1f]{1,200}$")), text))
 
 
 def addons_installed():

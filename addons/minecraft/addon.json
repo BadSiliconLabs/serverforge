@@ -1,25 +1,83 @@
 {
   "name": "minecraft",
   "title": "Minecraft",
-  "description": "A Minecraft Java server: start and stop it, talk to the players, run console commands, back up the world.",
+  "description": "A Minecraft Java server: players, whitelist and operators, the world and its backups, game rules, a live console and the server's settings.",
   "icon": "sports_esports",
   "color": "#22C55E",
-  "version": "1.0",
+  "version": "2.0",
   "panel": {
     "status": "status",
     "logs": "logs",
+    "tabs": [
+      {"title": "Overview", "icon": "speed", "blocks": [
+        {"type": "status"},
+        {"type": "actions", "title": "Server", "actions": ["start", "stop", "restart", "save"]},
+        {"type": "actions", "title": "Everyone playing", "actions": ["say", "time", "weather"]}
+      ]},
+      {"title": "Players", "icon": "groups", "blocks": [
+        {"type": "list", "title": "Online now", "source": "players", "item_actions": ["op", "deop", "kick", "ban"], "refresh": 10},
+        {"type": "list", "title": "Whitelist", "source": "whitelist-list", "add": "whitelist", "item_actions": ["unwhitelist"]},
+        {"type": "list", "title": "Operators", "source": "ops-list", "add": "op", "item_actions": ["deop"]},
+        {"type": "list", "title": "Banned", "source": "bans-list", "add": "ban", "item_actions": ["pardon"]}
+      ]},
+      {"title": "World", "icon": "public", "blocks": [
+        {"type": "list", "title": "Game rules", "source": "gamerules", "item_actions": ["rule-on", "rule-off"], "toggle": {"on": "rule-on", "off": "rule-off", "state_on": "true"}},
+        {"type": "list", "title": "Backups", "source": "backups", "add": "backup", "item_actions": ["restore", "delete-backup"]},
+        {"type": "actions", "title": "Start over", "actions": ["new-world"]}
+      ]},
+      {"title": "Console", "icon": "terminal", "blocks": [
+        {"type": "console", "action": "command", "log": "logs"}
+      ]},
+      {"title": "Settings", "icon": "settings", "blocks": [
+        {"type": "settings", "note": "These are the server's settings in serverforge's config: you review the change, then serverforge applies it and the server restarts.",
+         "settings": [
+          {"key": "MINECRAFT_TYPE", "label": "Server type", "type": "choice", "default": "VANILLA",
+           "options": ["VANILLA", "PAPER", "PURPUR", "FABRIC", "QUILT", "FORGE", "NEOFORGE", "SPIGOT"],
+           "help": "Paper and Purpur run plugins and run faster; Fabric, Quilt, Forge and NeoForge run mods."},
+          {"key": "MINECRAFT_VERSION", "label": "Game version", "type": "text", "default": "LATEST", "pattern": "^(LATEST|SNAPSHOT|[0-9]+\\.[0-9]+(\\.[0-9]+)?)$", "help": "LATEST, or a version like 1.21.4"},
+          {"key": "MINECRAFT_MODRINTH", "label": "Mods or plugins (Modrinth)", "type": "text", "default": "", "pattern": "^[a-z0-9:._,-]{0,500}$", "help": "Their names on modrinth.com, comma-separated, e.g. lithium,fabric-api. They are code that runs on the server."},
+          {"key": "MINECRAFT_DIFFICULTY", "label": "Difficulty", "type": "choice", "default": "normal", "options": ["peaceful", "easy", "normal", "hard"]},
+          {"key": "MINECRAFT_MODE", "label": "Game mode for new players", "type": "choice", "default": "survival", "options": ["survival", "creative", "adventure", "spectator"]},
+          {"key": "MINECRAFT_PVP", "label": "Players can fight each other", "type": "toggle", "default": "yes"},
+          {"key": "MINECRAFT_MAX_PLAYERS", "label": "Players at once", "type": "number", "default": "10", "min": 1, "max": 200},
+          {"key": "MINECRAFT_VIEW_DISTANCE", "label": "View distance (chunks)", "type": "number", "default": "10", "min": 3, "max": 32},
+          {"key": "MINECRAFT_MEMORY", "label": "Memory", "type": "choice", "default": "2G", "options": ["1G", "2G", "3G", "4G", "6G", "8G"]},
+          {"key": "MINECRAFT_MOTD", "label": "Message in the server list", "type": "text", "default": "A serverforge Minecraft server", "pattern": "^[][A-Za-z0-9 .,:!?()&+_/-]{0,80}$"},
+          {"key": "MINECRAFT_WHITELIST", "label": "Whitelist (turns it on)", "type": "text", "default": "", "pattern": "^([A-Za-z0-9_]{3,16}(,[A-Za-z0-9_]{3,16})*)?$", "help": "Player names, comma-separated. With any name here, only whitelisted players can join."},
+          {"key": "MINECRAFT_OPS", "label": "Operators", "type": "text", "default": "", "pattern": "^([A-Za-z0-9_]{3,16}(,[A-Za-z0-9_]{3,16})*)?$"},
+          {"key": "MINECRAFT_ONLINE_MODE", "label": "Players must own the game", "type": "toggle", "default": "yes", "help": "Off lets anyone in under any name: only for a LAN party."},
+          {"key": "MINECRAFT_SEED", "label": "Seed for a new world", "type": "text", "default": "", "pattern": "^-?[A-Za-z0-9_]{0,64}$"},
+          {"key": "MINECRAFT_BACKUPS_KEEP", "label": "Backups kept", "type": "number", "default": "7", "min": 1, "max": 100}
+        ]}
+      ]}
+    ],
     "actions": [
       {"id": "start", "label": "Start", "icon": "play_arrow", "when": ["stopped"]},
       {"id": "stop", "label": "Stop", "icon": "stop", "when": ["running", "starting"], "confirm": "Everyone playing is disconnected."},
       {"id": "restart", "label": "Restart", "icon": "restart_alt", "when": ["running"], "confirm": "Everyone playing is disconnected for a minute."},
-      {"id": "backup", "label": "Back up the world", "icon": "backup", "when": ["running", "stopped"]},
-      {"id": "say", "label": "Message the players", "icon": "chat", "when": ["running"],
-       "input": {"label": "Message", "pattern": "^[^\\x00-\\x1f]{1,200}$"}},
-      {"id": "whitelist", "label": "Let a player in", "icon": "person_add", "when": ["running"],
-       "input": {"label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}},
+      {"id": "save", "label": "Save the world", "icon": "save", "when": ["running"]},
+      {"id": "say", "label": "Message", "icon": "chat", "when": ["running"],
+       "input": {"type": "text", "label": "Message to everyone playing", "pattern": "^[^\\x00-\\x1f]{1,200}$"}},
+      {"id": "time", "label": "Time", "icon": "lightbulb", "when": ["running"],
+       "input": {"type": "choice", "label": "Set the time", "options": [{"value": "day", "label": "Morning"}, {"value": "noon", "label": "Noon"}, {"value": "night", "label": "Night"}, {"value": "midnight", "label": "Midnight"}]}},
+      {"id": "weather", "label": "Weather", "icon": "cloud", "when": ["running"],
+       "input": {"type": "choice", "label": "Set the weather", "options": [{"value": "clear", "label": "Clear"}, {"value": "rain", "label": "Rain"}, {"value": "thunder", "label": "Thunderstorm"}]}},
+      {"id": "op", "label": "Make operator", "icon": "shield", "when": ["running"], "input": {"type": "text", "label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}},
+      {"id": "deop", "label": "Remove operator", "icon": "person_remove", "when": ["running"], "input": {"type": "text", "label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}},
+      {"id": "kick", "label": "Kick", "icon": "send", "when": ["running"], "input": {"type": "text", "label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}, "confirm": "They are disconnected (they can join again)."},
+      {"id": "ban", "label": "Ban", "icon": "lock", "when": ["running"], "input": {"type": "text", "label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}, "confirm": "They cannot join again until you allow them back."},
+      {"id": "pardon", "label": "Allow back in", "icon": "key", "when": ["running"], "input": {"type": "text", "label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}},
+      {"id": "whitelist", "label": "Add to the whitelist", "icon": "person_add", "when": ["running"], "input": {"type": "text", "label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}},
+      {"id": "unwhitelist", "label": "Remove from the whitelist", "icon": "person_remove", "when": ["running"], "input": {"type": "text", "label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}},
+      {"id": "rule-on", "label": "Turn on", "icon": "play_arrow", "when": ["running"], "input": {"type": "text", "label": "Game rule", "pattern": "^[a-z_]{2,48}$"}},
+      {"id": "rule-off", "label": "Turn off", "icon": "stop", "when": ["running"], "input": {"type": "text", "label": "Game rule", "pattern": "^[a-z_]{2,48}$"}},
+      {"id": "backup", "label": "Back up now", "icon": "backup"},
+      {"id": "restore", "label": "Restore this backup", "icon": "restore", "input": {"type": "text", "label": "Backup", "pattern": "^world-[0-9]{8}-[0-9]{6}\\.tar\\.gz$"},
+       "confirm": "The server stops and this backup replaces the world. The current world is kept aside (until the next restore)."},
+      {"id": "delete-backup", "label": "Delete", "icon": "delete", "input": {"type": "text", "label": "Backup", "pattern": "^world-[0-9]{8}-[0-9]{6}\\.tar\\.gz$"}, "confirm": "The backup is deleted."},
+      {"id": "new-world", "label": "Make a new world", "icon": "public", "confirm": "The server stops and makes a brand new world (with the seed in Settings, if set). The current world is kept aside until the next new world: back it up first if you want to keep it."},
       {"id": "command", "label": "Console command", "icon": "terminal", "when": ["running"],
-       "input": {"label": "Command, without the slash", "pattern": "^[^/\\x00-\\x1f][^\\x00-\\x1f]{0,255}$"},
-       "confirm": "It runs on the server console with full operator rights."}
+       "input": {"type": "text", "label": "Command, without the slash", "pattern": "^[^/\\x00-\\x1f][^\\x00-\\x1f]{0,255}$"}}
     ]
   }
 }

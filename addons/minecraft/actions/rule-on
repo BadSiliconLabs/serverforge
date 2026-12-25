@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+need_running
+[[ "$SF_INPUT" =~ ^[a-z_]{2,48}$ ]] || { echo "not a game rule" >&2; exit 1; }
+rcon gamerule "$SF_INPUT" true | sed 's/\x1b\[[0-9;]*m//g'

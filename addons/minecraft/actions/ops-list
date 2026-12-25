@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+jq -n --slurpfile o <(cat "$MINECRAFT_DIR/data/ops.json" 2>/dev/null || echo '[]') \
+  '{items: [$o[0][]? | {id: .name, title: .name, subtitle: "level \(.level)"}], empty: "No operators."}'

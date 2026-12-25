@@ -2,24 +2,36 @@
 # shellcheck source=addons/minecraft/actions/lib.sh
 . "$(dirname "$0")/lib.sh"
 # the panel's status: {state, summary, facts: [{label, value}]}
-state="$(mc_state)" players="" summary=""
+state="$(mc_state)" players="" summary="" version="" tick="" usage="" up=""
+if [[ "$state" != stopped ]]; then
+  version="$("$DOCKER" logs "$C" 2>&1 | tr -d '\r' | sed -n 's/.*Starting minecraft server version \(.*\)$/\1/p' | tail -1 || true)"
+  started="$("$DOCKER" inspect -f '{{.State.StartedAt}}' "$C" 2>/dev/null || true)"
+  if s="$(date -d "$started" +%s 2>/dev/null)"; then m=$(( ($(date +%s) - s) / 60 )); up="$((m / 1440))d $((m / 60 % 24))h $((m % 60))m"; up="${up#0d }"; up="${up#0h }"; fi
+  usage="$("$DOCKER" stats --no-stream --format '{{.CPUPerc}} CPU, {{.MemUsage}}' "$C" 2>/dev/null | sed 's| / .*||' || true)"
+fi
 if [[ "$state" == running ]]; then
   line="$(rcon list 2>/dev/null || true)"          # "There are 1 of a max of 10 players online: alice"
   if [[ "$line" =~ ([0-9]+)\ of\ a\ max\ of\ ([0-9]+) ]]; then
     summary="${BASH_REMATCH[1]} of ${BASH_REMATCH[2]} players online"
-    players="${line#*online:}"; players="$(echo "$players" | sed 's/^ *//; s/ *$//')"
+    players="$(sed 's/^.*online://; s/^ *//; s/ *$//' <<<"$line")"
   else
     summary="running"
   fi
+  mspt="$(rcon tick query 2>/dev/null | sed -n 's/.*Average time per tick: \([0-9.]*\)ms.*/\1/p' | head -1 || true)"
+  [[ -n "$mspt" ]] && tick="$mspt ms per tick ($(awk -v m="$mspt" 'BEGIN { print (m <= 50 ? "smooth" : "lagging") }'))"
 elif [[ "$state" == starting ]]; then
   summary="starting: the world is loading"
 else
   summary="stopped"
 fi
-size="$(du -sh "$MINECRAFT_DIR/data" 2>/dev/null | cut -f1 || true)"
-last="$(find "$MINECRAFT_DIR/backups" -maxdepth 1 -name 'world-*.tar.gz' -printf '%TY-%Tm-%Td %TH:%TM\n' 2>/dev/null | sort | tail -1)"
+size="$(du -sh "$MINECRAFT_DIR/data/$(mc_level)" 2>/dev/null | cut -f1 || true)"
+last="$(find "$MINECRAFT_DIR/backups" -maxdepth 1 -name 'world-*.tar.gz' -printf '%TY-%Tm-%Td %TH:%TM\n' 2>/dev/null | sort | tail -1 || true)"
 jq -n --arg state "$state" --arg summary "$summary" --arg players "$players" --arg addr "$MINECRAFT_ADDRESS" \
-  --arg game "$MINECRAFT_TYPE $MINECRAFT_VERSION" --arg size "${size:-?}" --arg last "${last:-never}" \
+  --arg game "$MINECRAFT_TYPE ${version:-$MINECRAFT_VERSION}" --arg size "${size:-?}" --arg last "${last:-never}" \
+  --arg tick "$tick" --arg usage "$usage" --arg up "$up" \
   '{state: $state, summary: $summary, facts: ([{label: "Address", value: $addr}, {label: "Game", value: $game}]
      + (if $players != "" then [{label: "Playing", value: $players}] else [] end)
+     + (if $tick != "" then [{label: "Performance", value: $tick}] else [] end)
+     + (if $usage != "" then [{label: "Using", value: $usage}] else [] end)
+     + (if $up != "" then [{label: "Up for", value: $up}] else [] end)
      + [{label: "World", value: $size}, {label: "Last backup", value: $last}])}'

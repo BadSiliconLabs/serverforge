@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# start over: the current world is kept aside (the latest one only), the server makes a new one (MINECRAFT_SEED if set)
+cd "$MINECRAFT_DIR"
+"$DOCKER" compose -f "$MINECRAFT_COMPOSE" stop >/dev/null 2>&1 || true
+set_aside "replaced"
+"$DOCKER" compose -f "$MINECRAFT_COMPOSE" up -d >/dev/null 2>&1
+echo "a new world is being made; the old one is in $MINECRAFT_DIR/data/$(mc_level).replaced (until the next new world)"

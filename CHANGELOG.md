@@ -11,12 +11,20 @@
   `actions/<id>` (what the buttons run, through the gateway, as root: only the actions addon.json lists,
   with input its pattern allows; audited). The app draws the panel from addon.json, so an add-on gets
   new controls without a new app. See `addons/README.md`.
+- Add-on panels have tabs of blocks: the status, groups of buttons, lists filled by an action with what
+  can be done to each item (a menu, or a switch), a console (the log, live, and a command line), and
+  settings of serverforge's config that the app edits and sends through the usual review and apply.
+  Inputs can be a line of text (with its pattern) or a choice (one of its options).
 - The `minecraft` add-on: a Minecraft Java server in a container (vanilla, Paper, Purpur, Fabric,
   Quilt, Forge, NeoForge or Spigot; `itzg/minecraft-server`, pinned), on your LAN, with a whitelist and
-  operators from the config, its world in the server's backups. From the app: start, stop, restart,
-  message the players, let a player in, console commands, back up the world (saving paused while it is
-  copied, the last `MINECRAFT_BACKUPS_KEEP` kept) and the log. Needs `MINECRAFT_EULA="yes"`: Mojang's
-  EULA is yours to accept.
+  operators from the config, its world in the server's backups. Its panel in the app: the status (players,
+  version, ms per tick, CPU and memory, uptime, world size, last backup); start, stop, restart, save,
+  message everyone, time and weather; who is online (make operator, kick, ban), the whitelist, the
+  operators and the bans; game rules as switches (keep inventory, PvP, mob griefing, day/night...); the
+  world's backups (back up now, restore one with the world it replaces kept aside, delete) and a new
+  world; a live console; and its settings (type, version, Modrinth mods or plugins, difficulty, mode,
+  PvP, players, view distance, memory, MOTD, whitelist, operators, online mode, seed, backups kept).
+  Needs `MINECRAFT_EULA="yes"`: Mojang's EULA is yours to accept.
 - SSH from the app (`GATEWAY_SSH`, on by default): admins open a terminal on the server. The app is the
   SSH client and the gateway carries the connection to sshd here over a WebSocket, so sshd still checks
   the login (keys, `AllowUsers`, 2FA codes). Each device makes its own key and adds it with the password;

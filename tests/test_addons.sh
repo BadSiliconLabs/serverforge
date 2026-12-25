@@ -38,8 +38,10 @@ echo "docker $*" >>"$DOCKER_LOG"
 case "$1 ${2:-}" in
   "inspect -f") case "$3" in *Status*) echo "${MC_STATE:-running}" ;; *) echo "" ;; esac ;;
   "exec sf-minecraft") shift 2; echo "rcon $*" >>"$DOCKER_LOG"
-    case "$2" in list) echo "There are 2 of a max of 10 players online: alice, bob" ;; whitelist) echo "Added $4 to the whitelist" ;; *) echo "" ;; esac ;;
-  "logs --tail") printf '\033[32m[Server] Done\033[0m\n' ;;
+    case "$2" in list) echo "There are 2 of a max of 10 players online: alice, bob" ;; whitelist) echo "Added $4 to the whitelist" ;;
+      gamerule) [[ -n "${4:-}" ]] && echo "Game rule $3 is now set to $4" || { [[ "$3" == pvp ]] && echo "Game rule pvp is currently set to true" || echo "Game rule $3 is currently set to false"; } ;;
+      tick) echo "Average time per tick: 0.4ms (Target: 50.0ms)" ;; *) echo "" ;; esac ;;
+  "logs --tail") printf '\033[32m[Server] Done\033[0m\n[12:00:01] [RCON Listener #1/INFO]: Thread RCON Client /0:0:0:0:0:0:0:1 started\n' ;;
 esac
 exit 0
 EOS
@@ -92,6 +94,46 @@ echo "level-name=survival" >"$T/root/srv/minecraft/data/server.properties"; mkdi
 act backup >/dev/null; f="$(find "$T/root/srv/minecraft/backups" -name 'world-*.tar.gz' -newer "$T/root/srv/minecraft/data/survival/level.dat" | head -1)"
 grep -q "data/survival/level.dat" < <(tar -tzf "$f") && ok "backup: the world named in server.properties (level-name)" || bad "level-name backup"
 [[ "$(act logs)" == "[Server] Done" ]] && ok "logs: the container's log, colours stripped" || bad "logs: $(act logs | od -c | head -2)"
+
+echo "== the full panel"
+M="$HERE/addons/minecraft/addon.json"
+unref=""
+for id in $(jq -r '[.panel.actions[].id, .panel.status, .panel.logs, (.panel.tabs[].blocks[] | (.source // empty), (.log // empty), (.add // empty), (.action // empty), (.actions // [] | .[]), (.item_actions // [] | .[]))] | unique[]' "$M"); do
+  [[ -x "$HERE/addons/minecraft/actions/$id" ]] || unref+=" $id(script)"
+  jq -e --arg id "$id" '[.panel.actions[].id, .panel.status, .panel.logs, (.panel.tabs[].blocks[] | (.source // empty), (.log // empty))] | index($id) != null' "$M" >/dev/null || unref+=" $id(spec)"
+done
+[[ -z "$unref" ]] && ok "every action the panel uses has its spec and its script" || bad "panel references:$unref"
+bad_keys=""
+for k in $(jq -r '.panel.tabs[].blocks[] | select(.type == "settings") | .settings[].key' "$M"); do grep -q "cfg $k " "$HERE/addons/minecraft/module.sh" || bad_keys+=" $k"; done
+[[ -z "$bad_keys" ]] && ok "every setting in the panel is one the module reads" || bad "settings not in module.sh:$bad_keys"
+echo '[{"uuid": "u1", "name": "alice", "level": 4}]' >"$T/root/srv/minecraft/data/ops.json"
+p="$(act players)"
+jq -e '[.items[].id] == ["alice", "bob"] and .items[0].subtitle == "operator" and .items[1].subtitle == "player"' <<<"$p" >/dev/null && ok "players: who is online, operators marked" || bad "players: $p"
+[[ "$(MC_STATE=exited act players | jq -r .note)" == "The server is not running." ]] && ok "players: says when the server is stopped" || bad "players stopped"
+echo '[{"uuid": "u1", "name": "alice"}]' >"$T/root/srv/minecraft/data/whitelist.json"; echo 'white-list=true' >>"$T/root/srv/minecraft/data/server.properties"
+w="$(act whitelist-list)"
+jq -e '.items == [{"id": "alice", "title": "alice"}] and (.note | startswith("Only these"))' <<<"$w" >/dev/null && ok "whitelist: from whitelist.json, enforced or not" || bad "whitelist-list: $w"
+g="$(act gamerules)"
+jq -e '(.items | length) == 11 and (.items[] | select(.id == "pvp") | .subtitle == "on" and .state == "true") and (.items[] | select(.id == "keep_inventory") | .subtitle == "off")' <<<"$g" >/dev/null \
+  && ok "game rules: the ones worth a switch, with their values" || bad "gamerules: $(head -c 300 <<<"$g")"
+[[ "$(act rule-on keep_inventory)" == "Game rule keep_inventory is now set to true" ]] && ok "game rule on" || bad "rule-on"
+set +e; act rule-on 'pvp true; op x' >/dev/null 2>&1; r1=$?; act time 'day; op x' >/dev/null 2>&1; r2=$?; set -e
+[[ $r1 -ne 0 && $r2 -ne 0 ]] && ok "game rule and time: only their own values" || bad "rule/time injection"
+act time night >/dev/null && grep -q "rcon rcon-cli time set night" "$DOCKER_LOG" && ok "time: set" || bad "time"
+s="$(act status)"
+jq -e '[.facts[].label] | index("Performance") != null' <<<"$s" >/dev/null && ok "status: performance (ms per tick)" || bad "status perf: $s"
+B="$(act backups)"
+first="$(jq -r '.items[0].id' <<<"$B")"
+[[ "$(jq '.items | length' <<<"$B")" -ge 2 && "$first" =~ ^world-[0-9]{8}-[0-9]{6}\.tar\.gz$ ]] && ok "backups: listed, newest first" || bad "backups: $B"
+echo changed >"$T/root/srv/minecraft/data/survival/level.dat"
+src="$(find "$T/root/srv/minecraft/backups" -name 'world-*.tar.gz' -newer "$T/root/srv/minecraft/data/whitelist.json" -o -name 'world-*.tar.gz' -print | sort | tail -1)"
+act restore "$(basename "$src")" >/dev/null
+[[ "$(cat "$T/root/srv/minecraft/data/survival/level.dat")" == l && "$(cat "$T/root/srv/minecraft/data/survival.before-restore/level.dat")" == changed ]] \
+  && grep -q "compose -f $C stop" "$DOCKER_LOG" && ok "restore: the server stops, the backup goes in, the world it replaced is kept aside" || bad "restore"
+set +e; act restore '../../etc/shadow' >/dev/null 2>&1; r1=$?; act delete-backup 'world-1.tar.gz' >/dev/null 2>&1; r2=$?; set -e
+[[ $r1 -ne 0 && $r2 -ne 0 ]] && ok "restore and delete: only an existing backup by its name" || bad "backup name check"
+act new-world >/dev/null
+[[ ! -d "$T/root/srv/minecraft/data/survival" && -d "$T/root/srv/minecraft/data/survival.replaced" ]] && ok "new world: the old one kept aside, the server makes a new one" || bad "new-world"
 
 echo
 [[ $fails -eq 0 ]] && echo "ADDON TESTS PASSED" || { echo "ADDON TESTS FAILED ($fails)"; exit 1; }

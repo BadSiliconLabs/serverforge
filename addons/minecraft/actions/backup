@@ -7,10 +7,9 @@ running=0; [[ "$(mc_state)" == running ]] && running=1
 if [[ $running -eq 1 ]]; then rcon save-off >/dev/null; rcon save-all flush >/dev/null; sleep 2; fi
 f="backups/world-$(date +%Y%m%d-%H%M%S).tar.gz"
 trap '[[ $running -eq 1 ]] && rcon save-on >/dev/null 2>&1 || true' EXIT
-level="$(sed -n 's/^level-name=//p' data/server.properties 2>/dev/null | tail -1 || true)"
-[[ "$level" =~ ^[A-Za-z0-9._\ -]+$ && "$level" != *..* ]] || level=world   # the world's folder (server.properties)
+level="$(mc_level)"
 worlds=(); for w in "data/$level" "data/${level}_nether" "data/${level}_the_end"; do [[ -d "$w" ]] && worlds+=("$w"); done
 [[ ${#worlds[@]} -gt 0 ]] || { echo "there is no world yet (start the server once)" >&2; exit 1; }
 tar -czf "$f.part" "${worlds[@]}" && mv "$f.part" "$f"
-ls -1t backups/world-*.tar.gz | tail -n +"$((MINECRAFT_BACKUPS_KEEP + 1))" | xargs -r rm -f
+find backups -maxdepth 1 -name 'world-*.tar.gz' -printf '%f\n' | sort -r | tail -n +"$((MINECRAFT_BACKUPS_KEEP + 1))" | sed 's|^|backups/|' | xargs -r rm -f
 echo "saved $MINECRAFT_DIR/$f ($(du -h "$f" | cut -f1)); keeping the last $MINECRAFT_BACKUPS_KEEP"

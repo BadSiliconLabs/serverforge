@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# who is online (with whether they are operators), for the Players tab
+if [[ "$(mc_state)" != running ]]; then jq -n '{items: [], note: "The server is not running."}'; exit 0; fi
+line="$(rcon list 2>/dev/null || true)"
+names="$(sed 's/^.*online://' <<<"$line" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '^$' || true)"
+ops="$(jq -r '.[].name' "$MINECRAFT_DIR/data/ops.json" 2>/dev/null || true)"
+jq -n --arg names "$names" --arg ops "$ops" '($ops | split("\n")) as $o
+  | {items: [$names | split("\n")[] | select(. != "") | . as $n | {id: $n, title: $n, subtitle: (if ($o | index($n)) then "operator" else "player" end)}],
+     empty: "Nobody is playing right now."}'

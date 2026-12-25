@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+jq -n --slurpfile b <(cat "$MINECRAFT_DIR/data/banned-players.json" 2>/dev/null || echo '[]') \
+  '{items: [$b[0][]? | {id: .name, title: .name, subtitle: (.reason // "banned")}], empty: "Nobody is banned."}'

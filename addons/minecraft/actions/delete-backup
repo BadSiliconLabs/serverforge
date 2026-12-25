@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+backup_arg
+rm -f "$MINECRAFT_DIR/backups/$SF_INPUT"
+echo "deleted $SF_INPUT"

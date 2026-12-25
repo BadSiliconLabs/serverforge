@@ -2,5 +2,5 @@
 # shellcheck source=addons/minecraft/actions/lib.sh
 . "$(dirname "$0")/lib.sh"
 need_running
-out="$(rcon "$SF_INPUT")"
+out="$(rcon "$SF_INPUT" | sed 's/\x1b\[[0-9;]*m//g')"
 echo "${out:-done (no answer)}"

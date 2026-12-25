@@ -14,6 +14,9 @@
 #   MINECRAFT_PORT="25565"
 #   MINECRAFT_MOTD, MINECRAFT_MAX_PLAYERS, MINECRAFT_DIFFICULTY, MINECRAFT_MODE, MINECRAFT_ONLINE_MODE
 #   MINECRAFT_WHITELIST="alice,bob"   only these players (empty: anyone with the address); MINECRAFT_OPS: operators
+#   MINECRAFT_PVP="yes", MINECRAFT_VIEW_DISTANCE="10", MINECRAFT_SEED="" (for a new world)
+#   MINECRAFT_MODRINTH="lithium,fabric-api"   mods or plugins from Modrinth (by their name there), for the
+#                                types that load them (Paper/Purpur/Spigot: plugins; Fabric/Quilt/Forge/NeoForge: mods)
 #   MINECRAFT_DIR="/srv/minecraft"    data/ (the world, mods, settings) and backups/ (MINECRAFT_BACKUPS_KEEP of them)
 # The world goes into the server's backups too (backup module). MINECRAFT_ROOT / MINECRAFT_DOCKER (tests).
 
@@ -31,6 +34,10 @@ module_minecraft() {
   cfg MINECRAFT_ONLINE_MODE "yes"
   cfg MINECRAFT_WHITELIST ""
   cfg MINECRAFT_OPS ""
+  cfg MINECRAFT_PVP "yes"
+  cfg MINECRAFT_VIEW_DISTANCE "10"
+  cfg MINECRAFT_SEED ""
+  cfg MINECRAFT_MODRINTH ""
   cfg MINECRAFT_DIR "/srv/minecraft"
   cfg MINECRAFT_BACKUPS_KEEP "7"
   cfg MINECRAFT_IMAGE "itzg/minecraft-server:2026.12.1"
@@ -48,6 +55,14 @@ module_minecraft() {
   [[ "$MINECRAFT_DIFFICULTY" =~ ^(peaceful|easy|normal|hard)$ ]] || die "MINECRAFT_DIFFICULTY: peaceful, easy, normal or hard"
   [[ "$MINECRAFT_MODE" =~ ^(survival|creative|adventure|spectator)$ ]] || die "MINECRAFT_MODE: survival, creative, adventure or spectator"
   [[ "$MINECRAFT_ONLINE_MODE" =~ ^(yes|no)$ ]] || die "MINECRAFT_ONLINE_MODE: yes (players must own the game) or no"
+  [[ "$MINECRAFT_PVP" =~ ^(yes|no)$ ]] || die "MINECRAFT_PVP: yes or no"
+  [[ "$MINECRAFT_VIEW_DISTANCE" =~ ^[0-9]{1,2}$ && "$MINECRAFT_VIEW_DISTANCE" -ge 3 && "$MINECRAFT_VIEW_DISTANCE" -le 32 ]] || die "MINECRAFT_VIEW_DISTANCE: 3 to 32 chunks"
+  [[ "$MINECRAFT_SEED" =~ ^-?[A-Za-z0-9_]{0,64}$ ]] || die "MINECRAFT_SEED: a number or a word (letters, digits, _)"
+  local mod
+  for mod in ${MINECRAFT_MODRINTH//,/ }; do
+    [[ "$mod" =~ ^[a-z0-9][a-z0-9._-]{0,63}(:[A-Za-z0-9._-]{1,64})?$ ]] || die "MINECRAFT_MODRINTH: '$mod' is not a Modrinth project name (optionally :version)"
+  done
+  [[ -z "$MINECRAFT_MODRINTH" || "$MINECRAFT_TYPE" != VANILLA ]] || die "MINECRAFT_MODRINTH: vanilla Minecraft loads no mods or plugins; set MINECRAFT_TYPE to PAPER (plugins) or FABRIC (mods)..."
   local who
   for who in ${MINECRAFT_WHITELIST//,/ } ${MINECRAFT_OPS//,/ }; do
     [[ "$who" =~ ^[A-Za-z0-9_]{3,16}$ ]] || die "MINECRAFT_WHITELIST / MINECRAFT_OPS: '$who' is not a Minecraft player name"
@@ -107,6 +122,10 @@ services:
       MODE: "$MINECRAFT_MODE"
       ONLINE_MODE: "$([[ "$MINECRAFT_ONLINE_MODE" == yes ]] && echo TRUE || echo FALSE)"
       OPS: "$MINECRAFT_OPS"
+      PVP: "$([[ "$MINECRAFT_PVP" == yes ]] && echo TRUE || echo FALSE)"
+      VIEW_DISTANCE: "$MINECRAFT_VIEW_DISTANCE"
+      SEED: "$MINECRAFT_SEED"
+      MODRINTH_PROJECTS: "$MINECRAFT_MODRINTH"
 ${wl}    volumes:
       - "$MINECRAFT_DIR/data:/data"
 YAML

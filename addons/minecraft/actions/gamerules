@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# the game rules worth a switch, with their current value (they live in the world, so they stay)
+if [[ "$(mc_state)" != running ]]; then jq -n '{items: [], note: "Start the server to see and change the game rules."}'; exit 0; fi
+items=""
+while IFS='|' read -r rule label; do
+  v="$(rcon gamerule "$rule" 2>/dev/null | sed -n 's/.*currently set to \(.*\)$/\1/p' | tr -d '\r' || true)"
+  [[ -n "$v" ]] || continue
+  items+="$(jq -nc --arg id "$rule" --arg t "$label" --arg v "$v" '{id: $id, title: $t, subtitle: (if $v == "true" then "on" elif $v == "false" then "off" else $v end), state: $v}')"$'\n'
+done <<'RULES'
+keep_inventory|Keep inventory when you die
+pvp|Players can hurt each other
+mob_griefing|Mobs change blocks (creepers, endermen)
+advance_time|Day and night cycle
+advance_weather|Weather changes
+spawn_monsters|Monsters spawn
+spawn_phantoms|Phantoms spawn
+show_death_messages|Death messages in the chat
+natural_health_regeneration|Health comes back by itself
+fall_damage|Fall damage
+tnt_explodes|TNT explodes
+RULES
+jq -s '{items: ., empty: "No game rules found (another game version?)"}' <<<"$items"

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+need_running
+case "$SF_INPUT" in day|noon|night|midnight) ;; *) echo "day, noon, night or midnight" >&2; exit 1 ;; esac
+rcon time set "$SF_INPUT" >/dev/null
+echo "it is $SF_INPUT now"

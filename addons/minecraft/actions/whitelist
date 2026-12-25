@@ -2,5 +2,6 @@
 # shellcheck source=addons/minecraft/actions/lib.sh
 . "$(dirname "$0")/lib.sh"
 need_running
-[[ "$SF_INPUT" =~ ^[A-Za-z0-9_]{3,16}$ ]] || { echo "not a player name" >&2; exit 1; }
-rcon whitelist add "$SF_INPUT"
+player_arg
+rcon whitelist add "$SF_INPUT" >/dev/null
+echo "$SF_INPUT is on the whitelist"
