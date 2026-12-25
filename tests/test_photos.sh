@@ -108,6 +108,15 @@ real_compose "$C" "with a GPU"
 run_photos GPU_ETC="$T/gpu" PHOTOS_HW_ACCEL=no
 ! grep -q 'devices:' "$C" && ok "PHOTOS_HW_ACCEL=no: no device" || bad "device kept with PHOTOS_HW_ACCEL=no"
 
+echo "== with an NVIDIA card: NVENC, and machine learning on the card"
+printf '%s' '{"vendor":"nvidia","model":"NVIDIA GeForce RTX 4060","device":"/dev/nvidia0","method":"nvenc"}' >"$T/gpu/gpu.json"
+run_photos GPU_ETC="$T/gpu"
+[[ $RC -eq 0 ]] && ok "module succeeded" || { bad "NVIDIA run failed"; tail -10 "$T/out"; }
+[[ "$(grep -c 'driver: nvidia' "$C")" == 2 ]] && grep -q 'image: ghcr.io/immich-app/immich-machine-learning:v3-cuda' "$C" && ! grep -q '/dev/nvidia0' "$C" \
+  && ok "the card for immich-server and the CUDA machine learning, through Docker's GPU request" || bad "nvidia compose: $(grep -nE 'nvidia|cuda|devices' "$C")"
+[[ "$(st '.immich.config.ffmpeg.accel')" == nvenc ]] && ok "Immich transcodes with NVENC" || bad "nvenc: $(st '.immich.config.ffmpeg.accel')"
+real_compose "$C" "with an NVIDIA card"
+
 echo "== an Immich admin serverforge did not create"
 ETC="$T/etc-other" run_photos
 [[ $RC -eq 0 ]] && grep -q "already has an admin that serverforge did not create" "$T/out" && ok "left alone, with instructions" || { bad "foreign admin handling"; tail -5 "$T/out"; }

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Immich on an NVIDIA card: video transcoding with NVENC and machine learning on the card (Immich's CUDA
+  image), both through Docker's GPU request.
 - People from the app (admins): `/api/v1/users` adds someone (family or admin) with a generated password
   and the keyfile for their phone, shown once (the app shows it as a QR code to scan), makes a keyfile for
   another device, gives a new password (signed out everywhere), revokes a device, removes someone. Not

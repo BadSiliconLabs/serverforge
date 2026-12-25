@@ -99,13 +99,39 @@ DB_USERNAME=postgres
 DB_DATABASE_NAME=immich
 EOF
 
-  local ml="" mlvol=""
+  # hardware video transcoding with the GPU the gpu module recorded (Intel QuickSync / VA-API, NVIDIA NVENC);
+  # with NVIDIA, machine learning runs on the card too (Immich's CUDA image)
+  local gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" hw_accel="" hw_dev="" hwdev="" nv=0
+  if [[ "${PHOTOS_HW_ACCEL:-auto}" != no && -r "$gj" ]] && have jq; then
+    hw_accel="$(jq -r '.method // empty' "$gj")"; hw_dev="$(jq -r '.device // empty' "$gj")"
+    if [[ "$(jq -r '.vendor // empty' "$gj")" == nvidia ]]; then
+      nv=1
+      hwdev="    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility, video]"
+    elif [[ -n "$hw_accel" && -n "$hw_dev" ]]; then
+      hwdev="    devices: [\"$hw_dev:$hw_dev\"]"
+    fi
+  fi
+  local ml="" mlvol="" mlgpu=""
   if is_true "$PHOTOS_ML"; then
+    [[ $nv -eq 1 ]] && mlgpu="    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+"
     ml="
   immich-machine-learning:
     container_name: immich_machine_learning
-    image: ghcr.io/immich-app/immich-machine-learning:$PHOTOS_VERSION
-    volumes:
+    image: ghcr.io/immich-app/immich-machine-learning:$PHOTOS_VERSION$([[ $nv -eq 1 ]] && echo -cuda || true)
+${mlgpu}    volumes:
       - model-cache:/cache
     env_file: [.env]
     restart: always
@@ -115,12 +141,6 @@ EOF
     mlvol="
 volumes:
   model-cache:"
-  fi
-  # hardware video transcoding with the GPU the gpu module recorded (Intel QuickSync / VA-API)
-  local gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" hw_accel="" hw_dev="" hwdev=""
-  if [[ "${PHOTOS_HW_ACCEL:-auto}" != no && -r "$gj" ]] && have jq; then
-    hw_accel="$(jq -r '.method // empty' "$gj")"; hw_dev="$(jq -r '.device // empty' "$gj")"
-    [[ -n "$hw_accel" && -n "$hw_dev" ]] && hwdev="    devices: [\"$hw_dev:$hw_dev\"]"
   fi
   # follows Immich's own release compose file (images pinned the way upstream pins them)
   write_file "$PHOTOS_DIR/compose.yaml" 0644 <<YAML
