@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- The app's background check: `POST /api/v1/me/watch` gives a device a read-only watch token (status and
+  alerts only, 90 days, one per device, gone with the device) for alerts on the phone and its home-screen
+  widget, so the full sign-in never runs in the background.
+- The NAS shares in the app, read-only (admins): `/api/v1/files` lists the shares, a share's folders
+  (nothing outside it: `..` and links out are neither shown nor followed) and sends a file. Audited.
 - The `homeassistant` add-on: Home Assistant (pinned) on your LAN (or host networking for discovery),
   USB sticks (Zigbee, Z-Wave) passed in, its configuration in the server's backups. Its panel: status
   (version, address, whether the owner account exists yet, integrations), start/stop/restart, check the

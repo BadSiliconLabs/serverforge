@@ -130,7 +130,7 @@ cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
  "plugins_cmd": "$T/fake-sfp", "docker_cmd": "$T/fake-docker", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
- "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "git_cmd": "$T/fake-git",
+ "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "git_cmd": "$T/fake-git",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -306,6 +306,31 @@ ch="$(curl -s -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked
 [[ "$ch" -gt 20 ]] && ok "chunked request bodies read too" || bad "chunked body: $ch"
 [[ "$(cl POST /api/v1/media/titles "$A" '{"q":1}' 'text/plain' | jq .code)" == 400 ]] && ok "JSON only" || bad "non-JSON accepted"
 [[ "$(cl GET /api/v1/status "" | jq .code)" == 401 ]] && ok "no token: 401" || bad "no token"
+echo "== the phone's background check (watch token)"
+W="$(cl POST /api/v1/me/watch "$A" '{}' | jq -r .body.watch)"
+[[ "$(cl GET /api/v1/status "$W" | jq .code)" == 200 && "$(cl GET /api/v1/alerts "$W" | jq .code)" == 200 ]] && ok "watch token: reads the status and the alerts" || bad "watch reads"
+[[ "$(cl GET /api/v1/me "$W" | jq .code)" == 401 && "$(cl GET /api/v1/config "$W" | jq .code)" == 401 && "$(cl POST /api/v1/plan "$W" '{"set":{}}' | jq .code)" == 401 ]] \
+  && ok "watch token: nothing else (no account, no config, no changes)" || bad "watch token too strong"
+W2="$(cl POST /api/v1/me/watch "$A" '{}' | jq -r .body.watch)"
+[[ "$(cl GET /api/v1/status "$W" | jq .code)" == 401 && "$(cl GET /api/v1/status "$W2" | jq .code)" == 200 ]] && ok "watch token: one per device (a new one replaces it)" || bad "watch replace"
+[[ "$(cl POST /api/v1/me/watch "$F" '{}' | jq .code)" == 403 ]] && ok "watch token: admins only" || bad "family watch"
+echo "== the NAS shares (read-only)"
+mkdir -p "$T/nas/public/photos/2026" "$T/nas/secret"
+printf 'hello' >"$T/nas/public/readme.txt"; printf 'JPEGDATA' >"$T/nas/public/photos/2026/a.jpg"; echo s >"$T/nas/secret/keys"
+ln -s "$T/nas/secret" "$T/nas/public/escape"; ln -s /etc/hostname "$T/nas/public/host"; ln -s photos "$T/nas/public/pics"
+r="$(cl GET /api/v1/files "$A")"
+[[ "$(jq -c '.body' <<<"$r")" == '[{"name":"public","exists":true},{"name":"gone","exists":false}]' ]] && ok "files: the shares" || bad "shares: $r"
+r="$(cl GET "/api/v1/files/public" "$A")"
+[[ "$(jq -c '[.body.entries[] | .name]' <<<"$r")" == '["photos","pics","readme.txt"]' && "$(jq '.body.entries[] | select(.name == "readme.txt") | .size' <<<"$r")" == 5 ]] \
+  && ok "files: folders first, sizes; links out of the share not shown, links inside are" || bad "list: $r"
+[[ "$(cl GET "/api/v1/files/public?path=photos/2026" "$A" | jq -r '.body.entries[0].name + " " + .body.path')" == "a.jpg photos/2026" ]] && ok "files: a folder inside" || bad "subfolder"
+for bad in "../secret" "escape" "photos/../../secret" "host"; do
+  [[ "$(cl GET "/api/v1/files/public?path=$bad" "$A" | jq .code)" == 404 ]] || bad "files: $bad reachable"
+done; ok "files: no way out of the share (.., links out)"
+[[ "$(curl -s -H "Authorization: Bearer $A" "$B/api/v1/files/public/download?path=photos/2026/a.jpg")" == JPEGDATA ]] && ok "files: download" || bad "download"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $A" "$B/api/v1/files/public/download?path=escape/keys")" == 404 \
+   && "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $A" "$B/api/v1/files/secret?path=")" == 404 ]] && ok "files: not through a link out, not another folder" || bad "download escape"
+[[ "$(cl GET /api/v1/files "$F" | jq .code)" == 403 ]] && ok "files: admins only" || bad "family files"
 echo "== SSH from the app"
 mkdir -p "$T/home/.ssh" "$T/sshetc"
 echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB me@laptop" >"$T/home/.ssh/authorized_keys"
@@ -452,9 +477,9 @@ PT="$(cl POST /api/v1/addons/preview "$A" '{"url": "https://example.org/x/weathe
 grep -q "addon installed  weather https://example.org/x/weather 0123456789ab" < <(gw audit 200) && ok "installs in the audit log, with where from and the commit" || bad "install audit"
 (cd "$T" && gw device revoke admin phone >/dev/null)
 ! grep -q serverforge-app "$T/home/.ssh/authorized_keys" && grep -q "me@laptop" "$T/home/.ssh/authorized_keys" && ok "revoked device: its SSH key goes too" || bad "ssh key survived revoke"
-[[ "$(cl GET /api/v1/me "$A" | jq .code)" == 401 && "$(cl login "$K" 'correct horse battery' | jq .code)" == 401 ]] && ok "revoked device: its tokens die, it cannot sign in" || bad "revoked device still works"
+[[ "$(cl GET /api/v1/me "$A" | jq .code)" == 401 && "$(cl GET /api/v1/status "$W2" | jq .code)" == 401 && "$(cl login "$K" 'correct horse battery' | jq .code)" == 401 ]] && ok "revoked device: its tokens (the watch token too) die, it cannot sign in" || bad "revoked device still works"
 [[ "$(cl login "$T/admin-laptop.sfkey" 'correct horse battery' | jq .code)" == 200 ]] && ok "the user's other devices keep working" || bad "other device"
-gw audit 50 >"$T/audit.txt"; grep -q 'login failed' "$T/audit.txt" && grep -q ' apply ' "$T/audit.txt" && grep -q 'media titles' "$T/audit.txt" && ok "audit: logins, failures, changes, requests" || bad "audit: $(cat "$T/audit.txt")"
+gw audit 500 >"$T/audit.txt"; grep -q 'login failed' "$T/audit.txt" && grep -q ' apply ' "$T/audit.txt" && grep -q 'media titles' "$T/audit.txt" && ok "audit: logins, failures, changes, requests" || bad "audit: $(cat "$T/audit.txt")"
 for _ in $(seq 1 9); do cl login "$T/admin-laptop.sfkey" 'nope nope nope' >/dev/null; done
 [[ "$(cl login "$T/admin-laptop.sfkey" 'correct horse battery' | jq .code)" == 429 ]] && ok "8 failures: even the right login waits (429)" || bad "no rate limit"
 echo "== the module"

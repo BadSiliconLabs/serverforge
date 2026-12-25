@@ -1536,6 +1536,91 @@
      }
     }
    }
+  },
+  "/api/v1/me/watch": {
+   "post": {
+    "summary": "A read-only token for this device's background check (GET /api/v1/status and /api/v1/alerts, nothing else), 90 days; a new one replaces the old; it goes when the device is revoked (admin accounts only)",
+    "tags": [
+     "account"
+    ],
+    "responses": {
+     "200": {
+      "description": "{watch, expires_in, reads}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/files": {
+   "get": {
+    "summary": "The NAS shares (the nas module's NAS_SAMBA_SHARES under NAS_SHARE_ROOT), read-only (admin accounts only)",
+    "tags": [
+     "files"
+    ],
+    "responses": {
+     "200": {
+      "description": "[{name, exists}]"
+     },
+     "404": {
+      "description": "no NAS here"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/files/{share}": {
+   "get": {
+    "summary": "A folder of a share (?path=sub/folder): its entries, folders first; nothing outside the share (.., symbolic links out are not shown or followed)",
+    "tags": [
+     "files"
+    ],
+    "responses": {
+     "200": {
+      "description": "{share, path, entries: [{name, dir, size, mtime}], more}"
+     },
+     "404": {
+      "description": "no such share or folder"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/files/{share}/download": {
+   "get": {
+    "summary": "A file of a share (?path=...), sent as it is. Audited",
+    "tags": [
+     "files"
+    ],
+    "responses": {
+     "200": {
+      "description": "the file"
+     },
+     "404": {
+      "description": "no such file"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
   }
  }
 }

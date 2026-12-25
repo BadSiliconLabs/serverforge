@@ -51,6 +51,8 @@ except ImportError:  # pragma: no cover
 
 CONFIG = os.environ.get("SF_GATEWAY_CONFIG", "/etc/serverforge/gateway/gateway.json")
 ACCESS_TTL, REFRESH_TTL, CHALLENGE_TTL, PLAN_TTL = 15 * 60, 30 * 86400, 120, 30 * 60
+WATCH_TTL = 90 * 86400
+WATCH_PATHS = ("/api/v1/status", "/api/v1/alerts")   # what a watch token (the phone's background check) may read
 ROLES = ("admin", "family")
 NAME_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
 SECRET_KEY_RE = re.compile(r"(PASS|TOKEN|KEY|SECRET|HASH|PRIVATE)", re.I)
@@ -98,6 +100,8 @@ def load_config():
     c.setdefault("addon_dirs", ["/opt/serverforge/addons", "/etc/serverforge/addons"])
     c.setdefault("addon_backups", "/var/backups/serverforge/addons")
     c.setdefault("git_cmd", "git")
+    c.setdefault("nas_root", "")            # the nas module's NAS_SHARE_ROOT, when it is on
+    c.setdefault("nas_shares", [])          # its share names (NAS_SAMBA_SHARES)
     return c
 
 
@@ -412,6 +416,9 @@ class Api(BaseHTTPRequestHandler):
             if p.startswith("/api/v1/auth/"):
                 return self.auth(c, m, p)
             me = self.who(c)
+            if not me and m == "GET" and p in WATCH_PATHS:   # the phone's background check: read-only, these two only
+                auth = self.headers.get("Authorization", "")
+                me = token_row(c, auth[7:] if auth.startswith("Bearer ") else "", "watch")
             if not me:
                 return self.send(401, {"error": "sign in first"})
             return self.app(c, m, p, q, me)
@@ -578,6 +585,57 @@ class Api(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             shutil.copyfileobj(f, self.wfile, 1024 * 1024)
 
+    # --- the NAS shares, read-only (admins: the shares are the admin's Samba account's)
+    def files(self, c, m, p, me, admin, devname):
+        if not admin:
+            return self.send(403, {"error": "admins only"})
+        if m != "GET":
+            return self.send(405, {"error": "GET"})
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+        if p == "/api/v1/files":
+            if not CFG["nas_root"]:
+                return self.send(404, {"error": "no NAS on this server (the nas module)"})
+            return self.send(200, [{"name": n, "exists": os.path.isdir(os.path.join(CFG["nas_root"], n))} for n in CFG["nas_shares"]])
+        mf = re.fullmatch(r"/api/v1/files/([A-Za-z0-9._-]{1,64})(/download)?", p)
+        if not mf:
+            return self.send(404, {"error": "not found"})
+        try:
+            root, full = nas_path(mf.group(1), q.get("path", ""))
+        except LookupError as e:
+            return self.send(404, {"error": str(e)})
+        if mf.group(2):
+            if not os.path.isfile(full):
+                return self.send(404, {"error": "not a file"})
+            size = os.path.getsize(full)
+            audit(c, me["user"], devname, self.ip(), "file download", f"{mf.group(1)}/{os.path.relpath(full, root)} ({size} bytes)")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition", 'attachment; filename="' + os.path.basename(full).replace('"', "") + '"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with open(full, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+            return None
+        if not os.path.isdir(full):
+            return self.send(404, {"error": "not a folder"})
+        out = []
+        with os.scandir(full) as it:
+            for e in it:
+                try:
+                    real = os.path.realpath(e.path)
+                    inside = real == root or real.startswith(root + os.sep)
+                    st = os.stat(e.path) if inside else None
+                except OSError:
+                    continue
+                if not inside or st is None:
+                    continue   # a link out of the share is not shown
+                isdir = os.path.isdir(e.path)
+                out.append({"name": e.name, "dir": isdir, "size": None if isdir else st.st_size, "mtime": int(st.st_mtime)})
+        out.sort(key=lambda x: (not x["dir"], x["name"].lower()))
+        rel = os.path.relpath(full, root)
+        return self.send(200, {"share": mf.group(1), "path": "" if rel == "." else rel, "entries": out[:5000], "more": len(out) > 5000})
+
     # --- SSH from the app (admins)
     def ssh(self, c, m, p, me, admin, devname):
         if not admin:
@@ -721,8 +779,20 @@ class Api(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True, "other_devices_signed_out": True})
         if p.startswith("/api/v1/ssh"):
             return self.ssh(c, m, p, me, admin, devname)
+        if p == "/api/v1/files" or p.startswith("/api/v1/files/"):
+            return self.files(c, m, p, me, admin, devname)
         if p == "/api/v1/addons" or p.startswith("/api/v1/addons/"):
             return self.addons(c, m, p, me, admin, devname)
+        if p == "/api/v1/me/watch" and m == "POST":
+            # a read-only token for this device's background check (status and alerts, for the alerts on the
+            # phone and its home-screen widget): it cannot change anything, and goes with the device
+            if not admin:
+                return self.send(403, {"error": "admins only (the status and alerts are)"})
+            c.execute("DELETE FROM tokens WHERE kind = 'watch' AND user = ? AND device = ?", (me["user"], me["device"]))
+            tok = new_token(c, "watch", me["user"], me["device"], WATCH_TTL)
+            c.commit()
+            audit(c, me["user"], devname, self.ip(), "watch token")
+            return self.send(200, {"watch": tok, "expires_in": WATCH_TTL, "reads": list(WATCH_PATHS)})
         if p == "/api/v1/me" and m == "GET":
             devs = [dict(r) for r in c.execute("SELECT name, created, last_seen, revoked FROM devices WHERE user = ? ORDER BY name", (me["user"],))]
             return self.send(200, {"user": me["user"], "role": me["role"], "device": devname, "devices": devs, "server": {"id": server_id(c), "name": CFG["server_name"]}})
@@ -1367,6 +1437,25 @@ def addon_source(d):
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+# ---------------------------------------------------------------- the NAS shares, read-only (admins)
+def nas_share(name):
+    if name not in CFG["nas_shares"] or not CFG["nas_root"] or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
+        raise LookupError("no such share")
+    return os.path.realpath(os.path.join(CFG["nas_root"], name))
+
+
+def nas_path(share, rel):
+    """The real path of rel inside the share; LookupError when it is not inside (.., symbolic links out)."""
+    root = nas_share(share)
+    rel = (rel or "").strip("/")
+    if "\x00" in rel or len(rel) > 1024:
+        raise LookupError("no such path")
+    full = os.path.realpath(os.path.join(root, rel))
+    if full != root and not full.startswith(root + os.sep):
+        raise LookupError("no such path")
+    return root, full
 
 
 # ---------------------------------------------------------------- SSH from the app

@@ -69,6 +69,11 @@ module_gateway() {
         jq -nc --arg n "$name" --arg u "https://$name.$DNS_DOMAIN" --argjson f "$fam" --arg a "$auth" '{name: $n, url: $u, family: $f, auth: $a}'
       done < <(_dns_apps) | jq -sc '.')"
   fi
+  local nas_root="" nas_shares="[]"
+  if [[ ",${SF_CONFIG_MODULES:-${MODULES:-}}," == *",nas,"* ]]; then   # the app browses the shares (read-only)
+    nas_root="${NAS_SHARE_ROOT:-/srv/storage}"
+    nas_shares="$(tr ',' '\n' <<<"${NAS_SAMBA_SHARES:-public}" | sed 's/^ *//; s/ *$//' | { grep -E '^[A-Za-z0-9._-]{1,64}$' || true; } | jq -Rsc 'split("\n") | map(select(. != ""))')"
+  fi
   local sso_url="" sso_host=""
   if [[ ",${SF_CONFIG_MODULES:-${MODULES:-}}," == *",sso,"* && -n "${DNS_DOMAIN:-}" ]]; then sso_url="http://127.0.0.1:9091"; sso_host="auth.$DNS_DOMAIN"; fi
 
@@ -77,12 +82,12 @@ module_gateway() {
   write_file "$etc/gateway.json" 0600 < <(jq -n --argjson port "$GATEWAY_PORT" --arg db "$R/var/lib/serverforge/gateway/gateway.db" --arg url "$url" \
     --arg name "$(hostname 2>/dev/null || echo server)" --arg ca "$ca" --arg caf "$([[ -n "$ca" ]] && echo "$root_crt")" --arg forge "$FORGE_DIR" --arg cfg "$cfgpath" \
     --arg ml "http://127.0.0.1:${MEDIALIB_PORT:-8787}" --arg sso "$sso_url" --arg ssoh "$sso_host" --argjson svc "$services" \
-    --argjson ssh "$([[ "$GATEWAY_SSH" == yes ]] && echo true || echo false)" --argjson sshport "${SSH_PORT:-22}" --arg sshuser "${ADMIN_USER:-}" \
+    --argjson ssh "$([[ "$GATEWAY_SSH" == yes ]] && echo true || echo false)" --argjson sshport "${SSH_PORT:-22}" --arg sshuser "${ADMIN_USER:-}" --arg nasroot "$nas_root" --argjson nasshares "$nas_shares" \
     '{port: $port, db: $db, server_url: $url, server_name: $name, ca_sha256: $ca, ca_file: $caf, forge_dir: $forge, config_path: $cfg,
       medialib_url: $ml, sso_url: $sso, sso_host: $ssoh, sso_passwords: "/etc/serverforge/sso/passwords.env",
       media_etc: "/etc/serverforge/media", jellyfin_url: "http://127.0.0.1:8096", services: $svc,
       ssh_enabled: $ssh, ssh_port: $sshport, ssh_user: $sshuser,
-      addon_dirs: [($forge + "/addons"), "/etc/serverforge/addons"]}')
+      addon_dirs: [($forge + "/addons"), "/etc/serverforge/addons"], nas_root: $nasroot, nas_shares: $nasshares}')
   local changed=$FILE_CHANGED
   write_file "$R/usr/local/sbin/sf-gateway" 0755 <"$FORGE_DIR/gateway/sf-gateway"
   [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
