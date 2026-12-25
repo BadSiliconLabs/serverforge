@@ -48,7 +48,16 @@ cat >"$T/fake-docker" <<EOS
 #!/bin/sh
 echo "\$*" >>"$T/docker.log"
 case "\$1" in
-  ps) printf 'media-jellyfin-1\nsso-authelia-1\n' ;;
+  ps) printf 'media-jellyfin-1\nsso-authelia-1\nmine-app-1\nmedia-sonarr-1\n' ;;
+  inspect) n="\$(eval echo "\\\$\$#")"; case "\$3" in
+      *json*) case "\$n" in
+          media-jellyfin-1) p=media s=jellyfin f=media.yml i=sha256:old ;; media-sonarr-1) p=media s=sonarr f=media.yml i=sha256:new ;;
+          sso-authelia-1) p=sso s=authelia f=sso.yml i=sha256:old ;; *) p=mine s=app f=mine.yml i=sha256:old ;; esac
+        printf '{"Image":"%s","Config":{"Image":"img/%s:latest","Labels":{"com.docker.compose.project":"%s","com.docker.compose.service":"%s","com.docker.compose.project.config_files":"%s"}}}\n' "\$i" "\$s" "\$p" "\$s" "$T/compose/\$f" ;;
+      *) [ -e "$T/broken-\$n" ] && echo "exited" || echo "running healthy" ;; esac ;;
+  image) echo sha256:new ;;
+  tag) touch "$T/tagged" ;;
+  compose) for a; do last="\$a"; done; [ "\$last" = authelia ] && { [ -e "$T/tagged" ] && rm -f "$T/broken-sso-authelia-1" || touch "$T/broken-sso-authelia-1"; }; true ;;
   logs) for i in 1 2 3 4 5; do echo "2026-12-25T10:0\$i out line \$i"; done; echo "2026-12-25T10:06 err line" >&2 ;;
   restart) [ "\$4" = "sso-authelia-1" ] && { echo "Error: cannot restart" >&2; exit 1; }; echo "\$4" ;;
 esac
@@ -288,6 +297,17 @@ r="$(cl GET '/api/v1/containers/media-jellyfin-1/logs?lines=3' "$A")"
 [[ "$(cl GET '/api/v1/containers/nope/logs' "$A" | jq .code)" == 404 && "$(cl POST '/api/v1/containers/-rm/restart' "$A" | jq .code)" == 404 ]] && ok "only containers that exist; no option-looking names" || bad "container names"
 [[ "$(cl POST '/api/v1/containers/media-jellyfin-1/restart' "$A" | jq -r .body.restarted)" == media-jellyfin-1 && "$(cl POST '/api/v1/containers/sso-authelia-1/restart' "$A" | jq .code)" == 502 ]] \
   && grep -q 'container restart  *media-jellyfin-1' < <(gw audit 30) && grep -q 'sso-authelia-1 failed' < <(gw audit 30) && ok "container restart: done or its error, audited" || bad "container restart"
+
+mkdir -p "$T/compose"; printf '# managed by serverforge\n' >"$T/compose/media.yml"; cp "$T/compose/media.yml" "$T/compose/sso.yml"; echo 'services: {}' >"$T/compose/mine.yml"
+r="$(cl POST '/api/v1/containers/media-jellyfin-1/update' "$A")"
+[[ "$(jq -r .body.updated <<<"$r")" == media-jellyfin-1 ]] && grep -q "compose -p media -f $T/compose/media.yml up -d --no-deps jellyfin" "$T/docker.log" && grep -q 'container update  *media-jellyfin-1: img/jellyfin:latest' < <(gw audit 30) \
+  && ok "container update: recreated on the new image with its compose project, audited" || bad "container update: $r"
+r="$(cl POST '/api/v1/containers/sso-authelia-1/update' "$A")"
+[[ "$(jq .code <<<"$r")" == 409 && "$(jq .body.rolled_back <<<"$r")" == true ]] && grep -q 'tag sha256:old img/authelia:latest' "$T/docker.log" && [[ ! -e "$T/broken-sso-authelia-1" ]] && grep -q 'failed, rolled back' < <(gw audit 30) \
+  && ok "container update: did not come up, so the old image is back (and said)" || bad "container rollback: $r"
+[[ "$(cl POST '/api/v1/containers/mine-app-1/update' "$A" | jq -r .body.error)" == *"by hand"* && "$(cl POST '/api/v1/containers/media-sonarr-1/update' "$A" | jq -r .body.error)" == *newest* ]] \
+  && ok "container update: not your own compose apps, not when there is nothing newer" || bad "container update refusals"
+[[ "$(cl POST '/api/v1/containers/media-jellyfin-1/update' "$F" | jq .code)" == 403 ]] && ok "container update: admins only" || bad "container update for family"
 
 echo "== your own password"
 (cd "$T" && gw device add maria phone2 --no-qr >/dev/null)

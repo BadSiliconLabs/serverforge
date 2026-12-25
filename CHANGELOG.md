@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- App updates from the app: `POST /api/v1/containers/<name>/update` recreates one of serverforge's
+  apps on the newer image the weekly check already downloaded (only containers whose compose file says
+  "managed by serverforge"). If it does not come up running (and healthy, if it has a health check)
+  within `update_wait` seconds (90), the old image is put back and the app runs on it again; the answer
+  says so, with the last log lines. Audited; admins only.
 - History: the gateway samples CPU (load per core), memory, disk and network every 5 minutes and keeps 30
   days; `/api/v1/history?hours=6|24|168|720` returns them averaged into at most 288 points, and the app
   draws them (Overview > History).

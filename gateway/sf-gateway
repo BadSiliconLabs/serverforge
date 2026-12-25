@@ -105,6 +105,7 @@ def load_config():
     c.setdefault("proc", "/proc")
     c.setdefault("history_disk", "/")       # the filesystem whose fill the history follows
     c.setdefault("history_every", 300)      # seconds between samples; 30 days are kept
+    c.setdefault("update_wait", 90)         # seconds an updated container has to come up healthy
     return c
 
 
@@ -911,7 +912,7 @@ class Api(BaseHTTPRequestHandler):
         # --- admin only
         if p.startswith("/api/v1/plugins"):
             return self.plugins(c, m, p, q, me, devname)
-        mc = re.fullmatch(r"/api/v1/containers/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/(logs|restart)", p)
+        mc = re.fullmatch(r"/api/v1/containers/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/(logs|restart|update)", p)
         if mc:
             return self.container(c, m, mc.group(1), mc.group(2), q, me, devname)
         if p == "/api/v1/status" and m == "GET":
@@ -1011,7 +1012,61 @@ class Api(BaseHTTPRequestHandler):
             if r.returncode != 0:
                 return self.send(502, {"error": (r.stderr.decode(errors="replace").strip() or "docker restart failed")[-300:]})
             return self.send(200, {"restarted": name})
+        if action == "update" and m == "POST":
+            return self.container_update(c, me, devname, name, docker)
         return self.send(405, {"error": "method not allowed"})
+
+    def container_update(self, c, me, devname, name, docker):
+        """Recreate one of serverforge's apps on the newer image the weekly check downloaded; when the new
+        container does not come up (running, healthy if it has a health check), the old image is put back."""
+        try:
+            info = json.loads(docker("inspect", "-f", "{{json .}}", name).stdout or b"null")
+        except ValueError:
+            info = None
+        if not isinstance(info, dict):
+            return self.send(404, {"error": f"cannot inspect {name}"})
+        labels = (info.get("Config") or {}).get("Labels") or {}
+        ref, old = (info.get("Config") or {}).get("Image", ""), info.get("Image", "")
+        project, service = labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
+        files = [f for f in (labels.get("com.docker.compose.project.config_files") or "").split(",") if f]
+        if not (project and service and files):
+            return self.send(409, {"error": f"{name} is not a compose app: update it by hand"})
+        try:
+            managed = all("managed by serverforge" in open(f, encoding="utf-8", errors="replace").read(4096) for f in files)
+        except OSError:
+            managed = False
+        if not managed:
+            return self.send(409, {"error": f"{name} is not one of serverforge's apps (its compose file is yours): update it by hand"})
+        new = docker("image", "inspect", "-f", "{{.Id}}", ref).stdout.decode(errors="replace").strip()
+        if not new or new == old:
+            return self.send(409, {"error": f"{name} already runs the newest {ref} downloaded (the weekly check downloads newer ones)"})
+        compose = ["compose", "-p", project] + [x for f in files for x in ("-f", f)]
+
+        def up():
+            return docker(*compose, "up", "-d", "--no-deps", service, timeout=600)
+
+        def comes_up():
+            end = time.time() + int(CFG["update_wait"])
+            while True:
+                st = docker("inspect", "-f", "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", name).stdout.decode(errors="replace").split()
+                if st and st[0] == "running" and (len(st) == 1 or st[1] == "healthy"):
+                    return True
+                if (st and st[0] in ("exited", "dead")) or (len(st) > 1 and st[1] == "unhealthy") or time.time() > end:
+                    return False
+                time.sleep(3)
+
+        r = up()
+        if r.returncode == 0 and comes_up():
+            audit(c, me["user"], devname, self.ip(), "container update", f"{name}: {ref}")
+            return self.send(200, {"updated": name, "image": ref})
+        tail = docker("logs", "--tail", "20", name, timeout=30)
+        why = ((tail.stdout + tail.stderr).decode(errors="replace").strip().splitlines() or [r.stderr.decode(errors="replace").strip()])[-5:]
+        docker("tag", old, ref)          # the old image under its name again
+        back = up()
+        audit(c, me["user"], devname, self.ip(), "container update", f"{name}: {ref} failed, rolled back" + ("" if back.returncode == 0 else " (rollback failed too)"))
+        return self.send(409, {"error": f"{name} did not come up on the new image: it runs the old one again" if back.returncode == 0
+                               else f"{name} did not come up on the new image, and putting the old one back failed: look at it on the server",
+                               "rolled_back": back.returncode == 0, "log": why})
 
     # --- the services' plugins, through sf-plugins (what the app changes is recorded in /etc/serverforge/plugins)
     def plugins(self, c, m, p, q, me, devname):

@@ -1274,6 +1274,71 @@
     }
    }
   },
+  "/api/v1/containers/{name}/update": {
+   "post": {
+    "summary": "Recreate one of serverforge's apps on the newer image the weekly check downloaded (admin accounts only; audited). If the new container does not come up running (and healthy, with a health check) within update_wait seconds, the old image is put back and the container recreated on it.",
+    "tags": [
+     "server"
+    ],
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Updated",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "updated": {
+           "type": "string"
+          },
+          "image": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such container"
+     },
+     "409": {
+      "description": "Not a serverforge compose app, nothing newer downloaded, or the new image failed (rolled_back says whether the old one runs again; log has the last lines)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "string"
+          },
+          "rolled_back": {
+           "type": "boolean"
+          },
+          "log": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/ssh": {
    "get": {
     "summary": "SSH from the app: the server's admin account, its SSH port, the host key fingerprints to check, and whether this device's key is authorized (admin accounts only)",
