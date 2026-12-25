@@ -25,7 +25,24 @@ function show(v) {
   if (v === "media" && !mStarted) { mStarted = true; setTab(mTab); }
   if (live.cpu) renderLive(live);
   if (slow.info) renderSlow(slow);
+  if (v === "system") loadAudit();
   window.scrollTo(0, 0);
+}
+
+// what was done from the dashboard (sign-ins, requests), newest first
+async function loadAudit() {
+  let d;
+  try { d = await get("/api/audit"); } catch (e) { return; }
+  const tb = document.querySelector("#atable tbody"); clear(tb);
+  const when = (t) => { const x = new Date(t * 1000); return x.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + x.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }); };
+  (d.entries || []).slice(0, 100).forEach((e) => {
+    const tr = el("tr"), what = el("td", e.action === "sign-in failed" ? "warn-text" : "");
+    what.append(el("strong", "", e.action), document.createTextNode(e.detail ? " " + e.detail : ""));
+    tr.append(el("td", "", when(e.at)), el("td", "", e.user || "–"), what, el("td", "muted hide-sm", e.ip || ""));
+    tb.append(tr);
+  });
+  $("audit-empty").hidden = (d.entries || []).length > 0;
+  $("audit-sum").textContent = d.enabled ? (d.entries || []).length + " recent" : "not kept on this server";
 }
 window.addEventListener("hashchange", () => show(location.hash.slice(1)));
 

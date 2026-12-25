@@ -165,9 +165,10 @@ UNIT
   write_file "$conf/config.json" 0640 < <(jq -n \
     --arg bind "$DASH_BIND" --argjson port "$DASH_PORT" --arg title "$DASH_TITLE" --arg auth "$conf/auth.json" \
     --arg sshu "${ADMIN_USER:-admin}" --argjson sshp "${SSH_PORT:-22}" --arg host "$(server_ip)" \
-    --arg snap "$snap" --argjson links "${links:-[]}" --argjson trust "$trust" --arg ps "$proxy_secret" \
+    --arg snap "$snap" --argjson links "${links:-[]}" --argjson trust "$trust" --arg ps "$proxy_secret" --arg svc "$svc" \
     --args '{bind:$bind, port:$port, title:$title, auth_file:$auth, ssh_user:$sshu, ssh_port:$sshp, public_host:$host,
-             docker_snapshot:$snap, links:$links, names:{}, trust_proxy:$trust, proxy_secret:$ps, allowed_hosts:$ARGS.positional}' "${hosts[@]}")
+             docker_snapshot:$snap, links:$links, names:{}, trust_proxy:$trust, proxy_secret:$ps, allowed_hosts:$ARGS.positional,
+             audit_file:("/var/lib/" + $svc + "/audit.jsonl")}' "${hosts[@]}")
   [[ "$DRY_RUN" == "1" ]] || { chown root:"$svc" "$conf/config.json"; [[ "$FILE_CHANGED" -eq 1 ]] && changed=1; }
 
   # --- systemd unit (sandboxed: no capabilities, read-only filesystem, own tmp, syscall filter)
@@ -204,6 +205,9 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 MemoryMax=256M
+# the one place it may write: its log of what was done from it (audit.jsonl), root and the dashboard only
+StateDirectory=$svc
+StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target

@@ -40,7 +40,7 @@ http.server.HTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' "$MLPO
 cat >"$T/config.json" <<JSON
 {"bind":"127.0.0.1","port":$PORT,"gpu_json":"$T/gpu.json","links_env":"$T/links.env","health_dir":"$T/health","medialib_url":"http://127.0.0.1:$MLPORT/api/stats","title":"Test <b>Box</b>","auth_file":"$T/auth.json","ssh_user":"boss","ssh_port":2222,"public_host":"203.0.113.9",
  "names":{"$PORT":"Dashboard"},"links":[{"name":"Router","url":"http://192.168.1.1","note":"gateway"}],"docker_socket":"/nonexistent.sock",
- "allowed_hosts":["localhost","127.0.0.1","::1"]}
+ "allowed_hosts":["localhost","127.0.0.1","::1"], "audit_file":"$T/audit.jsonl"}
 JSON
 python3 "$HERE/dashboard/app.py" --config "$T/config.json" >"$T/log" 2>&1 &
 PID=$!
@@ -126,7 +126,13 @@ done
 jq -e --argjson fp "$FAKEPORT" '[.services[]|select(.port==$fp and .web==true and .title=="Fake App" and .scope=="loopback")]|length==1' <<<"$S" >/dev/null && ok "discovered a new web service and read its title" || bad "web service discovery"
 kill $FAKE 2>/dev/null || true
 
+a="$(curl -s -b "$JAR" "$U/api/audit")"
+jq -e '.enabled and (.entries | map(.action) | index("signed in") != null) and (.entries | map(.action) | index("sign-in failed") != null)
+       and (.entries[] | select(.action == "requested") | .detail) == "Dune movie 2021" and .entries[0].at >= .entries[-1].at' <<<"$a" >/dev/null \
+  && ok "audit: sign-ins (and failed ones), the request with its title, newest first" || bad "audit: $a"
+expect "audit: signed out -> 401" "$(code "$U/api/audit")" 401
 expect "logout works"                            "$(code -b "$JAR" -c "$JAR" -X POST "$U/logout")" 303
+grep -q '"signed out"' "$T/audit.jsonl" && [[ "$(stat -c %a "$T/audit.jsonl")" == 600 ]] && ok "audit: the sign-out too; the file is 0600" || bad "audit file: $(stat -c %a "$T/audit.jsonl")"
 expect "session is dead after logout"            "$(code -b "$JAR" "$U/api/live")" 401
 
 expect "foreign Host header refused (DNS rebinding)"  "$(code -H 'Host: evil.example:8880' "$U/login")" 400

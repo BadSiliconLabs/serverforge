@@ -388,6 +388,8 @@ class Handler(BaseHTTPRequestHandler):
             with State.collector.lock:
                 data = dict(State.collector.slow)
             return self.send_json(data)
+        if path == "/api/audit":     # what was done from here, newest first
+            return self.send_json({"entries": audit_read(), "enabled": bool(State.cfg.get("audit_file"))})
         if path == "/api/me":
             return self.send_json({"user": State.auth.get("user"), "title": State.cfg.get("title", "Server")})
         if path == "/api/library":   # your files (medialib's /api/items), by kind
@@ -419,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(413, b"bad or too large request body", "text/plain")
         body = self.rfile.read(length).decode("utf-8", "replace")
         if path == "/logout":
+            if self.session_user():
+                audit(self.session_user(), self.client_ip(), "signed out")
             c = SimpleCookie(self.headers.get("Cookie", ""))
             if "sfd_session" in c:
                 with State.lock:
@@ -437,6 +441,17 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, AttributeError):
                 return self.send_json({"error": "bad JSON"}, 400)
             code, data = medialib_proxy(State.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats"), "POST", path, body=entry)
+            what = {"wanted": "requested", "titles": "noted", "franchise": "requested a franchise", "import": "imported a list"}.get(path.split("/")[2], path)
+            if path.endswith("/forget"):
+                what = "forgot"
+            elif re.fullmatch(r"/api/titles/\d+", path):
+                what = "changed a title"
+            detail = " ".join(str(entry.get(k)) for k in ("query", "artist", "kind", "year", "status") if entry.get(k)) or path
+            if isinstance(entry.get("items"), list):
+                detail = f"{len(entry['items'])} titles: " + ", ".join(str(i.get("query", "")) for i in entry["items"][:5] if isinstance(i, dict))
+            if path == "/api/import":
+                detail = f"{len(str(entry.get('text', '')).splitlines())} lines" + (f" as {entry.get('status')}" if entry.get("status") else "")
+            audit(self.session_user(), self.client_ip(), what, detail + ("" if code < 400 else f" (failed: {code})"))
             return self.send_json(data, code)
         if path != "/login":
             return self.send_bytes(404, b"not found", "text/plain")
@@ -470,6 +485,7 @@ class Handler(BaseHTTPRequestHandler):
         if not good:
             time.sleep(1.0)
             sys.stderr.write("login failed from %s\n" % ip)
+            audit(user[:40], ip, "sign-in failed")
             return self.login_page("Wrong username or password.", 401)
         tok = secrets.token_urlsafe(32)
         with State.lock:
@@ -478,7 +494,43 @@ class Handler(BaseHTTPRequestHandler):
             for k in [k for k, v in State.sessions.items() if v < time.time()]:
                 State.sessions.pop(k, None)
         sys.stderr.write("login ok from %s\n" % ip)
+        audit(user, ip, "signed in")
         return self.redirect("/", [self.cookie(tok, SESSION_TTL)])
+
+
+def audit(user, ip, action, detail=""):
+    """what was done from the dashboard: one JSON line in audit_file (its state directory), the newest ~2000 kept"""
+    path = State.cfg.get("audit_file")
+    if not path:
+        return
+    rec = {"at": round(time.time()), "user": user or "", "ip": ip or "", "action": action[:40], "detail": str(detail)[:300]}
+    try:
+        with State.lock:
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+            if os.path.getsize(path) > 1024 * 1024:      # keep it small: the newest lines only
+                lines = open(path, encoding="utf-8").read().splitlines()[-2000:]
+                tmp = path + ".tmp"
+                with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines) + "\n")
+                os.replace(tmp, path)
+    except OSError as e:
+        sys.stderr.write("audit: cannot write %s: %s\n" % (path, e))
+
+
+def audit_read(n=200):
+    path = State.cfg.get("audit_file")
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()[-n:] if path else []
+    except OSError:
+        lines = []
+    out = []
+    for line in reversed(lines):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
 
 
 def re_escape_html(s):

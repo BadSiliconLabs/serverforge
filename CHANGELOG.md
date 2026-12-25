@@ -12,6 +12,10 @@
   and a coloured initial for each app.
 
 ### Added
+- The dashboard keeps a log of what was done from it: sign-ins (and failed ones, with the address),
+  sign-outs, and every request to the media catalog with its title and result; System > What was done
+  here, or `/api/audit`. It lives in the service's own state directory (`/var/lib/serverforge-dash/`,
+  0600, the newest ~2000 entries), the only place the sandboxed dashboard may write.
 - The dashboard can be installed on a phone ("Add to home screen"): a web-app manifest, the ember anvil
   as its icon (maskable too), the status bar in its colours, and an offline page when the server does not
   answer. Its service worker keeps only that page (and its style, logo and font); the dashboard's data is
