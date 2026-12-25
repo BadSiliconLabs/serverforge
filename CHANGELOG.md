@@ -13,6 +13,8 @@
   server. Revoke a lost phone with `sf-gateway device revoke USER DEVICE`. Everything is in an audit
   log (`sf-gateway audit`). Listens on 127.0.0.1 only; HTTPS through Caddy (`GATEWAY_DOMAIN`, or
   `gateway.<DNS_DOMAIN>` at home).
+- The app opens Jellyfin signed in: the gateway's Jellyfin session also gives the server id the web
+  client keys its sign-in on.
 
 ## 1.9.0: the media catalog (wanted, known, franchises, Seerr both ways), a new dashboard
 

@@ -167,8 +167,8 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [ ] Behind `sso`, the *arr apps still show their own login after Authelia (in the app and in browsers). Option:
       set their `AuthenticationMethod` to `External` when Authelia guards them and they are not exposed
       (`EXPOSE_*`); then anything on the server itself reaches them without a login. The user's call.
-- [ ] A release signing key for the APK (now the debug key), and a GitHub release with the APKs.
-- [ ] Jellyfin opens signed in (the gateway already hands out a token; the web client needs it in localStorage).
+- [x] A release signing key for the APK, and GitHub releases with the APKs (app 0.2.0).
+- [x] Jellyfin opens signed in (app 0.2.0).
 - [ ] Family accounts get their own Jellyfin user (now `/sessions/jellyfin` is admin only).
 - [ ] Android share sheet: share a title from any app → "want" it.
 - [ ] Alerts as push notifications in the app (today: ntfy/Telegram/e-mail via `notify`).

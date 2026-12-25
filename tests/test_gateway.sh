@@ -29,6 +29,7 @@ EOS
 chmod +x "$T/forge/setup.sh"
 printf 'MODULES="media"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret123"\n' >"$T/config.env"
 printf 'admin_PASSWORD=ssopw-admin\n' >"$T/etc/sso.env"
+printf 'JF_USER=jfadmin\nJF_PASS=jfpw\n' >"$T/etc/credentials.env"
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n' >"$T/etc/root.crt"
 cat >"$T/fake.py" <<'EOS'
 import json, sys, http.server
@@ -44,6 +45,11 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         log.write("POST " + self.path + " " + body + "\n"); log.flush()
+        if self.path == "/jf/Users/AuthenticateByName":
+            d = json.loads(body)
+            if d == {"Username": "jfadmin", "Pw": "jfpw"} and 'DeviceId="sfgw-' in (self.headers.get("Authorization") or ""):
+                return self.out(200, {"AccessToken": "jftok", "ServerId": "srv1", "User": {"Id": "u1", "ServerName": "box"}})
+            return self.out(401, {})
         if self.path == "/sso/api/firstfactor":
             d = json.loads(body)
             if d.get("password") == "ssopw-admin": return self.out(200, {"status": "OK"}, {"Set-Cookie": "authelia_session=sess123; Path=/; HttpOnly"})
@@ -56,7 +62,7 @@ EOS
 cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
- "sso_passwords": "$T/etc/sso.env", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
+ "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -148,6 +154,9 @@ grep -q 'POST /api/titles {"query": "tmdb:438631", "kind": "movie", "by": "maria
 echo "== sessions for the web apps"
 r="$(cl POST /api/v1/sessions/authelia "$A")"
 jq -e '.code == 200 and .body.cookie.name == "authelia_session" and .body.cookie.value == "sess123"' <<<"$r" >/dev/null && ok "the single sign-on session handed to the app" || bad "authelia: $r"
+r="$(cl POST /api/v1/sessions/jellyfin "$A")"
+[[ "$(jq -r '.body | "\(.token) \(.user_id) \(.server_id)"' <<<"$r")" == "jftok u1 srv1" ]] && ok "Jellyfin: a token, the user and the server id (the app opens it signed in)" || bad "jellyfin session: $r"
+[[ "$(cl POST /api/v1/sessions/jellyfin "$F" | jq .code)" == 501 ]] && ok "Jellyfin for family accounts: not yet, and says so" || bad "jellyfin for maria"
 [[ "$(cl POST /api/v1/sessions/authelia "$F" | jq .code)" == 404 ]] && ok "no single sign-on account (maria): says so" || bad "authelia for maria"
 
 echo "== server changes: plan, approve, run"

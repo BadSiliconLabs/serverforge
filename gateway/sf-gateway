@@ -593,7 +593,9 @@ class Api(BaseHTTPRequestHandler):
         if code != 200 or not data:
             return self.send(502, {"error": "Jellyfin did not accept the sign-in"})
         audit(c, me["user"], devname, self.ip(), "session jellyfin")
-        return self.send(200, {"token": data.get("AccessToken"), "user_id": (data.get("User") or {}).get("Id")})
+        # the server's id too: Jellyfin's web client keeps its sign-in per server id (the app opens it signed in)
+        return self.send(200, {"token": data.get("AccessToken"), "user_id": (data.get("User") or {}).get("Id"),
+                               "server_id": data.get("ServerId"), "server_name": (data.get("User") or {}).get("ServerName") or CFG["server_name"]})
 
 
 # ---------------------------------------------------------------- commands
