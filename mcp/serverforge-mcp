@@ -28,6 +28,14 @@ The services' plugins (the plugins module: Jellyfin, Navidrome, Nextcloud, Crowd
   plugins_change(..., approval_token)  that change, recorded so every serverforge run keeps it
 A plugin is code from outside that runs on the server: name it and where it comes from, and wait for yes.
 
+Add-ons (addons/<name>/ shipped, /etc/serverforge/addons/<name>/ your own), their panels:
+  addons_list(config?)                 the add-ons, and whether the config turns them on (MODULES)
+  addon_panel(name, config?)           its panel (tabs, actions with their inputs) and its status
+  addon_read(name, source)             a read-only action: status, logs, a list's source
+  addon_preview(name, action, input?)  what an action is (label, input checked, its warning); an approval token
+  addon_run(name, action, input?, approval_token)   run it (same arguments, 30 minutes, once)
+An action changes the add-on (stops a game server, bans a player, restores a backup): say which, and wait for yes.
+
 The token is how "dry run first, show the user, then apply" is enforced by the tool itself: an
 agent cannot apply a plan it has not produced, and a config edited after the dry run needs a new
 one. Show the user the plan (and every hard stop in AGENTS.md) before calling apply.
@@ -402,8 +410,203 @@ PLUGIN_TOOLS = {
 }
 
 
+# ---------------------------------------------------------------- add-ons (their panels)
+import re as _re
+
+ADDON_RE = _re.compile(r"^[a-z][a-z0-9]{1,23}$")
+ACTION_RE = _re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+ADDON_DIRS = [os.environ.get("SF_MCP_ADDONS_SHIPPED", os.path.join(os.path.dirname(HERE), "addons")),
+              os.environ.get("SF_MCP_ADDONS_OWN", "/etc/serverforge/addons")]
+
+
+def _addon_trusted(path, shipped):
+    if os.path.islink(path):
+        return False
+    if shipped:
+        return True
+    st = os.lstat(path)
+    return st.st_uid == os.geteuid() and not st.st_mode & 0o022
+
+
+def _addons():
+    out = {}
+    for i, base in enumerate(ADDON_DIRS):
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for n in names:
+            d = os.path.join(base, n)
+            if n in out or not ADDON_RE.fullmatch(n) or not all(os.path.isfile(os.path.join(d, f)) for f in ("module.sh", "addon.json")):
+                continue
+            if _addon_trusted(d, i == 0) and _addon_trusted(os.path.join(d, "addon.json"), i == 0):
+                out[n] = (d, i == 0)
+    return out
+
+
+def _addon_manifest(name, d):
+    with open(os.path.join(d, "addon.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    panel = m.get("panel") if isinstance(m.get("panel"), dict) else {}
+    acts = [a for a in panel.get("actions", []) if isinstance(a, dict) and ACTION_RE.fullmatch(str(a.get("id", "")))]
+    sources = {v for v in (panel.get("status"), panel.get("logs")) if isinstance(v, str) and ACTION_RE.fullmatch(v)}
+    for t in panel.get("tabs", []):
+        for b in (t.get("blocks", []) if isinstance(t, dict) else []):
+            if isinstance(b, dict):
+                sources |= {v for v in (b.get("source"), b.get("log")) if isinstance(v, str) and ACTION_RE.fullmatch(v)}
+    return {"name": name, "title": m.get("title") or name, "description": m.get("description", ""), "panel": panel, "actions": acts, "sources": sorted(sources)}
+
+
+def _config_modules(config):
+    path = config or "/etc/serverforge/config.env"
+    try:
+        for line in open(path, encoding="utf-8"):
+            if line.strip().startswith("MODULES="):
+                return {x.strip() for x in line.split("=", 1)[1].split("#")[0].strip().strip('"').strip("'").split(",") if x.strip()}
+    except OSError:
+        pass
+    return set()
+
+
+def _addon_get(name):
+    found = _addons()
+    if name not in found:
+        raise ValueError(f"no add-on {name!r} (addons_list shows them)")
+    d, shipped = found[name]
+    return d, shipped, _addon_manifest(name, d)
+
+
+def _addon_input_ok(spec, text):
+    want = spec.get("input") if spec else None
+    if not want:
+        return text == ""
+    if not isinstance(want, dict) or len(text) > 1000 or "\n" in text or "\x00" in text:
+        return False
+    if want.get("type") == "choice":
+        return text in {str(o.get("value") if isinstance(o, dict) else o) for o in want.get("options", [])}
+    return bool(_re.fullmatch(str(want.get("pattern", r"^[^\x00-\x1f]{1,200}$")), text))
+
+
+def _addon_exec(name, d, shipped, action, text=""):
+    script = os.path.join(d, "actions", action)
+    if not os.path.isfile(script) or not os.access(script, os.X_OK) or not _addon_trusted(script, shipped):
+        return {"ok": False, "error": f"{name} has no action {action}"}
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "SF_ADDON": name, "SF_INPUT": text,
+           "FORGE_DIR": os.path.dirname(HERE)}
+    try:
+        r = subprocess.run([script], cwd=d, env=env, input="", capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "it took longer than 5 minutes and was stopped"}
+    out = (r.stdout or "")[-65536:]
+    if r.returncode != 0:
+        lines = [x for x in ((r.stderr or "") + "\n" + out).splitlines() if x.strip()]
+        return {"ok": False, "error": lines[-1] if lines else f"failed (exit {r.returncode})"}
+    try:
+        return {"ok": True, "output": json.loads(out)}
+    except ValueError:
+        return {"ok": True, "output": out}
+
+
+def tool_addons_list(a):
+    on = _config_modules(a.get("config"))
+    out = []
+    for name, (d, shipped) in _addons().items():
+        try:
+            man = _addon_manifest(name, d)
+        except (OSError, ValueError):
+            continue
+        out.append({"name": name, "title": man["title"], "description": man["description"], "installed": name in on, "own": not shipped})
+    return {"ok": True, "addons": out}
+
+
+def tool_addon_panel(a):
+    d, shipped, man = _addon_get(str(a.get("name", "")))
+    doc = {"ok": True, "name": man["name"], "title": man["title"], "installed": man["name"] in _config_modules(a.get("config")),
+           "tabs": man["panel"].get("tabs", []), "actions": man["actions"], "read_only": man["sources"]}
+    st = man["panel"].get("status")
+    if doc["installed"] and isinstance(st, str) and ACTION_RE.fullmatch(st):
+        doc["status"] = _addon_exec(man["name"], d, shipped, st).get("output")
+    return doc
+
+
+def tool_addon_read(a):
+    d, shipped, man = _addon_get(str(a.get("name", "")))
+    src = str(a.get("source", ""))
+    if src not in man["sources"]:
+        return {"ok": False, "error": f"{src!r} is not a read-only action of {man['name']} (read_only in addon_panel)"}
+    return _addon_exec(man["name"], d, shipped, src)
+
+
+def _addon_fp(a):
+    return "addon:" + hashlib.sha256(json.dumps([a.get("name"), a.get("action"), str(a.get("input") or "")]).encode()).hexdigest()
+
+
+def tool_addon_preview(a):
+    d, shipped, man = _addon_get(str(a.get("name", "")))
+    spec = next((x for x in man["actions"] if x["id"] == a.get("action")), None)
+    if spec is None:
+        return {"ok": False, "error": f"{man['name']} has no action {a.get('action')!r} (addon_panel lists them)"}
+    text = str(a.get("input") or "")
+    if not _addon_input_ok(spec, text):
+        return {"ok": False, "error": "input not accepted: " + json.dumps(spec.get("input"))}
+    token = hmac.new(KEY, _addon_fp(a).encode() + secrets.token_bytes(8), "sha256").hexdigest()[:32]
+    ISSUED[token] = (_addon_fp(a), time.time())
+    return {"ok": True, "addon": man["title"], "action": spec.get("label") or spec["id"], "input": text or None,
+            "warning": spec.get("confirm"), "approval_token": token,
+            "next": "Tell the user exactly this (and the warning, if any). Only after they agree, call addon_run with the same arguments and this approval_token (30 minutes, once)."}
+
+
+def tool_addon_run(a):
+    token = a.get("approval_token") or ""
+    entry = ISSUED.get(token)
+    if not entry or not entry[0].startswith("addon:"):
+        return {"ok": False, "error": "no valid approval_token: run addon_preview, tell the user, then addon_run with its token"}
+    del ISSUED[token]
+    if time.time() - entry[1] > TOKEN_TTL:
+        return {"ok": False, "error": "the approval_token expired: run addon_preview again"}
+    if entry[0] != _addon_fp(a):
+        return {"ok": False, "error": "this is not the action the preview showed: run addon_preview for it"}
+    d, shipped, man = _addon_get(str(a.get("name", "")))
+    if man["name"] not in _config_modules(a.get("config")):
+        return {"ok": False, "error": f"{man['title']} is not set up (not in MODULES)"}
+    return _addon_exec(man["name"], d, shipped, str(a["action"]), str(a.get("input") or ""))
+
+
+ADDON_PROPS = {"name": {"type": "string"}, "config": {"type": "string", "description": "absolute path of config.env (default /etc/serverforge/config.env)"}}
+ADDON_TOOLS = {
+    "addons_list": {
+        "description": "The add-ons on this server (shipped and your own), and whether the config turns them on.",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"config": ADDON_PROPS["config"]}},
+        "run": tool_addons_list,
+    },
+    "addon_panel": {
+        "description": "An add-on's panel: its tabs, its actions (with their inputs, states and warnings), the read-only actions, and its status.",
+        "inputSchema": {"type": "object", "required": ["name"], "additionalProperties": False, "properties": ADDON_PROPS},
+        "run": tool_addon_panel,
+    },
+    "addon_read": {
+        "description": "Run a read-only action of an add-on (its status, its log, the source of one of its lists) and return what it printed.",
+        "inputSchema": {"type": "object", "required": ["name", "source"], "additionalProperties": False, "properties": {"name": {"type": "string"}, "source": {"type": "string"}}},
+        "run": tool_addon_read,
+    },
+    "addon_preview": {
+        "description": "What an add-on action would be (label, input checked, its warning), without running it. Returns an approval_token for addon_run.",
+        "inputSchema": {"type": "object", "required": ["name", "action"], "additionalProperties": False,
+                        "properties": {"name": {"type": "string"}, "action": {"type": "string"}, "input": {"type": "string"}}},
+        "run": tool_addon_preview,
+    },
+    "addon_run": {
+        "description": "Run the add-on action addon_preview showed (same arguments, its approval_token: 30 minutes, once). Only after the user agreed.",
+        "inputSchema": {"type": "object", "required": ["name", "action", "approval_token"], "additionalProperties": False,
+                        "properties": {**ADDON_PROPS, "action": {"type": "string"}, "input": {"type": "string"}, "approval_token": {"type": "string"}}},
+        "run": tool_addon_run,
+    },
+}
+
+
 TOOLS.update(MEDIA_TOOLS)
 TOOLS.update(PLUGIN_TOOLS)
+TOOLS.update(ADDON_TOOLS)
 
 
 def reply(mid, result=None, error=None):

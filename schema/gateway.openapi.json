@@ -1511,6 +1511,31 @@
      }
     }
    }
+  },
+  "/api/v1/addons/{name}/download/{action}": {
+   "get": {
+    "summary": "A file one of the add-on's lists offers (?item=<file name>): the list's download action prints the item's path, the gateway checks it (that very file, not a link) and sends it as it is. Audited",
+    "tags": [
+     "addons"
+    ],
+    "responses": {
+     "200": {
+      "description": "the file (application/octet-stream)"
+     },
+     "400": {
+      "description": "item is not a file name"
+     },
+     "404": {
+      "description": "no such add-on, download or file"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
   }
  }
 }

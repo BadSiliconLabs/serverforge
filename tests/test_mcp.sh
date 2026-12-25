@@ -30,7 +30,7 @@ iserr() { jq -r "select(.id == $1) | .result.isError" <<<"$2"; }
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 [[ "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$out")" == serverforge && "$(jq -r 'select(.id == 1) | .result.capabilities | has("tools")' <<<"$out")" == true ]] && ok "initialize: server info, tools capability" || bad "initialize: $out"
 [[ "$(wc -l <<<"$out")" -eq 2 ]] && ok "no answer to the notification" || bad "answered a notification"
-[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "apply,drift,dry_run,list_modules,media_franchise,media_import,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,plugins_change,plugins_inspect,plugins_list,plugins_preview,status" ]] && ok "six setup tools, nine for the media catalog, four for plugins" || bad "tools: $out"
+[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "addon_panel,addon_preview,addon_read,addon_run,addons_list,apply,drift,dry_run,list_modules,media_franchise,media_import,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,plugins_change,plugins_inspect,plugins_list,plugins_preview,status" ]] && ok "six setup tools, nine for the media catalog, four for plugins, five for add-ons" || bad "tools: $out"
 
 C="$T/config.env"
 out="$(mcp "$(call 3 apply "{\"config\":\"$C\",\"approval_token\":\"made-up\"}")")"
@@ -154,5 +154,48 @@ print(json.dumps([other.get("ok"), good.get("changed"), again.get("ok")]))
 EOP
 [[ "$(cat "$T/flow.out")" == "[false, true, false]" ]] && ok "plugins_change: only the previewed change, once" || bad "plugins flow: $(cat "$T/flow.out")"
 grep -qF 'config|jellyfin|AudioDB|--set|--record| stdin={"ApiKey": "k1"}' "$T/sfp.log" && ! grep -q evil "$T/sfp.log" && ok "settings on stdin, recorded for every run; the other settings never sent" || bad "plugins stdin: $(cat "$T/sfp.log")"
+
+echo "== add-ons"
+mkdir -p "$T/ship/game/actions" "$T/own"
+printf '#!/usr/bin/env bash\n# game: a test add-on\nmodule_game() { :; }\n' >"$T/ship/game/module.sh"
+cat >"$T/ship/game/addon.json" <<'EOS'
+{"name": "game", "title": "Game", "panel": {"status": "status", "logs": "logs",
+ "tabs": [{"title": "Players", "blocks": [{"type": "list", "source": "players", "item_actions": ["kick"]}]}],
+ "actions": [{"id": "kick", "label": "Kick", "input": {"type": "text", "pattern": "^[a-z]{3,16}$"}, "confirm": "They are disconnected."},
+             {"id": "weather", "label": "Weather", "input": {"type": "choice", "options": ["clear", "rain"]}}]}}
+EOS
+printf '#!/bin/sh\necho "{\\"state\\": \\"running\\", \\"summary\\": \\"2 online\\"}"\n' >"$T/ship/game/actions/status"
+printf '#!/bin/sh\necho "{\\"items\\": [{\\"id\\": \\"alice\\"}]}"\n' >"$T/ship/game/actions/players"
+printf '#!/bin/sh\necho "kicked $SF_INPUT" | tee -a "%s/kicks"\n' "$T" >"$T/ship/game/actions/kick"
+printf '#!/bin/sh\necho "$SF_INPUT"\n' >"$T/ship/game/actions/weather"
+printf '#!/bin/sh\necho secret\n' >"$T/ship/game/actions/hidden"
+chmod 755 "$T/ship/game/actions/"*
+printf 'MODULES="base,game"\n' >"$T/addon-cfg.env"
+am() { SF_MCP_ADDONS_SHIPPED="$T/ship" SF_MCP_ADDONS_OWN="$T/own" mcp "$@"; }
+out="$(am "$(call 60 addons_list "{\"config\":\"$T/addon-cfg.env\"}")" "$(call 61 addon_panel "{\"name\":\"game\",\"config\":\"$T/addon-cfg.env\"}")" \
+          "$(call 62 addon_read '{"name":"game","source":"players"}')" "$(call 63 addon_read '{"name":"game","source":"hidden"}')")"
+[[ "$(text 60 "$out" | jq -c '.addons')" == '[{"name":"game","title":"Game","description":"","installed":true,"own":false}]' ]] && ok "addons_list: the add-ons, turned on or not" || bad "addons_list: $out"
+text 61 "$out" | jq -e '.status.summary == "2 online" and (.read_only == ["logs", "players", "status"]) and ([.actions[].id] == ["kick", "weather"])' >/dev/null \
+  && ok "addon_panel: its actions, its read-only ones, its status" || bad "addon_panel: $(text 61 "$out")"
+[[ "$(text 62 "$out" | jq -r '.output.items[0].id')" == alice && "$(text 63 "$out" | jq -r .ok)" == false ]] && ok "addon_read: read-only actions only" || bad "addon_read"
+SF_MCP_ADDONS_SHIPPED="$T/ship" SF_MCP_ADDONS_OWN="$T/own" python3 - "$HERE/mcp/serverforge-mcp" "$T" <<'EOP' >"$T/aflow.out"
+import json, subprocess, sys
+p = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def call(i, name, args):
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}}) + "\n"); p.stdin.flush()
+    return json.loads(json.loads(p.stdout.readline())["result"]["content"][0]["text"])
+cfg = sys.argv[2] + "/addon-cfg.env"
+bad_input = call(1, "addon_preview", {"name": "game", "action": "kick", "input": "Alice; rm"})
+bad_choice = call(2, "addon_preview", {"name": "game", "action": "weather", "input": "snow"})
+no_token = call(3, "addon_run", {"name": "game", "action": "kick", "input": "alice", "config": cfg})
+pv = call(4, "addon_preview", {"name": "game", "action": "kick", "input": "alice"})
+other = call(5, "addon_run", {"name": "game", "action": "kick", "input": "bob", "config": cfg, "approval_token": pv["approval_token"]})
+pv = call(6, "addon_preview", {"name": "game", "action": "kick", "input": "alice"})
+good = call(7, "addon_run", {"name": "game", "action": "kick", "input": "alice", "config": cfg, "approval_token": pv["approval_token"]})
+again = call(8, "addon_run", {"name": "game", "action": "kick", "input": "alice", "config": cfg, "approval_token": pv["approval_token"]})
+print(json.dumps([bad_input["ok"], bad_choice["ok"], no_token["ok"], pv["warning"], other["ok"], good.get("output"), again["ok"]]))
+EOP
+[[ "$(cat "$T/aflow.out")" == '[false, false, false, "They are disconnected.", false, "kicked alice\n", false]' && "$(cat "$T/kicks")" == "kicked alice" ]] \
+  && ok "addon_run: input checked, its warning shown, only the previewed action, once" || bad "addon flow: $(cat "$T/aflow.out")"
 
 [[ $fail -eq 0 ]] && echo "MCP TESTS PASSED" || { echo "MCP TESTS FAILED"; exit 1; }

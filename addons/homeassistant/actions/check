@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# Home Assistant's own check of configuration.yaml and what it includes
+out="$("$DOCKER" exec "$C" python -m homeassistant --script check_config -c /config 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)"
+if grep -qiE 'error|invalid|failed' <<<"$out"; then echo "$out" | tail -n 40; exit 1; fi
+echo "the configuration is valid"

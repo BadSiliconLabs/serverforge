@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+"$DOCKER" compose -f "$HASS_COMPOSE" stop >/dev/null 2>&1
+echo "stopped"

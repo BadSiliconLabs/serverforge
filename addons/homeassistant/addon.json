@@ -1,0 +1,47 @@
+{
+  "name": "homeassistant",
+  "title": "Home Assistant",
+  "description": "Home automation: start and stop it, check its configuration before a restart, back it up and restore it, see its integrations and its log.",
+  "icon": "home",
+  "color": "#18BCF2",
+  "version": "1.0",
+  "panel": {
+    "status": "status",
+    "logs": "logs",
+    "tabs": [
+      {"title": "Overview", "icon": "speed", "blocks": [
+        {"type": "status"},
+        {"type": "actions", "title": "Home Assistant", "actions": ["start", "stop", "restart", "check"]}
+      ]},
+      {"title": "Integrations", "icon": "lightbulb", "blocks": [
+        {"type": "list", "title": "Set up", "source": "integrations"}
+      ]},
+      {"title": "Backups", "icon": "backup", "blocks": [
+        {"type": "list", "title": "Backups", "source": "backups", "add": "backup", "item_actions": ["restore", "delete-backup"]}
+      ]},
+      {"title": "Log", "icon": "terminal", "blocks": [
+        {"type": "console", "log": "logs"}
+      ]},
+      {"title": "Settings", "icon": "settings", "blocks": [
+        {"type": "settings", "note": "Settings in serverforge's config: you review the change, then serverforge applies it and Home Assistant restarts.",
+         "settings": [
+          {"key": "HASS_BIND", "label": "Reachable from", "type": "choice", "default": "lan", "options": ["lan", "127.0.0.1"], "help": "lan: every device at home; 127.0.0.1: only through the server's local names or a tunnel."},
+          {"key": "HASS_NETWORK", "label": "Network", "type": "choice", "default": "bridge", "options": ["bridge", "host"], "help": "host lets it find devices on your network by itself (mDNS, UPnP), and listens on every address of the server."},
+          {"key": "HASS_DEVICES", "label": "USB sticks", "type": "text", "default": "", "pattern": "^(/dev/[A-Za-z0-9/_.:-]+( /dev/[A-Za-z0-9/_.:-]+)*)?$", "help": "Zigbee or Z-Wave sticks, e.g. /dev/ttyUSB0 (space-separated)."},
+          {"key": "HASS_PORT", "label": "Port", "type": "number", "default": "8123", "min": 1024, "max": 65535},
+          {"key": "HASS_BACKUPS_KEEP", "label": "Backups kept", "type": "number", "default": "7", "min": 1, "max": 100}
+        ]}
+      ]}
+    ],
+    "actions": [
+      {"id": "start", "label": "Start", "icon": "play_arrow", "when": ["stopped"]},
+      {"id": "stop", "label": "Stop", "icon": "stop", "when": ["running", "starting"], "confirm": "Your automations stop until you start it again."},
+      {"id": "restart", "label": "Restart", "icon": "restart_alt", "when": ["running"], "confirm": "Automations pause for a minute. Check the configuration first if you changed it."},
+      {"id": "check", "label": "Check the configuration", "icon": "build", "when": ["running"]},
+      {"id": "backup", "label": "Back up now", "icon": "backup"},
+      {"id": "restore", "label": "Restore this backup", "icon": "restore", "input": {"type": "text", "label": "Backup", "pattern": "^config-[0-9]{8}-[0-9]{6}\\.tar\\.gz$"},
+       "confirm": "Home Assistant stops and this backup replaces its configuration. The current one is kept aside (until the next restore)."},
+      {"id": "delete-backup", "label": "Delete", "icon": "delete", "input": {"type": "text", "label": "Backup", "pattern": "^config-[0-9]{8}-[0-9]{6}\\.tar\\.gz$"}, "confirm": "The backup is deleted."}
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+state="$(hass_state)"
+version="$("$DOCKER" inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$C" 2>/dev/null || true)"
+[[ -n "$version" && "$version" != "<no value>" ]] || version="$("$DOCKER" inspect -f '{{.Config.Image}}' "$C" 2>/dev/null | sed 's/.*://' || true)"
+owner="yes"; [[ -f "$CONF/.storage/onboarding" ]] && grep -q '"user"' "$CONF/.storage/onboarding" 2>/dev/null || owner="not yet: open the page and create it"
+n="$(jq '[.data.entries[]? | select(.disabled_by == null)] | length' "$CONF/.storage/core.config_entries" 2>/dev/null || echo 0)"
+size="$(du -sh "$CONF" 2>/dev/null | cut -f1 || true)"
+last="$(find "$HASS_DIR/backups" -maxdepth 1 -name 'config-*.tar.gz' -printf '%TY-%Tm-%Td %TH:%TM\n' 2>/dev/null | sort | tail -1 || true)"
+case "$state" in running) summary="running, $n integrations" ;; starting) summary="starting" ;; *) summary="stopped" ;; esac
+jq -n --arg state "$state" --arg summary "$summary" --arg addr "http://$HASS_ADDRESS" --arg v "${version:-?}" --arg owner "$owner" \
+  --arg size "${size:-?}" --arg last "${last:-never}" \
+  '{state: $state, summary: $summary, facts: [{label: "Address", value: $addr}, {label: "Version", value: $v}, {label: "Owner account", value: $owner},
+     {label: "Configuration", value: $size}, {label: "Last backup", value: $last}]}'

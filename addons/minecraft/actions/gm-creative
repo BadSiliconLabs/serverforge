@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+need_running
+player_arg
+rcon gamemode creative "$SF_INPUT" >/dev/null
+echo "$SF_INPUT plays in creative mode now"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+backup_arg
+rm -f "$HASS_DIR/backups/$SF_INPUT"
+echo "deleted $SF_INPUT"

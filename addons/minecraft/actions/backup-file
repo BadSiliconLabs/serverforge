@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# the path of one backup, for the app to download (the gateway checks it and sends the file)
+backup_arg
+echo "$MINECRAFT_DIR/backups/$SF_INPUT"

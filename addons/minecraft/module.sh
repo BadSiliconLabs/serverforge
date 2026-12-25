@@ -17,6 +17,9 @@
 #   MINECRAFT_PVP="yes", MINECRAFT_VIEW_DISTANCE="10", MINECRAFT_SEED="" (for a new world)
 #   MINECRAFT_MODRINTH="lithium,fabric-api"   mods or plugins from Modrinth (by their name there), for the
 #                                types that load them (Paper/Purpur/Spigot: plugins; Fabric/Quilt/Forge/NeoForge: mods)
+#   MINECRAFT_BACKUP_SCHEDULE="daily"   a backup of the world on this schedule (systemd calendar: daily, *-*-* 04:30,
+#                                Mon..Fri 03:00 ...; "no" turns it off). MINECRAFT_RESTART_SCHEDULE="": a restart too
+#   MINECRAFT_NOTIFY_JOINS="no"  a message (notify module: ntfy, Telegram, e-mail) when a player joins or leaves
 #   MINECRAFT_DIR="/srv/minecraft"    data/ (the world, mods, settings) and backups/ (MINECRAFT_BACKUPS_KEEP of them)
 # The world goes into the server's backups too (backup module). MINECRAFT_ROOT / MINECRAFT_DOCKER (tests).
 
@@ -38,6 +41,9 @@ module_minecraft() {
   cfg MINECRAFT_VIEW_DISTANCE "10"
   cfg MINECRAFT_SEED ""
   cfg MINECRAFT_MODRINTH ""
+  cfg MINECRAFT_BACKUP_SCHEDULE "daily"
+  cfg MINECRAFT_RESTART_SCHEDULE ""
+  cfg MINECRAFT_NOTIFY_JOINS "no"
   cfg MINECRAFT_DIR "/srv/minecraft"
   cfg MINECRAFT_BACKUPS_KEEP "7"
   cfg MINECRAFT_IMAGE "itzg/minecraft-server:2026.12.1"
@@ -63,6 +69,14 @@ module_minecraft() {
     [[ "$mod" =~ ^[a-z0-9][a-z0-9._-]{0,63}(:[A-Za-z0-9._-]{1,64})?$ ]] || die "MINECRAFT_MODRINTH: '$mod' is not a Modrinth project name (optionally :version)"
   done
   [[ -z "$MINECRAFT_MODRINTH" || "$MINECRAFT_TYPE" != VANILLA ]] || die "MINECRAFT_MODRINTH: vanilla Minecraft loads no mods or plugins; set MINECRAFT_TYPE to PAPER (plugins) or FABRIC (mods)..."
+  local cal_re='^[A-Za-z0-9*:,./ -]{1,60}$' sched
+  for sched in "$MINECRAFT_BACKUP_SCHEDULE" "$MINECRAFT_RESTART_SCHEDULE"; do
+    [[ -z "$sched" || "$sched" == no || "$sched" =~ $cal_re ]] || die "MINECRAFT_BACKUP_SCHEDULE / MINECRAFT_RESTART_SCHEDULE: a systemd calendar (daily, *-*-* 04:30, Mon..Fri 03:00) or no"
+    if [[ -n "$sched" && "$sched" != no ]] && have systemd-analyze && ! systemd-analyze calendar "$sched" >/dev/null 2>&1; then
+      die "'$sched' is not a schedule systemd understands (see: systemd-analyze calendar '$sched')"
+    fi
+  done
+  [[ "$MINECRAFT_NOTIFY_JOINS" =~ ^(yes|no)$ ]] || die "MINECRAFT_NOTIFY_JOINS: yes or no"
   local who
   for who in ${MINECRAFT_WHITELIST//,/ } ${MINECRAFT_OPS//,/ }; do
     [[ "$who" =~ ^[A-Za-z0-9_]{3,16}$ ]] || die "MINECRAFT_WHITELIST / MINECRAFT_OPS: '$who' is not a Minecraft player name"
@@ -133,6 +147,8 @@ YAML
   backup_paths minecraft "$MINECRAFT_DIR/data"
   backup_excludes minecraft "$MINECRAFT_DIR/data/logs" "$MINECRAFT_DIR/data/cache"
 
+  _minecraft_units "$R" "$docker"
+
   if [[ "$DRY_RUN" == 1 ]]; then
     log "[dry-run] would run: docker compose -f $MINECRAFT_DIR/compose.yaml up -d ($MINECRAFT_TYPE $MINECRAFT_VERSION on $bind:$MINECRAFT_PORT)"
     return 0
@@ -140,6 +156,71 @@ YAML
   "$docker" compose -f "$dir/compose.yaml" config -q || { warn "the generated compose file is not valid: $dir/compose.yaml"; return 1; }
   "$docker" compose -f "$dir/compose.yaml" up -d --remove-orphans
   ok "Minecraft ($MINECRAFT_TYPE $MINECRAFT_VERSION) starting on $bind:$MINECRAFT_PORT; the first start downloads the game and makes the world (a few minutes)"
+  return 0
+}
+
+# the schedules (backup, restart) and the join messages, as systemd units that run this add-on's actions
+_minecraft_units() {
+  local R="$1" docker="$2" sd="${1}/etc/systemd/system" here changed=0 kind sched
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  for kind in backup restart; do
+    if [[ "$kind" == backup ]]; then sched="$MINECRAFT_BACKUP_SCHEDULE"; else sched="$MINECRAFT_RESTART_SCHEDULE"; fi
+    if [[ -n "$sched" && "$sched" != no ]]; then
+      write_file "$sd/sf-minecraft-$kind.service" 0644 <<UNIT
+# managed by serverforge (minecraft)
+[Unit]
+Description=Minecraft: $kind on schedule
+
+[Service]
+Type=oneshot
+ExecStart=$here/actions/$kind
+UNIT
+      [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+      write_file "$sd/sf-minecraft-$kind.timer" 0644 <<UNIT
+# managed by serverforge (minecraft)
+[Unit]
+Description=Minecraft: $kind ($sched)
+
+[Timer]
+OnCalendar=$sched
+Persistent=true
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target
+UNIT
+      [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+      [[ -n "$R" ]] || { [[ $changed -eq 1 ]] && run systemctl daemon-reload; run systemctl enable --now --quiet "sf-minecraft-$kind.timer"; }
+    elif [[ -e "$sd/sf-minecraft-$kind.timer" ]]; then
+      [[ -n "$R" ]] || run systemctl disable --now --quiet "sf-minecraft-$kind.timer" || true
+      run rm -f "$sd/sf-minecraft-$kind.timer" "$sd/sf-minecraft-$kind.service"
+    fi
+  done
+  if [[ "$MINECRAFT_NOTIFY_JOINS" == yes ]]; then
+    [[ -x "$R/usr/local/sbin/sf-notify" ]] || warn "MINECRAFT_NOTIFY_JOINS: the notify module is not set up, so the messages go nowhere yet"
+    write_file "$sd/sf-minecraft-joins.service" 0644 <<UNIT
+# managed by serverforge (minecraft)
+[Unit]
+Description=Minecraft: a message when a player joins or leaves
+After=docker.service
+
+[Service]
+ExecStart=$here/actions/joins-watch
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    if [[ -z "$R" ]]; then
+      [[ "$FILE_CHANGED" -eq 1 ]] && run systemctl daemon-reload
+      run systemctl enable --now --quiet sf-minecraft-joins.service
+      [[ "$FILE_CHANGED" -eq 1 ]] && run systemctl restart sf-minecraft-joins.service
+    fi
+  elif [[ -e "$sd/sf-minecraft-joins.service" ]]; then
+    [[ -n "$R" ]] || run systemctl disable --now --quiet sf-minecraft-joins.service || true
+    run rm -f "$sd/sf-minecraft-joins.service"
+  fi
   return 0
 }
 

@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Added
+- The `homeassistant` add-on: Home Assistant (pinned) on your LAN (or host networking for discovery),
+  USB sticks (Zigbee, Z-Wave) passed in, its configuration in the server's backups. Its panel: status
+  (version, address, whether the owner account exists yet, integrations), start/stop/restart, check the
+  configuration before a restart, the integrations set up, backups (back up, restore with the replaced
+  configuration kept aside, delete), the log, and its settings.
+- MCP: `addons_list`, `addon_panel`, `addon_read` (status, logs, a list's source) and `addon_preview` /
+  `addon_run` (an action, only with its preview's token: same action and input, once, 30 minutes).
+- Add-on lists can offer a download: the list's download action prints the item's file, the gateway
+  checks it and streams it; the app saves it on the phone.
+- Minecraft: automatic backups (`MINECRAFT_BACKUP_SCHEDULE`, daily by default) and restarts
+  (`MINECRAFT_RESTART_SCHEDULE`), a message when a player joins or leaves (`MINECRAFT_NOTIFY_JOINS`,
+  through the notify module), game mode per player, and backups downloaded to the phone.
 - Add-ons from Git, from the app (Apps > Add-ons > Add from Git) or the gateway API: a preview fetches
   the repository (https only, no submodules, no symbolic links, at most 300 files and 5 MB) and shows
   every file and the commit; the install takes that preview's token (once, 30 minutes) and puts exactly

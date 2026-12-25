@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+"$DOCKER" logs --tail 300 "$C" 2>&1 | sed 's/\x1b\[[0-9;]*m//g; s/\r$//' || true

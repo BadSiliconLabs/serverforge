@@ -518,6 +518,10 @@ class Api(BaseHTTPRequestHandler):
                 out.append({k: man[k] for k in ("name", "title", "description", "icon", "color", "version")}
                            | {"installed": name in installed, "own": not _shipped, "source": addon_source(d)})
             return self.send(200, out)
+        md = re.fullmatch(r"/api/v1/addons/([a-z][a-z0-9]{1,23})/download/([a-z][a-z0-9_-]{0,31})", p)
+        if md and m == "GET":
+            item = (urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("item") or [""])[0]
+            return self.addon_download(c, me, devname, found, installed, md.group(1), md.group(2), item)
         mm = re.fullmatch(r"/api/v1/addons/([a-z][a-z0-9]{1,23})(?:/actions/([a-z][a-z0-9_-]{0,31}))?", p)
         if not mm or mm.group(1) not in found:
             return self.send(404, {"error": "no such add-on"})
@@ -547,6 +551,32 @@ class Api(BaseHTTPRequestHandler):
                 return self.send(409, {"error": str(data)})
             return self.send(200, {"ok": True, "output": data})
         return self.send(405, {"error": "GET the add-on, POST its actions"})
+
+    def addon_download(self, c, me, devname, found, installed, name, act, item):
+        """A file a list offers (its "download" action prints the path of the item's file), sent as it is."""
+        if name not in found or name not in installed:
+            return self.send(404, {"error": "no such add-on here"})
+        d, shipped = found[name]
+        man = addon_manifest(name, d)
+        if act not in man["panel"]["downloads"]:
+            return self.send(404, {"error": f"{man['title']} offers no download {act}"})
+        if not re.fullmatch(r"[A-Za-z0-9._ -]{1,128}", item) or item.startswith("."):
+            raise ValueError("item: a file name")
+        code, out = addon_run(name, d, shipped, act, item)
+        path = str(out).strip() if code == 0 else ""
+        if code != 0 or not path.startswith("/") or os.path.basename(path) != item or os.path.islink(path) \
+                or not os.path.isfile(path) or os.path.realpath(path) != path:
+            return self.send(404, {"error": str(out) if code != 0 else "no such file"})
+        size = os.path.getsize(path)
+        audit(c, me["user"], devname, self.ip(), f"addon {name} download", f"{item} ({size} bytes)")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", f'attachment; filename="{item}"')
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with open(path, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, 1024 * 1024)
 
     # --- SSH from the app (admins)
     def ssh(self, c, m, p, me, admin, devname):
@@ -1148,15 +1178,18 @@ def addon_manifest(name, d):
     acts = [a for a in panel.get("actions", []) if isinstance(a, dict) and ok_id(a.get("id"))]
     tabs = [t for t in panel.get("tabs", []) if isinstance(t, dict) and isinstance(t.get("blocks"), list)]
     sources = {v for v in (panel.get("status"), panel.get("logs")) if ok_id(v)}
+    downloads = set()
     for t in tabs:
         for blk in t["blocks"]:
             if isinstance(blk, dict):
                 sources |= {v for v in (blk.get("source"), blk.get("log")) if ok_id(v)}
+                if ok_id(blk.get("download")):
+                    downloads.add(blk["download"])
     return {"name": name, "title": str(m.get("title") or name), "description": str(m.get("description", "")),
             "icon": str(m.get("icon", "extension")), "color": str(m.get("color", "")), "version": str(m.get("version", "")),
             "panel": {"status": panel.get("status") if ok_id(panel.get("status")) else None,
                       "logs": panel.get("logs") if ok_id(panel.get("logs")) else None,
-                      "actions": acts, "tabs": tabs, "sources": sorted(sources)}}
+                      "actions": acts, "tabs": tabs, "sources": sorted(sources), "downloads": sorted(downloads)}}
 
 
 def addon_input_ok(spec, text):

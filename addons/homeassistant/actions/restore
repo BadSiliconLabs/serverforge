@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+backup_arg
+cd "$HASS_DIR"
+tar -tzf "backups/$SF_INPUT" >/dev/null || { echo "that backup cannot be read" >&2; exit 1; }
+was="$(hass_state)"
+"$DOCKER" compose -f "$HASS_COMPOSE" stop >/dev/null 2>&1 || true
+rm -rf config.before-restore
+[[ -d config ]] && mv config config.before-restore
+tar -xzf "backups/$SF_INPUT" -C "$HASS_DIR"
+[[ "$was" == stopped ]] || "$DOCKER" compose -f "$HASS_COMPOSE" up -d >/dev/null 2>&1
+echo "the configuration from $SF_INPUT is back (the one it replaced: $HASS_DIR/config.before-restore)"

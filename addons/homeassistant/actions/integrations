@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# the integrations set up (.storage/core.config_entries)
+f="$CONF/.storage/core.config_entries"
+[[ -r "$f" ]] || { jq -n '{items: [], empty: "None yet (or Home Assistant has not started once)."}'; exit 0; }
+jq '{items: [.data.entries[]? | {id: .entry_id, title: (.title // .domain), subtitle: (.domain + (if .disabled_by then " · disabled" else "" end))}] | sort_by(.title),
+     empty: "None set up yet: add them in Home Assistant (Settings > Devices & services)."}' "$f"

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# follows the server's log; a message (sf-notify) for every player who joins or leaves (sf-minecraft-joins.service)
+"$DOCKER" logs -f --since 1s --tail 0 "$C" 2>&1 | sed -u 's/\x1b\[[0-9;]*m//g; s/\r$//' \
+  | while IFS= read -r line; do
+      if [[ "$line" =~ \]:\ ([A-Za-z0-9_]{3,16})\ (joined|left)\ the\ game ]]; then
+        sf-notify -t "Minecraft" -T video_game "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} the game" || true
+      fi
+    done

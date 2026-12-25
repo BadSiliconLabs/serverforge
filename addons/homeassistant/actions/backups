@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+jq -n --arg list "$(find "$HASS_DIR/backups" -maxdepth 1 -name 'config-*.tar.gz' -printf '%f|%TY-%Tm-%Td %TH:%TM|%s\n' 2>/dev/null | sort -r)" \
+  '{items: [$list | split("\n")[] | select(. != "") | split("|") | {id: .[0], title: .[1], subtitle: "\((.[2] | tonumber) / 1048576 * 10 | round / 10) MB"}],
+    empty: "No backups yet.", note: "The server'"'"'s own backups (backup module) keep the configuration too."}'

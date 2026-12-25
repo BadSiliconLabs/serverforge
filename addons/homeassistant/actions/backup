@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/homeassistant/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# the configuration folder, without the log and the voice cache; its database copied as it is
+cd "$HASS_DIR"
+f="backups/config-$(date +%Y%m%d-%H%M%S).tar.gz"
+[[ -d config ]] || { echo "there is no configuration yet" >&2; exit 1; }
+tar -czf "$f.part" --exclude='config/home-assistant.log*' --exclude='config/tts' config && mv "$f.part" "$f"
+find backups -maxdepth 1 -name 'config-*.tar.gz' -printf '%f\n' | sort -r | tail -n +"$((HASS_BACKUPS_KEEP + 1))" | sed 's|^|backups/|' | xargs -r rm -f
+echo "saved $HASS_DIR/$f ($(du -h "$f" | cut -f1)); keeping the last $HASS_BACKUPS_KEEP"

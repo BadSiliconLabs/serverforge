@@ -50,7 +50,7 @@ set +e; SSH_PORT=99999 "$HERE/setup.sh" -n -m base >"$T/out" 2>&1; rc=$?; set -e
 
 echo "== --list / --version"
 "$HERE/setup.sh" --list >"$T/list"
-[[ "$(wc -l <"$T/list")" -eq 37 ]] && ok "37 modules listed (36 built in, the minecraft add-on)" || bad "module count $(wc -l <"$T/list")"
+[[ "$(wc -l <"$T/list")" -eq 38 ]] && ok "38 modules listed (36 built in, two shipped add-ons)" || bad "module count $(wc -l <"$T/list")"
 ! grep -qE '^  [a-z0-9]+ +$' "$T/list" && ok "every module has a description" || bad "missing descriptions"
 grep -qE '^serverforge [0-9]+\.[0-9]+\.[0-9]+$' <<<"$("$HERE/setup.sh" --version)" && ok "--version" || bad "--version"
 
@@ -81,7 +81,7 @@ grep -q "readable by every user" "$T/out" && ok "warns about a world-readable co
 echo "== --json (for scripts and AI agents)"
 if command -v jq >/dev/null; then
   "$HERE/setup.sh" --list --json 2>/dev/null >"$T/list.json"
-  [[ "$(jq '.modules | length' "$T/list.json")" -eq 37 ]] && ok "--list --json: 37 modules" || bad "--list --json"
+  [[ "$(jq '.modules | length' "$T/list.json")" -eq 38 ]] && ok "--list --json: 38 modules" || bad "--list --json"
   jq -e '.modules[] | select(.name == "raid") | .destructive == true' "$T/list.json" >/dev/null \
     && jq -e '.modules[] | select(.name == "ssh") | .baseline == true and (.settings | map(.name) | index("SSH_PORT") != null)' "$T/list.json" >/dev/null \
     && ok "modules say what they are and which settings they read" || bad "module metadata"
