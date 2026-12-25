@@ -151,7 +151,8 @@ asking.
   the way the user asks.
 - The dynamic DNS token (`DDNS_TOKEN`): `/etc/serverforge/ddns/ddns.env`. The Cloudflare Tunnel token
   (`CFTUNNEL_TOKEN`): `/etc/serverforge/cftunnel/token.env`.
-- The app's accounts (gateway): `/etc/serverforge/gateway/passwords.env`; device keyfiles
+- The app's accounts (gateway): `/etc/serverforge/gateway/passwords.env` (and the Jellyfin users made for family
+  accounts: `/var/lib/serverforge/gateway/jellyfin-users.json`); device keyfiles
   `/etc/serverforge/gateway/keys/*.sfkey` are private keys: hand them over only the way the user asks.
 - Plugin settings saved for every run (`/etc/serverforge/plugins/<service>/config/*.json`, root-only) can hold a
   plugin's own logins and API keys: say where they are, don't read them out.

@@ -169,7 +169,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
       (`EXPOSE_*`); then anything on the server itself reaches them without a login. The user's call.
 - [x] A release signing key for the APK, and GitHub releases with the APKs (app 0.2.0).
 - [x] Jellyfin opens signed in (app 0.2.0).
-- [ ] Family accounts get their own Jellyfin user (now `/sessions/jellyfin` is admin only).
+- [x] Family accounts get their own Jellyfin user (made on first use).
 - [ ] Android share sheet: share a title from any app → "want" it.
 - [ ] Alerts as push notifications in the app (today: ntfy/Telegram/e-mail via `notify`).
 - [ ] Several keyfiles per server on one phone (two people sharing a tablet).

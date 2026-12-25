@@ -44,6 +44,7 @@ chmod +x "$T/fake-sfp"
 cat >"$T/fake.py" <<'EOS'
 import json, sys, http.server
 log = open(sys.argv[2], "a")
+JF = {"Hand": "x"}      # Jellyfin users and their passwords ("Hand" was made by hand)
 class H(http.server.BaseHTTPRequestHandler):
     def out(self, code, obj, hdr=None):
         b = json.dumps(obj).encode(); self.send_response(code)
@@ -51,6 +52,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         log.write("GET " + self.path + "\n"); log.flush()
+        if self.path == "/jf/Users":
+            if 'Token="jftok"' not in (self.headers.get("Authorization") or ""): return self.out(401, {})
+            return self.out(200, [{"Name": n} for n in ["jfadmin", *JF]])
         self.out(200, [{"title": "Dune", "status": "have"}])
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
@@ -59,7 +63,13 @@ class H(http.server.BaseHTTPRequestHandler):
             d = json.loads(body)
             if d == {"Username": "jfadmin", "Pw": "jfpw"} and 'DeviceId="sfgw-' in (self.headers.get("Authorization") or ""):
                 return self.out(200, {"AccessToken": "jftok", "ServerId": "srv1", "User": {"Id": "u1", "ServerName": "box"}})
+            if JF.get(d.get("Username")) == d.get("Pw") and d.get("Username") != "Hand":
+                return self.out(200, {"AccessToken": "tok-" + d["Username"], "ServerId": "srv1", "User": {"Id": "id-" + d["Username"]}})
             return self.out(401, {})
+        if self.path == "/jf/Users/New":
+            if 'Token="jftok"' not in (self.headers.get("Authorization") or ""): return self.out(401, {})
+            d = json.loads(body); JF[d["Name"]] = d["Password"]
+            return self.out(200, {"Name": d["Name"], "Id": "id-" + d["Name"]})
         if self.path == "/sso/api/firstfactor":
             d = json.loads(body)
             if d.get("password") == "ssopw-admin": return self.out(200, {"status": "OK"}, {"Set-Cookie": "authelia_session=sess123; Path=/; HttpOnly"})
@@ -166,7 +176,16 @@ r="$(cl POST /api/v1/sessions/authelia "$A")"
 jq -e '.code == 200 and .body.cookie.name == "authelia_session" and .body.cookie.value == "sess123"' <<<"$r" >/dev/null && ok "the single sign-on session handed to the app" || bad "authelia: $r"
 r="$(cl POST /api/v1/sessions/jellyfin "$A")"
 [[ "$(jq -r '.body | "\(.token) \(.user_id) \(.server_id)"' <<<"$r")" == "jftok u1 srv1" ]] && ok "Jellyfin: a token, the user and the server id (the app opens it signed in)" || bad "jellyfin session: $r"
-[[ "$(cl POST /api/v1/sessions/jellyfin "$F" | jq .code)" == 501 ]] && ok "Jellyfin for family accounts: not yet, and says so" || bad "jellyfin for maria"
+r="$(cl POST /api/v1/sessions/jellyfin "$F")"
+[[ "$(jq -r '.body | "\(.token) \(.user_id)"' <<<"$r")" == "tok-maria id-maria" ]] && ok "Jellyfin for a family account: a user of her own, made on first use" || bad "jellyfin for maria: $r"
+[[ "$(stat -c %a "$T/jellyfin-users.json")" == 600 ]] && [[ "$(jq -r '.maria | length' "$T/jellyfin-users.json")" -ge 20 ]] && ! grep -q "$(jq -r .maria "$T/jellyfin-users.json")" "$T/gw.log" \
+  && ok "its password: generated, root-only, never logged" || bad "jellyfin users file"
+n="$(grep -c 'POST /jf/Users/New' "$T/fake.log")"; cl POST /api/v1/sessions/jellyfin "$F" >/dev/null
+[[ "$(grep -c 'POST /jf/Users/New' "$T/fake.log")" == "$n" ]] && ok "the next time: the same user, nothing made" || bad "jellyfin user made twice"
+printf 'family password 2\n' | gw user add hand --role family >/dev/null; (cd "$T" && gw device add hand phone --no-qr >/dev/null)
+H="$(cl login "$T/hand-phone.sfkey" 'family password 2' | jq -r .access)"
+[[ "$(cl POST /api/v1/sessions/jellyfin "$H" | jq -r '"\(.code) \(.body.error)"')" == "409 Jellyfin already has a user called hand, made outside serverforge: sign in to Jellyfin itself" ]] \
+  && ok "a Jellyfin user made by hand with that name is never taken over" || bad "hand-made user"
 [[ "$(cl POST /api/v1/sessions/authelia "$F" | jq .code)" == 404 ]] && ok "no single sign-on account (maria): says so" || bad "authelia for maria"
 
 echo "== server changes: plan, approve, run"

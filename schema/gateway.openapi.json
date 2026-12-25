@@ -336,16 +336,19 @@
   },
   "/api/v1/sessions/jellyfin": {
    "post": {
-    "summary": "A Jellyfin token",
+    "summary": "A Jellyfin token: the server's Jellyfin admin for admin accounts; for family accounts a Jellyfin user of their own (same name, not an administrator), made on first use",
     "tags": [
      "apps"
     ],
     "responses": {
      "200": {
-      "description": "{token, user_id}"
+      "description": "{token, user_id, server_id, server_name}"
      },
      "401": {
       "description": "no valid access token: refresh, or sign in again"
+     },
+     "409": {
+      "description": "a Jellyfin user with that name exists already, made outside serverforge (never taken over)"
      }
     },
     "requestBody": {

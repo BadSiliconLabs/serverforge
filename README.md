@@ -288,7 +288,9 @@ author, the permissions it asks for and the SHA-256, before anything is installe
 Signing in takes a username, a password and a keyfile made for that one device (an Ed25519 key: the
 app signs a fresh challenge from the server, so neither a password nor a copied keyfile is enough on
 its own). Then the app shows the server's state, the media catalog (requests are recorded with who
-asked), the web apps already signed in (the gateway gets the Authelia session for the same user), and
+asked), the web apps already signed in (the gateway gets the Authelia session for the same user;
+Jellyfin opens signed in as the server's admin for admins, and as a Jellyfin user of their own, made on
+first use, for family accounts), and
 server changes as plan, approval, run: the app shows the dry run's changes in full, and Apply is
 refused if the config changed in between.
 

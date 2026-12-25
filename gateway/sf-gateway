@@ -642,20 +642,77 @@ class Api(BaseHTTPRequestHandler):
         return self.send(200, {"cookie": {"name": "authelia_session", "value": cookie, "domain": host.split(".", 1)[-1]}})
 
     def jellyfin(self, c, me, devname):
-        """a Jellyfin token: the admin's account for admins (family accounts: later)"""
-        if me["role"] != "admin":
-            return self.send(501, {"error": "Jellyfin sign-in for family accounts is not there yet: sign in to Jellyfin itself"})
+        """a Jellyfin token: the server's Jellyfin admin for admins; for family accounts a Jellyfin user of
+        their own (same name, not an administrator), made on first use with a password kept root-only"""
         cred = env_file(os.path.join(CFG["media_etc"], "credentials.env"))
         if not cred.get("JF_USER"):
             return self.send(404, {"error": "no Jellyfin on this server"})
+        base = CFG["jellyfin_url"].rstrip("/")
         hdr = {"Authorization": f'MediaBrowser Client="serverforge app", Device="{devname}", DeviceId="sfgw-{me["device"][:16]}", Version="1"'}
-        code, data, _ = http_json(CFG["jellyfin_url"].rstrip("/") + "/Users/AuthenticateByName", "POST", {"Username": cred["JF_USER"], "Pw": cred["JF_PASS"]}, hdr)
-        if code != 200 or not data:
+
+        def login(user, pw):
+            code, data, _ = http_json(base + "/Users/AuthenticateByName", "POST", {"Username": user, "Pw": pw}, hdr)
+            return data if code == 200 and data and data.get("AccessToken") else None
+
+        if me["role"] == "admin":
+            data = login(cred["JF_USER"], cred["JF_PASS"])
+        else:
+            with JF_USERS_LOCK:
+                users = jf_users()
+                pw = users.get(me["user"])
+                if not pw:
+                    admin = login(cred["JF_USER"], cred["JF_PASS"])
+                    if not admin:
+                        return self.send(502, {"error": "Jellyfin did not accept the server's admin login"})
+                    ah = {"Authorization": hdr["Authorization"] + f', Token="{admin["AccessToken"]}"'}
+                    code, existing, _ = http_json(base + "/Users", "GET", None, ah)
+                    if code != 200:
+                        return self.send(502, {"error": "Jellyfin did not list its users"})
+                    if any(str(u.get("Name", "")).lower() == me["user"].lower() for u in existing or []):
+                        # never take over an account someone made by hand
+                        return self.send(409, {"error": f"Jellyfin already has a user called {me['user']}, made outside serverforge: sign in to Jellyfin itself"})
+                    pw = secrets.token_urlsafe(18)
+                    code, made, _ = http_json(base + "/Users/New", "POST", {"Name": me["user"], "Password": pw}, ah)
+                    if code not in (200, 204):
+                        return self.send(502, {"error": "Jellyfin did not create the user"})
+                    users[me["user"]] = pw
+                    save_jf_users(users)
+                    audit(c, me["user"], devname, self.ip(), "jellyfin user created")
+            data = login(me["user"], pw)
+        if not data:
             return self.send(502, {"error": "Jellyfin did not accept the sign-in"})
         audit(c, me["user"], devname, self.ip(), "session jellyfin")
         # the server's id too: Jellyfin's web client keeps its sign-in per server id (the app opens it signed in)
         return self.send(200, {"token": data.get("AccessToken"), "user_id": (data.get("User") or {}).get("Id"),
                                "server_id": data.get("ServerId"), "server_name": (data.get("User") or {}).get("ServerName") or CFG["server_name"]})
+
+
+# the Jellyfin users made for family accounts: {user: password}, root-only next to the database
+JF_USERS_LOCK = threading.Lock()
+
+
+def jf_users_path():
+    return os.path.join(os.path.dirname(CFG["db"]) or ".", "jellyfin-users.json")
+
+
+def jf_users():
+    try:
+        with open(jf_users_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_jf_users(users):
+    tmp = jf_users_path() + ".tmp"
+    old = os.umask(0o077)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(users, f)
+    finally:
+        os.umask(old)
+    os.replace(tmp, jf_users_path())
 
 
 # ---------------------------------------------------------------- commands
