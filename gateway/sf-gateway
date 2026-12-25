@@ -87,6 +87,7 @@ def load_config():
     c.setdefault("audiobookshelf_url", "http://127.0.0.1:13378")
     c.setdefault("services", [])
     c.setdefault("plugins_cmd", "/usr/local/sbin/sf-plugins")
+    c.setdefault("docker_cmd", "docker")
     return c
 
 
@@ -524,6 +525,9 @@ class Api(BaseHTTPRequestHandler):
         # --- admin only
         if p.startswith("/api/v1/plugins"):
             return self.plugins(c, m, p, q, me, devname)
+        mc = re.fullmatch(r"/api/v1/containers/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/(logs|restart)", p)
+        if mc:
+            return self.container(c, m, mc.group(1), mc.group(2), q, me, devname)
         if p == "/api/v1/status" and m == "GET":
             return self.send(200, status())
         if p == "/api/v1/alerts" and m == "GET":
@@ -591,6 +595,32 @@ class Api(BaseHTTPRequestHandler):
             n = min(int(q.get("n", 100)), 1000)
             return self.send(200, [dict(r) for r in c.execute("SELECT at, user, device, ip, action, detail FROM audit ORDER BY id DESC LIMIT ?", (n,))])
         return self.send(404, {"error": "not found"})
+
+    # --- a container: its last log lines, or a restart (only containers that exist here)
+    def container(self, c, m, name, action, q, me, devname):
+        def docker(*args, timeout=60):
+            return subprocess.run([CFG["docker_cmd"], *args], capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        try:
+            names = docker("ps", "-a", "--format", "{{.Names}}").stdout.decode(errors="replace").split()
+        except (OSError, subprocess.TimeoutExpired):
+            return self.send(503, {"error": "Docker does not answer"})
+        if name not in names:
+            return self.send(404, {"error": f"no container called {name}"})
+        if action == "logs" and m == "GET":
+            n = max(1, min(int(q.get("lines", 200)), 1000))
+            r = docker("logs", "--tail", str(n), "--timestamps", name, timeout=30)
+            text = (r.stdout + r.stderr).decode(errors="replace")[-200000:]
+            return self.send(200, {"container": name, "lines": text.splitlines()[-n:]})
+        if action == "restart" and m == "POST":
+            try:
+                r = docker("restart", "-t", "20", name, timeout=120)
+            except subprocess.TimeoutExpired:
+                return self.send(504, {"error": f"{name} did not restart within 2 minutes"})
+            audit(c, me["user"], devname, self.ip(), "container restart", name + ("" if r.returncode == 0 else " failed"))
+            if r.returncode != 0:
+                return self.send(502, {"error": (r.stderr.decode(errors="replace").strip() or "docker restart failed")[-300:]})
+            return self.send(200, {"restarted": name})
+        return self.send(405, {"error": "method not allowed"})
 
     # --- the services' plugins, through sf-plugins (what the app changes is recorded in /etc/serverforge/plugins)
     def plugins(self, c, m, p, q, me, devname):

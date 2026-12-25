@@ -41,6 +41,16 @@ case "\$1" in
 esac
 EOS
 chmod +x "$T/fake-sfp"
+cat >"$T/fake-docker" <<EOS
+#!/bin/sh
+echo "\$*" >>"$T/docker.log"
+case "\$1" in
+  ps) printf 'media-jellyfin-1\nsso-authelia-1\n' ;;
+  logs) for i in 1 2 3 4 5; do echo "2026-12-25T10:0\$i out line \$i"; done; echo "2026-12-25T10:06 err line" >&2 ;;
+  restart) [ "\$4" = "sso-authelia-1" ] && { echo "Error: cannot restart" >&2; exit 1; }; echo "\$4" ;;
+esac
+EOS
+chmod +x "$T/fake-docker"
 cat >"$T/fake.py" <<'EOS'
 import json, sys, http.server
 log = open(sys.argv[2], "a")
@@ -116,7 +126,7 @@ EOS
 cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
- "plugins_cmd": "$T/fake-sfp", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
+ "plugins_cmd": "$T/fake-sfp", "docker_cmd": "$T/fake-docker", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -262,6 +272,14 @@ grep -qF 'config|navidrome|lyrics|--set|--record|' "$T/sfp.log" && grep -qF 'std
 r="$(cl POST /api/v1/plugins/jellyfin/install "$A" '{"id":"Bad one"}')"
 [[ "$(jq -r '"\(.code) \(.body.error)"' <<<"$r")" == "409 not in the catalog" ]] && ok "sf-plugins' error comes back as it is" || bad "plugins error: $r"
 grep -q 'plugins install jellyfin.*Bad one failed' < <(gw audit 20) && ok "audit: plugin changes, failures marked" || bad "plugins audit"
+
+echo "== containers"
+r="$(cl GET '/api/v1/containers/media-jellyfin-1/logs?lines=3' "$A")"
+[[ "$(jq -r '.body.lines | length' <<<"$r")" == 3 ]] && grep -q 'logs --tail 3 --timestamps media-jellyfin-1' "$T/docker.log" && ok "container logs: the last lines asked for" || bad "container logs: $r"
+[[ "$(cl GET '/api/v1/containers/media-jellyfin-1/logs' "$F" | jq .code)" == 403 ]] && ok "containers: admins only" || bad "containers for family"
+[[ "$(cl GET '/api/v1/containers/nope/logs' "$A" | jq .code)" == 404 && "$(cl POST '/api/v1/containers/-rm/restart' "$A" | jq .code)" == 404 ]] && ok "only containers that exist; no option-looking names" || bad "container names"
+[[ "$(cl POST '/api/v1/containers/media-jellyfin-1/restart' "$A" | jq -r .body.restarted)" == media-jellyfin-1 && "$(cl POST '/api/v1/containers/sso-authelia-1/restart' "$A" | jq .code)" == 502 ]] \
+  && grep -q 'container restart  *media-jellyfin-1' < <(gw audit 30) && grep -q 'sso-authelia-1 failed' < <(gw audit 30) && ok "container restart: done or its error, audited" || bad "container restart"
 
 echo "== your own password"
 (cd "$T" && gw device add maria phone2 --no-qr >/dev/null)

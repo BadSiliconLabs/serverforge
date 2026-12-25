@@ -39,6 +39,8 @@
   medialink now creates it with a generated password (`ABS_USER`/`ABS_PASS` in
   `/etc/serverforge/media/credentials.env`, root-only) and adds the Audiobooks and Podcasts libraries.
   One set up by hand is left alone (the run asks for its login).
+- Containers from the app (admins): a container's last log lines, and a restart (audited), through
+  `/api/v1/containers/<name>/logs` and `/restart`; only containers that exist on the server.
 - Change your own password in the app (`POST /api/v1/me/password`: the current one first, rate-limited; your
   other devices are signed out). The generated first password no longer has to be read on the server and kept.
 - The app opens Audiobookshelf signed in too (`/api/v1/sessions/audiobookshelf`): its root account for

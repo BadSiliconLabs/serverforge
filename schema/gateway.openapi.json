@@ -1188,6 +1188,91 @@
      }
     }
    }
+  },
+  "/api/v1/containers/{name}/logs": {
+   "get": {
+    "summary": "A container's last log lines (admin accounts only; logs can hold what the app prints, keep them to yourself)",
+    "tags": [
+     "server"
+    ],
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lines",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "maximum": 1000
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{container, lines}"
+     },
+     "404": {
+      "description": "no such container"
+     },
+     "403": {
+      "description": "a family account"
+     },
+     "401": {
+      "description": "sign in again"
+     }
+    }
+   }
+  },
+  "/api/v1/containers/{name}/restart": {
+   "post": {
+    "summary": "Restart a container (admin accounts only; audited)",
+    "tags": [
+     "server"
+    ],
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{restarted}"
+     },
+     "404": {
+      "description": "no such container"
+     },
+     "502": {
+      "description": "docker's error"
+     },
+     "403": {
+      "description": "a family account"
+     },
+     "401": {
+      "description": "sign in again"
+     }
+    }
+   }
   }
  }
 }
