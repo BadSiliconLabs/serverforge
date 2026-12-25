@@ -12,6 +12,8 @@
   every run and backed up). Managed remotely from the app and the gateway API (`/api/v1/plugins`): what
   you install or set there is recorded in those files, so a rebuilt server gets it back. A run installs
   and configures; it never removes a plugin.
+- Dashboard and app: "Upcoming" in My list, the titles on your list that are not out yet, soonest first,
+  with their release dates.
 - The catalog sends a message when a title on the wanted list arrives ("Dune (2021) is in the library
   (asked by maria)"; several at once in one message), through the notify module's channels (ntfy,
   Telegram, e-mail). `MEDIALIB_NOTIFY="no"` turns it off.

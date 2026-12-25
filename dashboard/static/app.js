@@ -261,6 +261,15 @@ const ST = { have: ["have it", "have"], pending: ["wanted", "wanted"], added: ["
   known: ["known", "known"], unavailable: ["unavailable", "problem"], "not found": ["not found", "problem"], error: ["problem", "problem"] };
 const statusChip = (st) => { const [t, c] = ST[st] || [st, ""]; return el("span", "st " + c, t); };
 const yearOf = (x) => x.year ? String(x.year) : "";
+// release dates ("2027-12-15"): not out yet, and when
+const today = () => new Date().toISOString().slice(0, 10);
+const isUpcoming = (x) => !!x.released && x.released > today() && x.status !== "have";
+const outOn = (r) => {
+  const days = Math.round((Date.parse(r) - Date.parse(today())) / 86400000);
+  if (days === 1) return "out tomorrow";
+  if (days > 1 && days < 14) return "out in " + days + " days";
+  return "out " + new Date(r + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+};
 const KIND = { movie: "Movie", show: "Show", album: "Album", episode: "Episode", track: "Track" };
 
 function toast(text, err) {
@@ -351,16 +360,18 @@ async function mRun(quiet) {
       });
       out.append(rows);
     } else if (mTab === "list") {
-      const d = await get("/api/titles?" + new URLSearchParams(mListFilter ? { status: mListFilter } : {}));
+      const up = mListFilter === "upcoming";
+      let d = await get("/api/titles?" + new URLSearchParams(mListFilter && !up ? { status: mListFilter } : {}));
       if (seq !== mSeq) return;
+      if (up && Array.isArray(d)) d = d.filter(isUpcoming).sort((a, b) => a.released.localeCompare(b.released));
       clear(out); say("");
-      if (!d.length) { out.append(empty(mListFilter ? "Nothing " + mListFilter : "Your list is empty", "Titles you want, or keep in mind, show up here.")); return; }
+      if (!d.length) { out.append(up ? empty("Nothing upcoming", "Titles on your list that are not out yet show up here, soonest first.") : empty(mListFilter ? "Nothing " + mListFilter : "Your list is empty", "Titles you want, or keep in mind, show up here.")); return; }
       const rows = el("div", "rows");
       d.forEach((x) => {
         const r = el("div", "row"), b = el("div", "body"), end = el("div", "end");
         const note = x.note && !/^in the library$/.test(x.note) ? x.note : "";
         const asked = x.requested_by && !note.includes(x.requested_by) ? "asked by " + x.requested_by : "";
-        const meta = [yearOf(x), x.kind !== "movie" ? KIND[x.kind] : "", x.collection_name, asked, note].filter(Boolean).join(" · ");
+        const meta = [isUpcoming(x) ? outOn(x.released) : yearOf(x), x.kind !== "movie" ? KIND[x.kind] : "", x.collection_name, asked, note].filter(Boolean).join(" · ");
         b.append(el("div", "t", x.title || x.query), el("div", "m", meta));
         end.append(statusChip(x.status));
         if (["known", "unavailable", "not found", "error"].includes(x.status)) end.append(button("Get", "btn btn-sm", (e) => act(e.currentTarget, () => mPost("/api/titles/" + x.id, { status: "wanted" }), () => (x.title || x.query) + ": wanted", () => mRun(true))));
@@ -432,7 +443,7 @@ function setTab(t) {
 }
 function renderChips() {
   const c = $("m-chips"); clear(c);
-  [["", "Everything"], ["wanted", "Wanted"], ["known", "Known"], ["unavailable", "Unavailable"], ["have", "Have it"], ["not found", "Not found"]].forEach(([v, label]) => {
+  [["", "Everything"], ["upcoming", "Upcoming"], ["wanted", "Wanted"], ["known", "Known"], ["unavailable", "Unavailable"], ["have", "Have it"], ["not found", "Not found"]].forEach(([v, label]) => {
     const b = button(label, "chip", () => { mListFilter = v; renderChips(); mRun(); }); b.setAttribute("aria-pressed", String(mListFilter === v)); c.append(b);
   });
 }
