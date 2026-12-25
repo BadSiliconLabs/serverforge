@@ -707,6 +707,341 @@
      }
     ]
    }
+  },
+  "/api/v1/plugins": {
+   "get": {
+    "summary": "The services with plugins on this server, and what each can do (catalog, url_install, config, enable, restart) (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "[{service, label, available, can, setting}]"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/plugins/{service}": {
+   "get": {
+    "summary": "Installed plugins (kept: installed again by every serverforge run; custom_config: settings saved for every run), with catalog=1 also the installable ones (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "{installed, catalog?, repositories?, restart_needed, note?}"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "parameters": [
+     {
+      "name": "service",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "jellyfin",
+        "navidrome",
+        "nextcloud",
+        "crowdsec",
+        "qbittorrent"
+       ]
+      }
+     },
+     {
+      "name": "catalog",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/v1/plugins/{service}/inspect": {
+   "post": {
+    "summary": "A plugin file from an https address, before installing it: name, author, permissions, sha256 (Navidrome; qBittorrent checks the address) (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "source": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/plugins/{service}/install": {
+   "post": {
+    "summary": "Install a plugin (and record it in /etc/serverforge/plugins, so every run keeps it). Navidrome needs the sha256 from inspect. (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "{installed, version?, restart_needed?}"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "source": {
+          "type": "string"
+         },
+         "version": {
+          "type": "string"
+         },
+         "sha256": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/plugins/{service}/remove": {
+   "post": {
+    "summary": "Remove a plugin (and its record) (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/plugins/{service}/enable": {
+   "post": {
+    "summary": "Switch a plugin on or off (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "enabled": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/plugins/{service}/config": {
+   "get": {
+    "summary": "A plugin's settings now, and the ones saved for every run (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "{config, saved}"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "parameters": [
+     {
+      "name": "service",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "jellyfin",
+        "navidrome",
+        "nextcloud",
+        "crowdsec",
+        "qbittorrent"
+       ]
+      }
+     },
+     {
+      "name": "id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   },
+   "post": {
+    "summary": "Change a plugin's settings (only the keys given; saved for every run). Navidrome: {config: {...}, allowed_hosts, users, libraries, all_users, all_libraries, write_access, restrict_hosts} (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "settings": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/plugins/{service}/restart": {
+   "post": {
+    "summary": "Restart the service, for plugins that need it (admin accounts only)",
+    "tags": [
+     "plugins"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "409": {
+      "description": "sf-plugins refused or failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
   }
  }
 }

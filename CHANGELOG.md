@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Added
+- `plugins` and `sf-plugins`: the plugins of every service that has them, in one place: Jellyfin
+  (catalog, repositories, each plugin's settings), Navidrome (.ndp plugins, inspected first: author,
+  permissions, SHA-256; settings and permissions), Nextcloud apps (and their settings), CrowdSec hub
+  items, qBittorrent search plugins. Listed in the config (`NAVIDROME_PLUGINS` with each file's SHA-256,
+  `QBIT_SEARCH_PLUGINS`, `CROWDSEC_HUB`; `JELLYFIN_PLUGINS` and `CLOUD_APPS` as before) or in your own
+  files in `/etc/serverforge/plugins/` (`<service>/plugins.list`, `<service>/config/<id>.json`, applied on
+  every run and backed up). Managed remotely from the app and the gateway API (`/api/v1/plugins`): what
+  you install or set there is recorded in those files, so a rebuilt server gets it back. A run installs
+  and configures; it never removes a plugin.
 - `gateway`: one login for the serverforge app: a username, a password and a keyfile made for each
   device (Ed25519; the device signs a fresh challenge, so a stolen password alone, or a copied keyfile
   alone, gets nowhere). Behind it: status and alerts, the media catalog (requests record who asked),

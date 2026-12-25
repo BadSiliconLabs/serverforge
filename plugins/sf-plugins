@@ -1,0 +1,865 @@
+#!/usr/bin/env python3
+"""sf-plugins: the plugins of the services serverforge runs, in one place (managed by serverforge).
+
+    sf-plugins services                            which services have plugins here, and what each can do
+    sf-plugins list SERVICE [--catalog]            installed (and installable) plugins
+    sf-plugins inspect SERVICE SOURCE              a plugin file from a URL, before installing it: name,
+                                                   author, permissions, SHA-256 (Navidrome)
+    sf-plugins install SERVICE ID|URL [--version V] [--sha256 HEX] [--record]
+    sf-plugins remove SERVICE ID [--record]
+    sf-plugins enable|disable SERVICE ID
+    sf-plugins config SERVICE ID [--set] [--record]   show a plugin's settings; --set reads new ones (JSON) on stdin
+    sf-plugins restart SERVICE                     some plugins work only after the service restarts
+    sf-plugins apply [--config FILE]               what the config and /etc/serverforge/plugins ask for
+
+Services: jellyfin (catalog plugins), navidrome (.ndp plugins), nextcloud (apps), crowdsec (hub
+collections, parsers, scenarios...), qbittorrent (search plugins).
+
+Your own setups live in /etc/serverforge/plugins/<service>/ and are never rewritten by serverforge:
+  plugins.list         one plugin per line, installed by every run (--record adds and removes lines;
+                       navidrome: "URL SHA256", qbittorrent: "URL", others: the plugin's id or name)
+  config/<id>.json     the plugin's settings, applied by every run (--record writes it)
+Every answer is one JSON document on stdout; errors: {"error": "..."} and exit code 1.
+"""
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ETC = os.environ.get("SF_PLUGINS_ETC", "/etc/serverforge/plugins")
+MEDIA_ETC = os.environ.get("SF_MEDIA_ETC", "/etc/serverforge/media")
+DOCKER = os.environ.get("SF_DOCKER", "docker")
+SYSTEMCTL = os.environ.get("SF_SYSTEMCTL", "systemctl")
+MAX_DOWNLOAD = 64 * 1024 * 1024
+
+
+class Fail(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- helpers
+
+def env_file(path):
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+                if m:
+                    try:
+                        out[m.group(1)] = (shlex.split(m.group(2)) or [""])[0]
+                    except ValueError:
+                        out[m.group(1)] = m.group(2)
+    except OSError:
+        pass
+    return out
+
+
+def run(cmd, stdin=None, timeout=300):
+    try:
+        r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        raise Fail(f"{cmd[0]} is not installed")
+    except subprocess.TimeoutExpired:
+        raise Fail(f"{' '.join(cmd[:4])}: no answer after {timeout} s")
+    if r.returncode != 0:
+        msg = (r.stderr or r.stdout).strip().splitlines()
+        msg = [l for l in msg if "level=info" not in l]
+        raise Fail((msg[-1] if msg else f"{cmd[0]} failed (exit {r.returncode})")[:300])
+    return r.stdout
+
+
+def http(method, url, body=None, headers=None, form=False, timeout=60):
+    data = None
+    h = dict(headers or {})
+    if body is not None:
+        if form:
+            data = urllib.parse.urlencode(body).encode()
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            data = json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return r.status, raw, r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.headers
+    except (urllib.error.URLError, OSError) as e:
+        raise Fail(f"{urllib.parse.urlparse(url).netloc} does not answer ({getattr(e, 'reason', e)})")
+
+
+def as_json(raw):
+    try:
+        return json.loads(raw or b"null")
+    except ValueError:
+        return None
+
+
+def download(url):
+    """an https URL into a temporary file: (path, sha256)"""
+    if not re.match(r"^https://[^\s/]+/\S+$", url or ""):
+        raise Fail("plugins come from https:// addresses only")
+    fd, path = tempfile.mkstemp(prefix="sf-plugin-")
+    h = hashlib.sha256()
+    n = 0
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "serverforge"}), timeout=120) as r, os.fdopen(fd, "wb") as f:
+            while True:
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                n += len(chunk)
+                if n > MAX_DOWNLOAD:
+                    raise Fail("the file is larger than 64 MB: not a plugin")
+                h.update(chunk)
+                f.write(chunk)
+    except (urllib.error.URLError, OSError) as e:
+        os.unlink(path)
+        raise Fail(f"could not download {url}: {getattr(e, 'reason', e)}")
+    except Fail:
+        os.unlink(path)
+        raise
+    return path, h.hexdigest()
+
+
+def container(service, project=None):
+    """the running container of a compose service (serverforge's projects: media, cloud...)"""
+    args = [DOCKER, "ps", "-q", "--filter", f"label=com.docker.compose.service={service}"]
+    if project:
+        args += ["--filter", f"label=com.docker.compose.project={project}"]
+    try:
+        ids = run(args, timeout=20).split()
+    except Fail:
+        return None
+    return ids[0] if ids else None
+
+
+# --- your records: /etc/serverforge/plugins/<service>/
+def records(svc):
+    try:
+        with open(os.path.join(ETC, svc, "plugins.list"), encoding="utf-8") as f:
+            return [l.strip() for l in f if l.strip() and not l.lstrip().startswith("#")]
+    except OSError:
+        return []
+
+
+def record(svc, line, add=True, key=None):
+    """add LINE (replacing lines that mention KEY), or with add=False drop every line that mentions KEY"""
+    d = os.path.join(ETC, svc)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    key = (key or line).lower()
+    lines = [l for l in records(svc) if l.lower() != key and key not in (f.lower() for f in l.split())]
+    if add:
+        lines.append(line)
+    tmp = os.path.join(d, ".plugins.list.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("# plugins installed by every serverforge run (sf-plugins --record keeps this up to date)\n")
+        f.write("".join(l + "\n" for l in lines))
+    os.replace(tmp, os.path.join(d, "plugins.list"))
+
+
+def safe_id(pid):
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", pid)[:120]
+
+
+def saved_config(svc, pid):
+    try:
+        with open(os.path.join(ETC, svc, "config", safe_id(pid) + ".json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_config(svc, pid, cfg):
+    d = os.path.join(ETC, svc, "config")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    tmp = os.path.join(d, ".tmp.json")
+    old = os.umask(0o077)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=1, sort_keys=True)
+            f.write("\n")
+    finally:
+        os.umask(old)
+    os.replace(tmp, os.path.join(d, safe_id(pid) + ".json"))
+
+
+def vkey(v):
+    return [int(x) if x.isdigit() else x for x in re.split(r"[.\-]", str(v))]
+
+
+# ---------------------------------------------------------------- providers
+
+class Provider:
+    name = label = ""
+    can = {}          # catalog, url_install, config, enable, restart
+    declared_key = None   # the config.env setting that lists this service's plugins
+
+    def available(self):
+        return False
+
+    def declared(self, conf):
+        return []
+
+    def list(self, catalog=False):
+        raise Fail("not supported")
+
+    def inspect(self, source):
+        raise Fail(f"{self.label} installs plugins by name, not from a file")
+
+    def install(self, ident, version=None, sha256=None):
+        raise Fail("not supported")
+
+    def remove(self, ident):
+        raise Fail("not supported")
+
+    def enable(self, ident, on):
+        raise Fail(f"{self.label} plugins cannot be switched off without removing them")
+
+    def get_config(self, ident):
+        raise Fail(f"{self.label} plugins have no settings here")
+
+    def set_config(self, ident, cfg):
+        raise Fail(f"{self.label} plugins have no settings here")
+
+    def restart(self):
+        raise Fail(f"{self.label} does not need a restart for its plugins")
+
+    def record_line(self, ident, sha256=None, installed=None):
+        return ident
+
+    def parse(self, line):
+        """a plugins.list line: (what to install, its SHA-256, the id it has once installed)"""
+        return line.strip(), None, line.strip()
+
+
+class Jellyfin(Provider):
+    name, label = "jellyfin", "Jellyfin"
+    can = {"catalog": True, "url_install": False, "config": True, "enable": True, "restart": True}
+    declared_key = "JELLYFIN_PLUGINS"
+
+    def __init__(self):
+        self.base = os.environ.get("SF_JF_URL", "http://127.0.0.1:8096").rstrip("/")
+        self._hdr = None
+
+    def available(self):
+        if not env_file(os.path.join(MEDIA_ETC, "credentials.env")).get("JF_USER"):
+            return False
+        try:
+            return http("GET", self.base + "/System/Info/Public", timeout=5)[0] == 200
+        except Fail:
+            return False
+
+    def declared(self, conf):
+        # unset: the medialink module's default
+        return [p.strip() for p in conf.get("JELLYFIN_PLUGINS", "Open Subtitles,Playback Reporting").split(",") if p.strip()]
+
+    def hdr(self):
+        if self._hdr:
+            return self._hdr
+        cred = env_file(os.path.join(MEDIA_ETC, "credentials.env"))
+        if not cred.get("JF_USER"):
+            raise Fail("no Jellyfin admin in /etc/serverforge/media/credentials.env (JF_USER, JF_PASS)")
+        h = 'MediaBrowser Client="serverforge", Device="sf-plugins", DeviceId="sf-plugins", Version="1"'
+        code, raw, _ = http("POST", self.base + "/Users/AuthenticateByName", {"Username": cred["JF_USER"], "Pw": cred.get("JF_PASS", "")}, {"Authorization": h})
+        tok = (as_json(raw) or {}).get("AccessToken") if code == 200 else None
+        if not tok:
+            raise Fail("Jellyfin did not accept the admin login from credentials.env")
+        self._hdr = {"Authorization": h + f', Token="{tok}"'}
+        return self._hdr
+
+    def api(self, method, path, body=None):
+        code, raw, _ = http(method, self.base + path, body, self.hdr())
+        if code >= 400:
+            raise Fail(f"Jellyfin answered {code} to {method} {path.split('?')[0]}")
+        return as_json(raw)
+
+    def installed(self):
+        return self.api("GET", "/Plugins") or []
+
+    def find(self, ident):
+        for p in self.installed():
+            if ident.lower() in (str(p.get("Id", "")).lower(), str(p.get("Name", "")).lower()):
+                return p
+        raise Fail(f"no Jellyfin plugin {ident!r} is installed")
+
+    def list(self, catalog=False):
+        inst = self.installed()
+        out = {"installed": [{"id": p.get("Id"), "name": p.get("Name"), "version": p.get("Version"), "description": p.get("Description"),
+                              "status": p.get("Status"), "enabled": p.get("Status") not in ("Disabled", "NotSupported", "Malfunctioned"),
+                              "removable": bool(p.get("CanUninstall", True)), "has_config": bool(p.get("ConfigurationFileName"))} for p in inst],
+               "restart_needed": any(p.get("Status") in ("Restart", "Deleted") for p in inst)}
+        if catalog:
+            names = {str(p.get("Name", "")).lower() for p in inst}
+            pk = self.api("GET", "/Packages") or []
+            out["catalog"] = sorted(({"id": p.get("guid"), "name": p.get("name"), "category": p.get("category"),
+                                      "description": (p.get("overview") or p.get("description") or "").strip(),
+                                      "version": max((v.get("version") for v in p.get("versions") or []), key=vkey, default=None),
+                                      "installed": str(p.get("name", "")).lower() in names} for p in pk), key=lambda x: str(x["name"]).lower())
+            out["repositories"] = self.api("GET", "/Repositories") or []
+        return out
+
+    def install(self, ident, version=None, sha256=None):
+        pk = self.api("GET", "/Packages") or []
+        p = next((x for x in pk if ident.lower() in (str(x.get("guid", "")).lower(), str(x.get("name", "")).lower())), None)
+        if not p:
+            raise Fail(f"{ident!r} is not in Jellyfin's plugin catalog (add its repository first)")
+        versions = p.get("versions") or []
+        v = next((x for x in versions if x.get("version") == version), None) if version else max(versions, key=lambda x: vkey(x.get("version")), default=None)
+        if not v:
+            raise Fail(f"{p.get('name')}: no version {version or ''} to install".replace("  ", " "))
+        q = urllib.parse.urlencode({"assemblyGuid": p.get("guid"), "version": v.get("version"), "repositoryUrl": v.get("repositoryUrl") or ""})
+        self.api("POST", f"/Packages/Installed/{urllib.parse.quote(p.get('name'))}?{q}")
+        return {"installed": p.get("name"), "version": v.get("version"), "restart_needed": True}
+
+    def remove(self, ident):
+        p = self.find(ident)
+        if p.get("CanUninstall") is False:
+            raise Fail(f"{p.get('Name')} comes with Jellyfin and cannot be removed (disable it instead)")
+        self.api("DELETE", f"/Plugins/{p['Id']}/{p['Version']}")
+        return {"removed": p.get("Name"), "restart_needed": True}
+
+    def enable(self, ident, on):
+        p = self.find(ident)
+        self.api("POST", f"/Plugins/{p['Id']}/{p['Version']}/{'Enable' if on else 'Disable'}")
+        return {"plugin": p.get("Name"), "enabled": on, "restart_needed": True}
+
+    def get_config(self, ident):
+        return self.api("GET", f"/Plugins/{self.find(ident)['Id']}/Configuration") or {}
+
+    def set_config(self, ident, cfg):
+        p = self.find(ident)
+        cur = self.api("GET", f"/Plugins/{p['Id']}/Configuration") or {}
+        merged = {**cur, **cfg}       # only the given settings change
+        if merged != cur:
+            self.api("POST", f"/Plugins/{p['Id']}/Configuration", merged)
+        return {"plugin": p.get("Name"), "changed": merged != cur}
+
+    def restart(self):
+        self.api("POST", "/System/Restart")
+        for _ in range(90):
+            time.sleep(2)
+            try:
+                if http("GET", self.base + "/System/Info/Public", timeout=5)[0] == 200:
+                    return {"restarted": True}
+            except Fail:
+                pass
+        raise Fail("Jellyfin did not come back within 3 minutes")
+
+class Navidrome(Provider):
+    name, label = "navidrome", "Navidrome"
+    can = {"catalog": False, "url_install": True, "config": True, "enable": True, "restart": True}
+    declared_key = "NAVIDROME_PLUGINS"
+    PERMS = {"allowed_hosts": "--allowed-hosts", "users": "--users", "libraries": "--libraries", "sqlite_max_size": "--sqlite-max-size"}
+    FLAGS = {"all_users": ("--all-users", None), "all_libraries": ("--all-libraries", None),
+             "write_access": ("--write-access", "--no-write-access"), "restrict_hosts": ("--restrict-hosts", "--restrict-hosts=false")}
+
+    def cid(self):
+        c = container("navidrome", os.environ.get("SF_MEDIA_PROJECT", "media"))
+        if not c:
+            raise Fail("Navidrome is not running")
+        return c
+
+    def available(self):
+        return container("navidrome", os.environ.get("SF_MEDIA_PROJECT", "media")) is not None
+
+    def data(self):
+        if os.environ.get("SF_ND_DATA"):
+            return os.environ["SF_ND_DATA"]
+        out = run([DOCKER, "inspect", self.cid(), "--format", '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}'], timeout=20).strip()
+        if not out:
+            raise Fail("Navidrome has no /data folder on the host")
+        return out
+
+    def nd(self, *args, stdin=None):
+        return run([DOCKER, "exec", "-i", self.cid(), "/app/navidrome", "-n", *args], stdin=stdin, timeout=120)
+
+    def declared(self, conf):
+        out = []
+        for item in conf.get("NAVIDROME_PLUGINS", "").split():
+            url, _, sha = item.partition("#sha256=")
+            out.append(f"{url} {sha}".strip())
+        return out
+
+    def list(self, catalog=False):
+        rows = as_json(self.nd("plugin", "list", "-f", "json")) or []
+        norm = []
+        for r in rows if isinstance(rows, list) else []:
+            low = {str(k).lower().replace(" ", "_"): v for k, v in r.items()}
+            en = low.get("enabled")
+            norm.append({"id": low.get("id"), "name": low.get("name") or low.get("id"), "version": low.get("version"),
+                         "enabled": en is True or str(en).lower() in ("true", "yes", "1"), "error": low.get("last_error") or None,
+                         "removable": True, "has_config": True})
+        return {"installed": norm, "restart_needed": False,
+                "note": "Navidrome plugins come as .ndp files: install one from its download address (https)."}
+
+    def _info(self, inside):
+        info = {}
+        for line in self.nd("plugin", "info", inside).splitlines():
+            m = re.match(r"^\s*([A-Za-z][A-Za-z ]*?):\s*(.*)$", line)
+            if m and "level=" not in line:
+                info[m.group(1).strip().lower().replace(" ", "_")] = m.group(2).strip()
+        return info
+
+    def _stage(self, path, sha):
+        d = os.path.join(self.data(), "plugins-staging")
+        os.makedirs(d, exist_ok=True)
+        dest = os.path.join(d, sha + ".ndp")
+        shutil.move(path, dest)
+        os.chmod(dest, 0o644)
+        try:
+            os.chown(d, 1000, 1000)
+            os.chown(dest, 1000, 1000)
+        except OSError:
+            pass
+        return dest
+
+    def inspect(self, source):
+        path, sha = download(source)
+        dest = self._stage(path, sha)
+        try:
+            info = self._info(f"/data/plugins-staging/{sha}.ndp")
+        except Fail:
+            os.unlink(dest)
+            raise Fail("that is not a Navidrome plugin (.ndp) Navidrome accepts")
+        info["sha256"] = sha
+        info["source"] = source
+        return info
+
+    def install(self, ident, version=None, sha256=None):
+        if not sha256 or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise Fail("a Navidrome plugin needs its SHA-256 (inspect it first, or give it with --sha256)")
+        staged = os.path.join(self.data(), "plugins-staging", sha256 + ".ndp")
+        if not os.path.exists(staged):
+            path, got = download(ident)
+            if got != sha256:
+                os.unlink(path)
+                raise Fail(f"the file at {ident} is not the one expected (SHA-256 {got[:12]}..., expected {sha256[:12]}...)")
+            staged = self._stage(path, got)
+        info = self._info(f"/data/plugins-staging/{sha256}.ndp")
+        pid = safe_id(info.get("name") or sha256[:12])
+        plugins = os.path.join(self.data(), "plugins")
+        os.makedirs(plugins, exist_ok=True)
+        shutil.move(staged, os.path.join(plugins, pid + ".ndp"))
+        self.nd("plugin", "rescan")
+        self.nd("plugin", "enable", pid)
+        return {"installed": pid, "version": info.get("version"), "permissions": info.get("permissions"), "restart_needed": False}
+
+    def remove(self, ident):
+        pid = safe_id(ident)
+        try:
+            self.nd("plugin", "disable", pid)
+        except Fail:
+            pass
+        f = os.path.join(self.data(), "plugins", pid + ".ndp")
+        if not os.path.exists(f):
+            raise Fail(f"no Navidrome plugin file {pid}.ndp")
+        os.unlink(f)
+        self.nd("plugin", "rescan")
+        return {"removed": pid}
+
+    def enable(self, ident, on):
+        self.nd("plugin", "enable" if on else "disable", safe_id(ident))
+        return {"plugin": ident, "enabled": on}
+
+    def get_config(self, ident):
+        info = self._info(safe_id(ident))
+        cfg = info.pop("config", None)
+        try:
+            info["config"] = json.loads(cfg) if cfg else {}
+        except ValueError:
+            info["config"] = cfg
+        return info
+
+    def set_config(self, ident, cfg):
+        """{"config": {...}, "allowed_hosts": "a.com,b.org", "users": "...", "libraries": "...",
+            "all_users": true, "all_libraries": true, "write_access": false, "restrict_hosts": true}"""
+        args = ["plugin", "edit", safe_id(ident)]
+        stdin = None
+        if "config" in cfg:
+            args += ["--config-file", "-"]
+            stdin = json.dumps(cfg["config"])
+        for k, flag in self.PERMS.items():
+            if k in cfg:
+                v = cfg[k]
+                args.append(f"{flag}={json.dumps(v) if isinstance(v, list) else v}")
+        for k, (on, off) in self.FLAGS.items():
+            if k in cfg:
+                if cfg[k]:
+                    args.append(on)
+                elif off:
+                    args.append(off)
+        unknown = set(cfg) - {"config", *self.PERMS, *self.FLAGS}
+        if unknown:
+            raise Fail(f"unknown Navidrome plugin settings: {', '.join(sorted(unknown))}")
+        if len(args) == 3:
+            return {"plugin": ident, "changed": False}
+        self.nd(*args, stdin=stdin)
+        return {"plugin": ident, "changed": True}
+
+    def restart(self):
+        run([DOCKER, "restart", self.cid()], timeout=120)
+        return {"restarted": True}
+
+    def record_line(self, ident, sha256=None, installed=None):
+        return f"{ident} {sha256} {installed or ''}".strip()   # URL SHA256 ID
+
+    def parse(self, line):
+        parts = line.split()
+        url = parts[0]
+        known = parts[2] if len(parts) > 2 else os.path.basename(urllib.parse.urlparse(url).path).rsplit(".", 1)[0]
+        return url, (parts[1] if len(parts) > 1 else None), known
+
+
+class Nextcloud(Provider):
+    name, label = "nextcloud", "Nextcloud"
+    can = {"catalog": False, "url_install": False, "config": True, "enable": True, "restart": False}
+    declared_key = "CLOUD_APPS"
+
+    def __init__(self):
+        self.c = os.environ.get("SF_NC_CONTAINER", "nextcloud")
+
+    def occ(self, *args):
+        return run([DOCKER, "exec", "-u", "www-data", self.c, "php", "occ", *args], timeout=600)
+
+    def available(self):
+        try:
+            return bool(run([DOCKER, "ps", "-q", "--filter", f"name=^{self.c}$"], timeout=20).strip())
+        except Fail:
+            return False
+
+    def declared(self, conf):
+        return conf.get("CLOUD_APPS", "calendar contacts tasks notes deck forms").split()   # unset: the cloud module's default
+
+    def list(self, catalog=False):
+        apps = as_json(self.occ("app:list", "--output=json")) or {}
+        out = [{"id": a, "name": a, "version": v, "enabled": True, "removable": True, "has_config": True} for a, v in (apps.get("enabled") or {}).items()]
+        out += [{"id": a, "name": a, "version": v, "enabled": False, "removable": True, "has_config": True} for a, v in (apps.get("disabled") or {}).items()]
+        return {"installed": sorted(out, key=lambda x: x["id"]), "restart_needed": False,
+                "note": "Install any app by its id from apps.nextcloud.com (e.g. calendar, bookmarks)."}
+
+    def _app(self, ident):
+        if not re.fullmatch(r"[a-z0-9_]{2,64}", ident):
+            raise Fail("a Nextcloud app id: lower-case letters, digits and _")
+        return ident
+
+    def install(self, ident, version=None, sha256=None):
+        self.occ("app:install", self._app(ident))
+        return {"installed": ident}
+
+    def remove(self, ident):
+        self.occ("app:remove", self._app(ident))
+        return {"removed": ident}
+
+    def enable(self, ident, on):
+        self.occ("app:enable" if on else "app:disable", self._app(ident))
+        return {"plugin": ident, "enabled": on}
+
+    def get_config(self, ident):
+        d = as_json(self.occ("config:list", self._app(ident))) or {}
+        return (d.get("apps") or {}).get(ident, {})
+
+    def set_config(self, ident, cfg):
+        changed = False
+        cur = self.get_config(ident)
+        for k, v in cfg.items():
+            if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", k):
+                raise Fail(f"bad setting name {k!r}")
+            v = v if isinstance(v, str) else json.dumps(v)
+            if str(cur.get(k)) != v:
+                self.occ("config:app:set", ident, k, f"--value={v}")
+                changed = True
+        return {"plugin": ident, "changed": changed}
+
+
+class CrowdSec(Provider):
+    name, label = "crowdsec", "CrowdSec"
+    can = {"catalog": True, "url_install": False, "config": False, "enable": False, "restart": True}
+    declared_key = "CROWDSEC_HUB"
+    TYPES = ("collections", "parsers", "scenarios", "postoverflows", "contexts", "appsec-configs", "appsec-rules")
+
+    def __init__(self):
+        self.cs = os.environ.get("SF_CSCLI", "cscli")
+
+    def available(self):
+        return shutil.which(self.cs) is not None
+
+    def declared(self, conf):
+        return conf.get("CROWDSEC_HUB", "").split()
+
+    def _split(self, ident):
+        t, _, n = ident.partition("/")
+        if t not in self.TYPES or not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", n):
+            raise Fail("a CrowdSec hub item: TYPE/AUTHOR/NAME, e.g. collections/crowdsecurity/nginx")
+        return t, n
+
+    def list(self, catalog=False):
+        hub = as_json(run([self.cs, "hub", "list", "-a", "-o", "json"], timeout=120)) or {}
+        inst, cat = [], []
+        for t in self.TYPES:
+            for it in hub.get(t) or []:
+                row = {"id": f"{t}/{it.get('name')}", "name": it.get("name"), "category": t, "version": it.get("local_version"),
+                       "description": it.get("description"), "status": it.get("status"), "enabled": True, "removable": True, "has_config": False}
+                installed = "enabled" in str(it.get("status", "")).split(",")
+                (inst if installed else cat).append(row)
+                row["installed"] = installed
+        out = {"installed": inst, "restart_needed": False}
+        if catalog:
+            out["catalog"] = cat
+        return out
+
+    def install(self, ident, version=None, sha256=None):
+        t, n = self._split(ident)
+        run([self.cs, t, "install", n], timeout=300)
+        return {"installed": ident, "restart_needed": True}
+
+    def remove(self, ident):
+        t, n = self._split(ident)
+        run([self.cs, t, "remove", n], timeout=300)
+        return {"removed": ident, "restart_needed": True}
+
+    def restart(self):
+        run([SYSTEMCTL, "reload", "crowdsec"], timeout=120)
+        return {"restarted": True}
+
+
+class QBittorrent(Provider):
+    name, label = "qbittorrent", "qBittorrent search"
+    can = {"catalog": False, "url_install": True, "config": False, "enable": True, "restart": False}
+    declared_key = "QBIT_SEARCH_PLUGINS"
+
+    def __init__(self):
+        self.base = os.environ.get("SF_QBIT_URL", "http://127.0.0.1:8080").rstrip("/")
+        self.cookie = None
+
+    def available(self):
+        if not env_file(os.path.join(MEDIA_ETC, "credentials.env")).get("QBIT_USER"):
+            return False
+        try:
+            return http("GET", self.base + "/api/v2/app/version", timeout=5)[0] in (200, 403)
+        except Fail:
+            return False
+
+    def declared(self, conf):
+        return conf.get("QBIT_SEARCH_PLUGINS", "").split()
+
+    def api(self, method, path, form=None):
+        if not self.cookie:
+            cred = env_file(os.path.join(MEDIA_ETC, "credentials.env"))
+            code, raw, hdr = http("POST", self.base + "/api/v2/auth/login", {"username": cred.get("QBIT_USER", ""), "password": cred.get("QBIT_PASS", "")},
+                                  {"Referer": self.base}, form=True)
+            # the session cookie: SID, or QBT_SID_<port> in newer versions
+            m = re.search(r"\b(\w*SID\w*)=([^;]+)", hdr.get("Set-Cookie", "") if hdr else "")
+            if not 200 <= code < 300 or not m:     # 200 "Ok." or 204, depending on the version
+                raise Fail("qBittorrent did not accept the login from credentials.env")
+            self.cookie = f"{m.group(1)}={m.group(2)}"
+        code, raw, _ = http(method, self.base + path, form, {"Cookie": self.cookie, "Referer": self.base}, form=form is not None)
+        if code >= 400:
+            raise Fail(f"qBittorrent answered {code} to {path}")
+        return as_json(raw)
+
+    def list(self, catalog=False):
+        ps = self.api("GET", "/api/v2/search/plugins") or []
+        return {"installed": [{"id": p.get("name"), "name": p.get("fullName") or p.get("name"), "version": p.get("version"), "enabled": bool(p.get("enabled")),
+                               "source": p.get("url"), "removable": True, "has_config": False} for p in ps], "restart_needed": False,
+                "note": "Search plugins are .py files: install one from its download address (qBittorrent's wiki lists them)."}
+
+    def inspect(self, source):
+        if not re.match(r"^https://\S+\.py$", source or ""):
+            raise Fail("a qBittorrent search plugin is an https:// address of a .py file")
+        return {"source": source, "note": "qBittorrent downloads and checks it itself"}
+
+    def install(self, ident, version=None, sha256=None):
+        self.inspect(ident)
+        self.api("POST", "/api/v2/search/installPlugin", {"sources": ident})
+        return {"installed": ident}
+
+    def remove(self, ident):
+        self.api("POST", "/api/v2/search/uninstallPlugin", {"names": ident})
+        return {"removed": ident}
+
+    def enable(self, ident, on):
+        self.api("POST", "/api/v2/search/enablePlugin", {"names": ident, "enable": "true" if on else "false"})
+        return {"plugin": ident, "enabled": on}
+
+
+PROVIDERS = {p.name: p for p in (Jellyfin(), Navidrome(), Nextcloud(), CrowdSec(), QBittorrent())}
+
+
+# ---------------------------------------------------------------- commands
+
+def provider(name):
+    p = PROVIDERS.get(name)
+    if not p:
+        raise Fail(f"unknown service {name!r} (one of: {', '.join(PROVIDERS)})")
+    return p
+
+
+def load_conf(path):
+    """the config file's settings; the module's environment wins (it passes what this run uses)"""
+    conf = env_file(path) if path else {}
+    for p in PROVIDERS.values():
+        if p.declared_key and p.declared_key in os.environ:
+            conf[p.declared_key] = os.environ[p.declared_key]
+    return conf
+
+
+def cmd_services(args, conf):
+    return [{"service": p.name, "label": p.label, "available": p.available(), "can": p.can, "setting": p.declared_key} for p in PROVIDERS.values()]
+
+
+def cmd_list(args, conf):
+    p = provider(args[0])
+    out = p.list(catalog="--catalog" in args)
+    wanted = set()
+    for line in p.declared(conf) + records(p.name):
+        ident, _, known = p.parse(line)
+        wanted |= {ident.lower(), known.lower()}
+    for row in out.get("installed", []):
+        keys = {str(row.get(k, "")).lower() for k in ("id", "name", "source")}
+        row["kept"] = bool(keys & wanted)            # installed again by every serverforge run
+        row["custom_config"] = saved_config(p.name, str(row.get("id"))) is not None
+    out["service"] = p.name
+    return out
+
+
+def opt(args, name):
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+
+def cmd_inspect(args, conf):
+    return provider(args[0]).inspect(args[1])
+
+
+def cmd_install(args, conf):
+    p = provider(args[0])
+    sha = opt(args, "--sha256")
+    out = p.install(args[1], version=opt(args, "--version"), sha256=sha)
+    if "--record" in args:
+        record(p.name, p.record_line(args[1], sha, out.get("installed")), key=args[1])
+    return out
+
+
+def cmd_remove(args, conf):
+    p = provider(args[0])
+    out = p.remove(args[1])
+    if "--record" in args:
+        record(p.name, args[1], add=False)
+    return out
+
+
+def cmd_enable(args, conf, on=True):
+    return provider(args[0]).enable(args[1], on)
+
+
+def cmd_config(args, conf):
+    p = provider(args[0])
+    if "--set" not in args:
+        return {"config": p.get_config(args[1]), "saved": saved_config(p.name, args[1])}
+    try:
+        cfg = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        raise Fail("the settings must be a JSON object")
+    if not isinstance(cfg, dict):
+        raise Fail("the settings must be a JSON object")
+    out = p.set_config(args[1], cfg)
+    if "--record" in args:
+        save_config(p.name, args[1], {**(saved_config(p.name, args[1]) or {}), **cfg})
+        out["saved"] = True
+    return out
+
+
+
+def cmd_restart(args, conf):
+    return provider(args[0]).restart()
+
+
+def cmd_apply(args, conf):
+    """install what the config and plugins.list ask for (never removes anything), then the saved settings"""
+    report = {}
+    for p in PROVIDERS.values():
+        wanted = (p.declared(conf) if p.name in ("navidrome", "qbittorrent", "crowdsec") else []) + records(p.name)
+        cfg_dir = os.path.join(ETC, p.name, "config")
+        configs = sorted(f[:-5] for f in os.listdir(cfg_dir) if f.endswith(".json")) if os.path.isdir(cfg_dir) else []
+        if not wanted and not configs:
+            continue
+        r = report[p.name] = {"installed": [], "configured": [], "failed": []}
+        if not p.available():
+            r["failed"].append(f"{p.label} is not running here")
+            continue
+        try:
+            have = p.list()
+        except Fail as e:
+            r["failed"].append(str(e))
+            continue
+        present = {str(x.get(k, "")).lower() for x in have.get("installed", []) for k in ("id", "name", "source")}
+        restart = False
+        for line in wanted:
+            ident, sha, known = p.parse(line)
+            if known.lower() in present or ident.lower() in present:
+                continue
+            try:
+                res = p.install(ident, sha256=sha)
+                r["installed"].append(ident)
+                restart = restart or bool(res.get("restart_needed"))
+            except Fail as e:
+                r["failed"].append(f"{ident}: {e}")
+        if restart and p.can.get("restart"):
+            try:
+                p.restart()
+                r["restarted"] = True
+            except Fail as e:
+                r["failed"].append(f"restart: {e}")
+        for c in configs:
+            cfg = saved_config(p.name, c)
+            if not isinstance(cfg, dict):
+                r["failed"].append(f"config/{c}.json: not a JSON object")
+                continue
+            try:
+                if p.set_config(c, cfg).get("changed"):
+                    r["configured"].append(c)
+            except Fail as e:
+                r["failed"].append(f"config/{c}.json: {e}")
+    report["ok"] = not any(v["failed"] for v in report.values() if isinstance(v, dict))
+    return report
+
+
+COMMANDS = {"services": (cmd_services, 0), "list": (cmd_list, 1), "inspect": (cmd_inspect, 2), "install": (cmd_install, 2),
+            "remove": (cmd_remove, 2), "enable": (cmd_enable, 2), "disable": (lambda a, c: cmd_enable(a, c, False), 2),
+            "config": (cmd_config, 2), "restart": (cmd_restart, 1), "apply": (cmd_apply, 0)}
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help") or argv[0] not in COMMANDS:
+        print(__doc__.strip(), file=sys.stderr)
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    fn, nargs = COMMANDS[argv[0]]
+    args = argv[1:]
+    conf = load_conf(opt(args, "--config") or os.environ.get("SF_CONFIG"))
+    if "--config" in args:
+        i = args.index("--config")
+        del args[i:i + 2]
+    if len([a for a in args if not a.startswith("--")]) < nargs:
+        print(json.dumps({"error": f"usage: sf-plugins {argv[0]} ... (see sf-plugins --help)"}))
+        return 1
+    try:
+        print(json.dumps(fn(args, conf), indent=1, default=str))
+        return 0
+    except Fail as e:
+        print(json.dumps({"error": str(e)}))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

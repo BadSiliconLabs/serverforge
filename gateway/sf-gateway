@@ -83,6 +83,7 @@ def load_config():
     c.setdefault("sso_host", "")
     c.setdefault("jellyfin_url", "http://127.0.0.1:8096")
     c.setdefault("services", [])
+    c.setdefault("plugins_cmd", "/usr/local/sbin/sf-plugins")
     return c
 
 
@@ -490,6 +491,8 @@ class Api(BaseHTTPRequestHandler):
         if not admin:
             return self.send(403, {"error": "this needs an admin"})
         # --- admin only
+        if p.startswith("/api/v1/plugins"):
+            return self.plugins(c, m, p, q, me, devname)
         if p == "/api/v1/status" and m == "GET":
             return self.send(200, status())
         if p == "/api/v1/alerts" and m == "GET":
@@ -557,6 +560,63 @@ class Api(BaseHTTPRequestHandler):
             n = min(int(q.get("n", 100)), 1000)
             return self.send(200, [dict(r) for r in c.execute("SELECT at, user, device, ip, action, detail FROM audit ORDER BY id DESC LIMIT ?", (n,))])
         return self.send(404, {"error": "not found"})
+
+    # --- the services' plugins, through sf-plugins (what the app changes is recorded in /etc/serverforge/plugins)
+    def plugins(self, c, m, p, q, me, devname):
+        def sfp(*args, stdin=None):
+            cmd = [CFG["plugins_cmd"], *args] + (["--config", CFG["config_path"]] if CFG["config_path"] else [])
+            try:
+                r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=900)
+            except FileNotFoundError:
+                return 501, {"error": "the plugins module is not installed on this server (add plugins to MODULES)"}
+            except subprocess.TimeoutExpired:
+                return 504, {"error": "the plugin action is still running after 15 minutes"}
+            try:
+                doc = json.loads(r.stdout or "null")
+            except ValueError:
+                doc = {"error": (r.stderr or r.stdout).strip()[-300:] or "sf-plugins failed"}
+            return (200 if r.returncode == 0 else 409), doc
+
+        if p == "/api/v1/plugins" and m == "GET":
+            return self.send(*sfp("services"))
+        mm = re.fullmatch(r"/api/v1/plugins/([a-z]+)(?:/(inspect|install|remove|enable|config|restart))?", p)
+        if not mm:
+            return self.send(404, {"error": "not found"})
+        svc, action = mm.group(1), mm.group(2)
+        if action is None and m == "GET":
+            return self.send(*sfp("list", svc, *(["--catalog"] if q.get("catalog") else [])))
+        if action == "config" and m == "GET":
+            return self.send(*sfp("config", svc, str(q.get("id", ""))[:200]))
+        if m != "POST" or action is None:
+            return self.send(405, {"error": "method not allowed"})
+        d = self.body()
+        ident = str(d.get("id") or d.get("source") or "")[:500]
+        if action != "restart" and (not ident or ident.startswith("-") or "\n" in ident):
+            raise ValueError("id (or source) of the plugin")
+        if action == "inspect":
+            code, doc = sfp("inspect", svc, ident)
+        elif action == "install":
+            extra = []
+            if d.get("version"):
+                extra += ["--version", str(d["version"])[:40]]
+            if d.get("sha256"):
+                if not re.fullmatch(r"[0-9a-f]{64}", str(d["sha256"])):
+                    raise ValueError("sha256: 64 hex digits")
+                extra += ["--sha256", str(d["sha256"])]
+            code, doc = sfp("install", svc, ident, *extra, "--record")
+        elif action == "remove":
+            code, doc = sfp("remove", svc, ident, "--record")
+        elif action == "enable":
+            code, doc = sfp("enable" if d.get("enabled", True) else "disable", svc, ident)
+        elif action == "config":
+            if not isinstance(d.get("settings"), dict):
+                raise ValueError("settings: a JSON object")
+            code, doc = sfp("config", svc, ident, "--set", "--record", stdin=json.dumps(d["settings"]))
+        else:
+            code, doc = sfp("restart", svc)
+        if action != "inspect":
+            audit(c, me["user"], devname, self.ip(), f"plugins {action} {svc}", (ident + (" failed" if code != 200 else ""))[:300])
+        return self.send(code, doc)
 
     # --- signed in to the web apps too
     def authelia(self, c, me, devname):

@@ -43,7 +43,7 @@ else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
 python3 -m py_compile dashboard/app.py tests/mock_media.py || lint_ok=0
-python3 -c 'import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' medialib/medialib mcp/serverforge-mcp schema/check.py media/sf-jellyfin-discovery medialib/catalog.py || lint_ok=0
+python3 -c 'import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' medialib/medialib mcp/serverforge-mcp schema/check.py media/sf-jellyfin-discovery medialib/catalog.py gateway/sf-gateway plugins/sf-plugins || lint_ok=0
 rm -rf dashboard/__pycache__ tests/__pycache__
 if command -v node >/dev/null; then node --check dashboard/static/app.js || lint_ok=0; fi
 if [[ $lint_ok -eq 1 ]]; then record lint ok $((SECONDS - start)); else record lint FAIL $((SECONDS - start)); fi
@@ -65,6 +65,7 @@ run_test "cloudflare tunnel"    tests/test_cftunnel.sh
 run_test "wanted list"          tests/test_wanted.sh
 run_test "catalog + jellyseerr"  tests/test_catalog.sh
 run_test "gateway (app login)"  tests/test_gateway.sh
+run_test "plugins (all services)" tests/test_plugins.sh
 run_test "jellyfin discovery"   tests/test_jf_discovery.sh
 run_test "links (connections)"  tests/test_links.sh
 run_test "dns (adguard)"        tests/test_dns.sh

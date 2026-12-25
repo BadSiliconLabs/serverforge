@@ -31,6 +31,16 @@ printf 'MODULES="media"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret
 printf 'admin_PASSWORD=ssopw-admin\n' >"$T/etc/sso.env"
 printf 'JF_USER=jfadmin\nJF_PASS=jfpw\n' >"$T/etc/credentials.env"
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n' >"$T/etc/root.crt"
+cat >"$T/fake-sfp" <<EOS
+#!/bin/sh
+{ printf '%s|' "\$@"; printf ' stdin=%s\n' "\$(cat)"; } >>"$T/sfp.log"
+case "\$1" in
+  services) echo '[{"service":"jellyfin","available":true}]' ;;
+  install) case "\$3" in Bad*) echo '{"error":"not in the catalog"}'; exit 1 ;; esac; echo '{"installed":"x"}' ;;
+  *) echo '{"ok":true}' ;;
+esac
+EOS
+chmod +x "$T/fake-sfp"
 cat >"$T/fake.py" <<'EOS'
 import json, sys, http.server
 log = open(sys.argv[2], "a")
@@ -62,7 +72,7 @@ EOS
 cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
- "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
+ "plugins_cmd": "$T/fake-sfp", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -175,6 +185,18 @@ echo "# edited by hand" >>"$T/config.env"
 [[ "$(cl POST /api/v1/apply "$A" "{\"approval_token\":\"$TOK2\"}" | jq .code)" == 409 ]] && ok "the config changed after the plan: refused" || bad "stale plan applied"
 [[ "$(cl POST /api/v1/plan "$A" '{"set":{"BROKEN":"x"}}' | jq .code)" == 409 ]] && ok "a failing dry run: no approval token" || bad "broken plan approved"
 [[ "$(cl POST /api/v1/plan "$A" '{"set":{"BAD KEY":"x"}}' | jq .code)" == 400 ]] && ok "bad setting names refused" || bad "bad key"
+
+echo "== plugins"
+[[ "$(cl GET /api/v1/plugins "$A" | jq -r '.body[0].service')" == jellyfin && "$(cl GET /api/v1/plugins "$F" | jq .code)" == 403 ]] && ok "plugins: admins only" || bad "plugins services"
+cl POST /api/v1/plugins/jellyfin/install "$A" '{"id":"Fanart","version":"15.0.0.0"}' >/dev/null
+grep -qF "install|jellyfin|Fanart|--version|15.0.0.0|--record|--config|$T/config.env|" "$T/sfp.log" && ok "install: recorded for every run, with the server's config" || bad "plugins install args: $(tail -1 "$T/sfp.log")"
+cl POST /api/v1/plugins/navidrome/config "$A" '{"id":"lyrics","settings":{"config":{"a":1}}}' >/dev/null
+grep -qF 'config|navidrome|lyrics|--set|--record|' "$T/sfp.log" && grep -qF 'stdin={"config": {"a": 1}}' "$T/sfp.log" && ok "settings travel on stdin, never on the command line" || bad "plugins config: $(tail -1 "$T/sfp.log")"
+[[ "$(cl POST /api/v1/plugins/jellyfin/install "$A" '{"id":"-rf"}' | jq .code)" == 400 && "$(cl POST /api/v1/plugins/navidrome/install "$A" '{"source":"https://x/a.ndp","sha256":"nothex"}' | jq .code)" == 400 ]] \
+  && ok "ids that look like options, and bad SHA-256s, refused" || bad "plugins validation"
+r="$(cl POST /api/v1/plugins/jellyfin/install "$A" '{"id":"Bad one"}')"
+[[ "$(jq -r '"\(.code) \(.body.error)"' <<<"$r")" == "409 not in the catalog" ]] && ok "sf-plugins' error comes back as it is" || bad "plugins error: $r"
+grep -q 'plugins install jellyfin.*Bad one failed' < <(gw audit 20) && ok "audit: plugin changes, failures marked" || bad "plugins audit"
 
 echo "== the rest"
 ch="$(curl -s -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked' --data-binary '{"user":"admin","device_id":"x"}' "$B/api/v1/auth/challenge" | jq -r '.challenge | length')"
