@@ -1,0 +1,315 @@
+# shellcheck shell=bash
+# medialink (modules/medialink.sh), part: Jellyfin (and its hardware transcoding), Unpackerr, the disk guard, Bazarr, Audiobookshelf, Navidrome. Sourced by the module; not run on its own.
+
+# ---------------------------------------------------------------- Jellyfin
+
+_ml_jellyfin() {
+  local base pub wiz H0 HT tok body cfgjson changed=0 rn ru
+  base="http://$ML_HOST:$(_ml_port jellyfin)"
+  _ml_wait "$base/System/Info/Public" || { warn "Jellyfin did not come up"; return 1; }
+  pub="$(curl -sS --max-time 20 "$base/System/Info/Public")" || return 1
+  wiz="$(jq -r "$ML_JQ_G"' (g("startupwizardcompleted")) // false' <<<"$pub")"
+  H0='Authorization: MediaBrowser Client="serverforge", Device="serverforge", DeviceId="serverforge", Version="1.0"'
+
+  if [[ "$wiz" != "true" ]]; then
+    [[ -n "${JF_USER:-}" ]] || _ml_save JF_USER admin
+    [[ -n "${JF_PASS:-}" ]] || _ml_save JF_PASS "$(_ml_genpass)"
+    log "Jellyfin: running first-run wizard (admin user '$JF_USER')"
+    body="$(jq -nc --arg c "${JELLYFIN_UI_CULTURE:-en-US}" --arg k "${JELLYFIN_COUNTRY:-US}" --arg l "${JELLYFIN_METADATA_LANG:-en}" \
+      '{UICulture:$c, MetadataCountryCode:$k, PreferredMetadataLanguage:$l}')"
+    _ml_http POST "$base/Startup/Configuration" "$H0" "$body" >/dev/null || return 1
+    _ml_http GET "$base/Startup/User" "$H0" >/dev/null || true
+    body="$(U="$JF_USER" P="$JF_PASS" jq -nc '{Name:$ENV.U, Password:$ENV.P}')"
+    _ml_http POST "$base/Startup/User" "$H0" "$body" >/dev/null || return 1
+    _ml_http POST "$base/Startup/RemoteAccess" "$H0" '{"EnableRemoteAccess":true,"EnableAutomaticPortMapping":false}' >/dev/null || return 1
+    _ml_http POST "$base/Startup/Complete" "$H0" >/dev/null || return 1
+  elif [[ -z "${JF_USER:-}" || -z "${JF_PASS:-}" ]]; then
+    ML_SKIPPED+=("Jellyfin was already set up by hand: put JF_USER and JF_PASS (an admin) in $ML_DIR/credentials.env to let serverforge install plugins and libraries")
+    return 0
+  fi
+
+  body="$(U="$JF_USER" P="$JF_PASS" jq -nc '{Username:$ENV.U, Pw:$ENV.P}')"
+  tok="$(_ml_http POST "$base/Users/AuthenticateByName" "$H0" "$body" | jq -r "$ML_JQ_G"' g("accesstoken") // empty')" || tok=""
+  [[ -n "$tok" ]] || { warn "Jellyfin: login as '$JF_USER' failed"; return 1; }
+  HT="$H0, Token=\"$tok\""
+
+  # --- third-party plugin repositories ("Name|URL" separated by ';')
+  if [[ -n "${JELLYFIN_PLUGIN_REPOS:-}" ]]; then
+    cfgjson="$(_ml_http GET "$base/System/Configuration" "$HT")" || return 1
+    while IFS='|' read -r rn ru; do
+      rn="$(_ml_trim "$rn")"; ru="$(_ml_trim "$ru")"
+      [[ -n "$rn" && -n "$ru" ]] || continue
+      if ! jq -e --arg u "$ru" 'any(.PluginRepositories[]?; .Url == $u)' <<<"$cfgjson" >/dev/null; then
+        cfgjson="$(jq -c --arg n "$rn" --arg u "$ru" '.PluginRepositories += [{Name:$n, Url:$u, Enabled:true}]' <<<"$cfgjson")"
+        changed=1; log "Jellyfin: plugin repository '$rn' added"
+      fi
+    done < <(tr ';' '\n' <<<"$JELLYFIN_PLUGIN_REPOS")
+    if [[ $changed -eq 1 ]]; then
+      _ml_http POST "$base/System/Configuration" "$HT" "$cfgjson" >/dev/null || return 1
+    fi
+  fi
+
+  # --- plugins
+  local installed pkgs p info guid ver need_restart=0 failed=0
+  installed="$(_ml_http GET "$base/Plugins" "$HT")" || return 1
+  pkgs="$(_ml_http GET "$base/Packages" "$HT")" || return 1
+  while IFS= read -r p; do
+    p="$(_ml_trim "$p")"; [[ -n "$p" ]] || continue
+    if jq -e --arg n "$p" "$ML_JQ_G"' any(.[]; (g("name") // "" | ascii_downcase) == ($n | ascii_downcase))' <<<"$installed" >/dev/null 2>&1; then
+      log "Jellyfin: plugin '$p' already installed"; continue
+    fi
+    info="$(jq -c --arg n "$p" "$ML_JQ_G"'
+        [.[] | select((g("name") // "" | ascii_downcase) == ($n | ascii_downcase))][0] // empty
+        | {name: g("name"), guid: g("guid"),
+           version: ((g("versions") // []) | max_by(g("timestamp") // g("version") // "") | g("version"))}' <<<"$pkgs")"
+    if [[ -z "$info" || "$(jq -r '.version // empty' <<<"$info")" == "" ]]; then
+      warn "Jellyfin: plugin '$p' not found in any configured repository"; failed=$((failed + 1)); continue
+    fi
+    guid="$(jq -r '.guid' <<<"$info")"; ver="$(jq -r '.version' <<<"$info")"
+    if _ml_http POST "$base/Packages/Installed/$(_ml_uri "$p")?assemblyGuid=$guid&version=$(_ml_uri "$ver")" "$HT" >/dev/null; then
+      log "Jellyfin: plugin '$p' $ver installed"; need_restart=1
+    else
+      failed=$((failed + 1))
+    fi
+  done < <(tr ',' '\n' <<<"${JELLYFIN_PLUGINS:-}")
+  if [[ $need_restart -eq 1 ]]; then
+    log "Jellyfin: restarting to activate plugins"
+    _ml_http POST "$base/System/Restart" "$HT" >/dev/null || warn "restart request failed; restart the jellyfin container manually"
+    _ml_wait_restart "$base/System/Info/Public" || { warn "Jellyfin did not come back after restart"; return 1; }
+  fi
+
+  # --- libraries ("Name:type:path" separated by ';')
+  local vf ln lt lp
+  vf="$(_ml_http GET "$base/Library/VirtualFolders" "$HT")" || return 1
+  while IFS=':' read -r ln lt lp; do
+    ln="$(_ml_trim "$ln")"; lt="$(_ml_trim "$lt")"; lp="$(_ml_trim "$lp")"
+    [[ -n "$ln" && -n "$lt" && -n "$lp" ]] || continue
+    if jq -e --arg n "$ln" "$ML_JQ_G"' any(.[]; g("name") == $n)' <<<"$vf" >/dev/null; then continue; fi
+    if _ml_http POST "$base/Library/VirtualFolders?name=$(_ml_uri "$ln")&collectionType=$(_ml_uri "$lt")&paths=$(_ml_uri "$lp")&refreshLibrary=false" "$HT" '{"LibraryOptions":{}}' >/dev/null; then
+      log "Jellyfin: library '$ln' ($lp) added"
+    else
+      failed=$((failed + 1))
+    fi
+  done < <(tr ';' '\n' <<<"${JELLYFIN_LIBRARIES:-}")
+  _ml_jellyfin_hw "$base" "$HT" || failed=$((failed + 1))
+  _ml_http POST "$base/Library/Refresh" "$HT" >/dev/null || true
+  [[ $failed -eq 0 ]]
+}
+
+# Unpackerr: the *arr apps' addresses and API keys, so it unpacks archived downloads for them to import
+_ml_unpackerr() {
+  local f="${MEDIA_CONFIG_ROOT:-/srv/appdata}/unpackerr/unpackerr.env" body="" app up
+  for app in sonarr radarr lidarr; do
+    _ml_has "$app" && [[ -n "${ML_KEY[$app]:-}" ]] || continue
+    up="${app^^}"
+    body+="UN_${up}_0_URL=http://$app:$(_ml_iport "$app")
+UN_${up}_0_API_KEY=${ML_KEY[$app]}
+UN_${up}_0_PATHS_0=/data/downloads
+"
+  done
+  [[ -n "$body" ]] || { log "unpackerr: no Sonarr/Radarr/Lidarr to work for"; return 0; }
+  install -d -m 0755 "$(dirname "$f")"
+  write_file "$f" 0600 <<<"# managed by serverforge (medialink): API keys, root-only
+$body"
+  if [[ "$FILE_CHANGED" -eq 1 && "$DRY_RUN" != 1 ]]; then
+    "$ML_DOCKER" compose -f "${MEDIA_CONFIG_ROOT:-/srv/appdata}/stack/compose.yaml" up -d --force-recreate unpackerr >/dev/null 2>&1 \
+      || { warn "unpackerr: could not restart it with its keys"; return 1; }
+    log "unpackerr: connected to $(grep -o '^UN_[A-Z]*_0_URL' "$f" | sed 's/UN_\(.*\)_0_URL/\1/' | tr 'A-Z\n' 'a-z ' | sed 's/ $//')"
+  fi
+}
+
+# sf-diskguard: pause the downloads before the media disk fills up (MEDIA_MIN_FREE_GB, 0 = off),
+# resume them when there is room; it reads the logins from credentials.env, so it lives here.
+_ml_diskguard() {
+  local R="${ML_SYSROOT:-}" min="${MEDIA_MIN_FREE_GB:-20}" changed=0
+  [[ "$min" =~ ^[0-9]+$ ]] || { warn "MEDIA_MIN_FREE_GB must be a number of GB (0 = off)"; return 1; }
+  write_file "$R/usr/local/sbin/sf-diskguard" 0755 <"$FORGE_DIR/media/sf-diskguard"
+  write_file "$R/etc/serverforge/media/diskguard.env" 0600 <<EOF
+# managed by serverforge (medialink)
+MEDIA_ROOT=$(printf '%q' "${MEDIA_ROOT:-/srv/media}")
+MIN_FREE_GB=$min
+CREDS=$(printf '%q' "$ML_DIR/credentials.env")
+QBIT_URL=http://$ML_HOST:$(_ml_port qbittorrent)
+SAB_URL=http://$ML_HOST:$(_ml_port sabnzbd)
+SAB_INI=$(printf '%q' "${MEDIA_CONFIG_ROOT:-/srv/appdata}/sabnzbd/sabnzbd.ini")
+EOF
+  write_file "$R/etc/systemd/system/sf-diskguard.service" 0644 <<'EOF'
+# managed by serverforge (medialink)
+[Unit]
+Description=serverforge: pause downloads before the media disk fills up
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sf-diskguard
+EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  write_file "$R/etc/systemd/system/sf-diskguard.timer" 0644 <<'EOF'
+# managed by serverforge (medialink)
+[Unit]
+Description=serverforge: check the media disk every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+  [[ "$FILE_CHANGED" -eq 1 ]] && changed=1
+  if [[ -z "$R" ]] && have systemctl; then
+    [[ $changed -eq 1 ]] && run systemctl daemon-reload
+    run systemctl enable --now --quiet sf-diskguard.timer
+  fi
+  return 0
+}
+
+# Bazarr (subtitles): connected to Sonarr and Radarr, and, the first time (no languages profile yet), a
+# profile "serverforge" with BAZARR_LANGUAGES as the default for series and movies. The subtitle
+# providers stay yours to pick: most want an account of your own. Bazarr takes form fields named
+# settings-<section>-<key>, like its own web UI sends them.
+_ml_bazarr() {
+  local base yaml="$MEDIA_CONFIG_ROOT/bazarr/config/config.yaml" key="" i hdr pairs profiles out
+  base="http://$ML_HOST:$(_ml_port bazarr)"
+  _ml_wait "$base/" || { warn "Bazarr did not come up"; return 1; }
+  for ((i = 0; i < ML_WAIT; i++)); do
+    key="$(sed -n '/^auth:/,/^[^ ]/s/^  apikey: *//p' "$yaml" 2>/dev/null | tr -d "\"' ")"
+    [[ -n "$key" ]] && break; sleep "$ML_SLEEP"
+  done
+  [[ -n "$key" ]] || { warn "Bazarr: no API key in $yaml"; return 1; }
+  pairs='[]'
+  local app
+  for app in sonarr radarr; do
+    _ml_has "$app" && [[ -n "${ML_KEY[$app]:-}" ]] || continue
+    pairs="$(AK="${ML_KEY[$app]}" jq -c --arg a "$app" --arg p "$(_ml_iport "$app")" \
+      '. + [["settings-general-use_\($a)", "true"], ["settings-\($a)-ip", $a], ["settings-\($a)-port", $p],
+            ["settings-\($a)-base_url", "/"], ["settings-\($a)-ssl", "false"], ["settings-\($a)-apikey", $ENV.AK]]' <<<"$pairs")"
+  done
+  profiles="$(_ml_http GET "$base/api/system/languages/profiles" "X-API-KEY: $key")" || return 1
+  if [[ "$(jq 'length' <<<"$profiles")" == 0 ]]; then
+    # ISO 639-1 codes; the profile asks for each of them, normal subtitles (not forced, not hearing-impaired)
+    pairs="$(jq -c --arg l "$BAZARR_LANGUAGES" '($l | split(" ") | map(select(. != ""))) as $langs
+      | . + ($langs | map(["languages-enabled", .]))
+          + [["languages-profiles", ([{profileId: 1, name: "serverforge", cutoff: null, mustContain: [], mustNotContain: [], originalFormat: false,
+               items: ($langs | to_entries | map({id: (.key + 1), language: .value, audio_exclude: "False", audio_only_include: "False", hi: "False", forced: "False"}))}] | tojson)],
+             ["settings-general-serie_default_enabled", "true"], ["settings-general-serie_default_profile", "1"],
+             ["settings-general-movie_default_enabled", "true"], ["settings-general-movie_default_profile", "1"]]' <<<"$pairs")"
+    log "bazarr: languages profile 'serverforge' ($BAZARR_LANGUAGES) for new series and movies"
+  else
+    log "bazarr: keeping your languages profiles"
+  fi
+  [[ "$(jq 'length' <<<"$pairs")" -gt 0 ]] || return 0
+  # form-encoded, on stdin (the API keys never reach a command line)
+  hdr="$(mktemp)"; chmod 600 "$hdr"; printf 'X-API-KEY: %s\n' "$key" >"$hdr"
+  out="$(jq -r 'map("\(.[0] | @uri)=\(.[1] | @uri)") | join("&")' <<<"$pairs" \
+    | curl -sS -o /dev/null -w '%{http_code}' --max-time 60 -X POST -H "@$hdr" -H 'Content-Type: application/x-www-form-urlencoded' --data-binary @- "$base/api/system/settings" || true)"
+  rm -f "$hdr"
+  [[ "$out" == 204 || "$out" == 200 ]] || { warn "bazarr: saving the settings failed (HTTP ${out:-000})"; return 1; }
+  log "bazarr: connected to$(_ml_has sonarr && echo " sonarr")$(_ml_has radarr && echo " radarr")"
+}
+
+# Navidrome: the admin account (first start only) and, with Lidarr, its Subsonic connection so new
+# albums show up right after import instead of at the next scheduled scan.
+# Audiobookshelf: its root account (a fresh install gives it to whoever opens it first), and libraries
+# for audiobooks and podcasts. The login goes to credentials.env (ABS_USER, ABS_PASS) like the others.
+_ml_audiobookshelf() {
+  local base st body tok libs
+  base="http://$ML_HOST:$(_ml_port audiobookshelf)"
+  _ml_wait "$base/status" || { warn "Audiobookshelf did not come up"; return 1; }
+  [[ -n "${ABS_USER:-}" ]] || _ml_save ABS_USER root
+  [[ -n "${ABS_PASS:-}" ]] || _ml_save ABS_PASS "$(_ml_genpass)"
+  st="$(_ml_http GET "$base/status" "Accept: application/json")" || return 1
+  body="$(U="$ABS_USER" P="$ABS_PASS" jq -nc '{username: $ENV.U, password: $ENV.P}')"
+  if [[ "$(jq -r '.isInit' <<<"$st")" == false ]]; then
+    _ml_http POST "$base/init" "Accept: application/json" "$(jq -c '{newRoot: .}' <<<"$body")" >/dev/null || return 1
+    ok "Audiobookshelf: root account '$ABS_USER' created"
+  fi
+  tok="$(_ml_http POST "$base/login" "Accept: application/json" "$body" 2>/dev/null | jq -r '.user.accessToken // .user.token // empty')" || tok=""
+  if [[ -z "$tok" ]]; then
+    ML_SKIPPED+=("Audiobookshelf was set up by hand: put its root login in $ML_DIR/credentials.env (ABS_USER, ABS_PASS) so serverforge (and the app) can use it")
+    return 0
+  fi
+  libs="$(_ml_http GET "$base/api/libraries" "Authorization: Bearer $tok")" || return 1
+  local name path kind
+  while read -r name path kind; do
+    jq -e --arg p "$path" '[(.libraries // .)[] | .folders[]?.fullPath] | index($p)' <<<"$libs" >/dev/null && continue
+    _ml_http POST "$base/api/libraries" "Authorization: Bearer $tok" \
+      "$(jq -nc --arg n "$name" --arg p "$path" --arg k "$kind" '{name: $n, folders: [{fullPath: $p}], mediaType: $k}')" >/dev/null || return 1
+    log "Audiobookshelf: library $name ($path) added"
+  done <<'LIBS'
+Audiobooks /audiobooks book
+Podcasts /podcasts podcast
+LIBS
+  return 0
+}
+
+_ml_navidrome() {
+  local base body code out
+  base="http://$ML_HOST:$(_ml_port navidrome)"
+  _ml_wait "$base/app/" || { warn "Navidrome did not come up"; return 1; }
+  [[ -n "${ND_USER:-}" ]] || _ml_save ND_USER admin
+  [[ -n "${ND_PASS:-}" ]] || _ml_save ND_PASS "$(_ml_genpass)"
+  body="$(U="$ND_USER" P="$ND_PASS" jq -nc '{username: $ENV.U, password: $ENV.P}')"
+  out="$(mktemp)"
+  code="$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code}' --max-time 20 -H 'Content-Type: application/json' --data-binary @- "$base/auth/login" || true)"
+  if [[ "$code" == 200 ]]; then
+    log "Navidrome: stored login works"
+  else
+    code="$(printf '%s' "$body" | curl -sS -o "$out" -w '%{http_code}' --max-time 20 -H 'Content-Type: application/json' --data-binary @- "$base/auth/createAdmin" || true)"
+    if [[ "$code" =~ ^2 ]]; then
+      ok "Navidrome: admin '$ND_USER' created"
+    else
+      rm -f "$out"
+      ML_SKIPPED+=("Navidrome already has an admin serverforge did not create: put ND_USER and ND_PASS (that admin) in $ML_DIR/credentials.env so Lidarr can tell it about new music")
+      return 0
+    fi
+  fi
+  rm -f "$out"
+  if _ml_has lidarr; then
+    local key lbase schema extra vals
+    key="$(_ml_key lidarr)" || return 1
+    lbase="$(_ml_arr_base lidarr)"
+    schema="$(_ml_api GET "$lbase/notification/schema" "$key")" || return 1
+    extra="$(jq -c '[.[] | select(.implementation == "Subsonic")][0] // {} | to_entries
+        | map(select(.key | test("^on(ReleaseImport|Upgrade|Rename|TrackRetag|.*Delete.*)$")))
+        | map({key: .key, value: true}) | from_entries' <<<"$schema")"
+    vals="$(U="$ND_USER" P="$ND_PASS" jq -nc --argjson port "$(_ml_iport navidrome)" \
+      '{host: "navidrome", port: $port, useSsl: false, urlBase: "", username: $ENV.U, password: $ENV.P, notify: false, updateLibrary: true}')"
+    _ml_upsert "$lbase" "$key" notification impl:Subsonic "Navidrome" "$vals" "$extra" || return 1
+  fi
+}
+
+# Jellyfin hardware transcoding, from what the gpu module found (gpu.json): Intel QuickSync, VA-API or NVIDIA NVENC,
+# exactly the codecs the GPU decodes and encodes, low-power encoders where the HuC can run.
+# Only fields this Jellyfin version has are changed (JELLYFIN_HW_ACCEL=no leaves it alone).
+_ml_jellyfin_hw() {
+  local base="$1" HT="$2" gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" cur new
+  [[ "${JELLYFIN_HW_ACCEL:-auto}" == no ]] && return 0
+  if [[ ! -r "$gj" ]]; then
+    log "Jellyfin: no GPU recorded, transcoding stays on the CPU (the gpu module sets it up when there is one)"
+    return 0
+  fi
+  cur="$(_ml_http GET "$base/System/Configuration/encoding" "$HT")" || return 1
+  new="$(jq -c --slurpfile g "$gj" '
+    ($g[0]) as $g
+    | def on(l; c): ((l // []) | index(c)) != null;
+    ({h264: "h264", hevc: "hevc", mpeg2: "mpeg2video", vc1: "vc1", vp8: "vp8", vp9: "vp9", av1: "av1"}) as $names
+    | (($g.vendor == "intel") and ($g.huc != "off")) as $lp
+    | ({HardwareAccelerationType: $g.method} + (if $g.method == "nvenc" then {} else {VaapiDevice: $g.device, QsvDevice: $g.device} end)
+       + {EnableHardwareEncoding: true,
+       HardwareDecodingCodecs: ([$g.decode[]? | $names[.] // empty] | unique),
+       EnableDecodingColorDepth10Hevc: on($g.decode; "hevc10"),
+       EnableDecodingColorDepth10Vp9: on($g.decode; "vp9_10"),
+       AllowHevcEncoding: on($g.encode; "hevc"),
+       AllowAv1Encoding: on($g.encode; "av1"),
+       EnableIntelLowPowerH264HwEncoder: ($lp and on($g.lowpower; "h264")),
+       EnableIntelLowPowerHevcHwEncoder: ($lp and on($g.lowpower; "hevc")),
+       EnableTonemapping: on($g.decode; "hevc10")}) as $want
+    | reduce ($want | to_entries[]) as $e (.; if has($e.key) then .[$e.key] = $e.value else . end)' <<<"$cur")" \
+    || { warn "Jellyfin: could not read $gj"; return 1; }
+  if [[ "$(jq -S . <<<"$cur")" == "$(jq -S . <<<"$new")" ]]; then
+    log "Jellyfin: hardware transcoding already set ($(jq -r .method "$gj"))"
+    return 0
+  fi
+  _ml_http POST "$base/System/Configuration/encoding" "$HT" "$new" >/dev/null || return 1
+  log "Jellyfin: hardware transcoding on: $(jq -r '(.method | ascii_upcase) + " on " + .model + ", decodes " + (.decode | join(" ")) + ", encodes " + (.encode | join(" "))' "$gj")"
+}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+- The two largest files are split: medialink's helpers and each app's wiring are in `lib/medialink/`
+  (base, downloads, arr, apps; the module keeps its settings and the order things run in), and the
+  dashboard's readers of the system and of Docker are in `dashboard/sysinfo.py` and `dockerinfo.py`.
+  Nothing changes in what they do.
+
 ### Added
 - IPv6 in the firewall: ufw is made to filter IPv6 too (`IPV6=yes`; with "no" every service would have
   been open over IPv6), `FW_ALLOW_FROM_LAN=auto` adds the LAN's IPv6 prefixes next to its IPv4 subnet,

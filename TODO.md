@@ -29,7 +29,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] LICENSE: AGPL-3.0-or-later with an attribution term (section 7(b), in NOTICE).
 - [x] CONTRIBUTING.md, SECURITY.md (how to report a vulnerability), issue and PR templates.
 - [x] Signed releases with checksums, and a one-line installer that verifies them.
-- [ ] Split the two largest files (medialink ~780 lines, dashboard app ~920 lines).
+- [x] Split the two largest files (medialink: lib/medialink/*.sh; the dashboard: common, sysinfo, dockerinfo).
 - [ ] Translations of the wizard and the manual steps (Italian first).
 
 ## Hardware: GPUs

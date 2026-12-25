@@ -35,14 +35,14 @@ run_test() { # name script [system]
 
 echo "=== lint"
 start=$SECONDS lint_ok=1
-for f in setup.sh install.sh tools/release.sh lib/*.sh modules/*.sh addons/*/module.sh addons/*/actions/* tests/*.sh tests/vm/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns; do bash -n "$f" || lint_ok=0; done
+for f in setup.sh install.sh tools/release.sh lib/*.sh lib/medialink/*.sh modules/*.sh addons/*/module.sh addons/*/actions/* tests/*.sh tests/vm/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns; do bash -n "$f" || lint_ok=0; done
 if command -v zsh >/dev/null; then zsh -n anvil/anvil.zsh-theme || lint_ok=0; fi
 if command -v shellcheck >/dev/null; then
-  shellcheck -x -S warning setup.sh install.sh tools/release.sh lib/*.sh modules/*.sh addons/*/module.sh addons/*/actions/* tests/*.sh tests/vm/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns || lint_ok=0
+  shellcheck -x -S warning setup.sh install.sh tools/release.sh lib/*.sh lib/medialink/*.sh modules/*.sh addons/*/module.sh addons/*/actions/* tests/*.sh tests/vm/*.sh anvil/anvil anvil/anvil-os notify/sf-notify notify/sf-health links/sf-links media/sf-diskguard pool/sf-snapraid docker/sf-image-updates backup/serverforge-restore-test ddns/sf-ddns || lint_ok=0
 else
   echo "    (shellcheck not installed: only syntax was checked)"
 fi
-python3 -m py_compile dashboard/app.py tests/mock_media.py || lint_ok=0
+python3 -m py_compile dashboard/app.py dashboard/common.py dashboard/sysinfo.py dashboard/dockerinfo.py tests/mock_media.py || lint_ok=0
 python3 -c 'import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' medialib/medialib mcp/serverforge-mcp schema/check.py media/sf-jellyfin-discovery medialib/catalog.py gateway/sf-gateway plugins/sf-plugins || lint_ok=0
 rm -rf dashboard/__pycache__ tests/__pycache__
 # a module that installs a long-running service must restart it when its code changes (a running daemon
