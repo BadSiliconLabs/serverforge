@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `gateway`: one login for the serverforge app: a username, a password and a keyfile made for each
+  device (Ed25519; the device signs a fresh challenge, so a stolen password alone, or a copied keyfile
+  alone, gets nowhere). Behind it: status and alerts, the media catalog (requests record who asked),
+  the web apps opened already signed in (the Authelia session is handed over), and server changes as
+  plan, then your approval, then the run, refused if the config changed in between. `admin` and `family`
+  accounts (`GATEWAY_USERS`), keyfiles per device (`GATEWAY_DEVICES`, or `sf-gateway device add`), which
+  carry the fingerprint of the server's local certificate authority so the app trusts exactly this
+  server. Revoke a lost phone with `sf-gateway device revoke USER DEVICE`. Everything is in an audit
+  log (`sf-gateway audit`). Listens on 127.0.0.1 only; HTTPS through Caddy (`GATEWAY_DOMAIN`, or
+  `gateway.<DNS_DOMAIN>` at home).
+
 ## 1.9.0: the media catalog (wanted, known, franchises, Seerr both ways), a new dashboard
 
 ### Changed

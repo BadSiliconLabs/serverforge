@@ -15,7 +15,7 @@ export FORGE_DIR
 # the baseline and the Anvil identity first, storage before the things that write to it, docker before containers, vpn before nas
 # (so shares can allow the VPN subnet), caddy before the services that publish a site through it,
 # backup last (other modules register their data with it).
-ALL_MODULES=(base user ssh ssh2fa firewall links fail2ban crowdsec updates sysctl anvil notify ddns raid pool ups gpu docker dockerui vpn nas caddy medialib media medialink iptv cloud photos apps dashboard sso dns cftunnel backup)
+ALL_MODULES=(base user ssh ssh2fa firewall links fail2ban crowdsec updates sysctl anvil notify ddns raid pool ups gpu docker dockerui vpn nas caddy medialib media medialink iptv cloud photos apps dashboard sso dns gateway cftunnel backup)
 
 # collect_steps MODULE... : print the recorded manual steps of those modules
 collect_steps() {
@@ -296,7 +296,7 @@ if [[ -n "$REMOVE_MOD" ]]; then
   # module where something else needs undoing. The rest reach into package configs (Samba, Caddy, SSH),
   # the network or the other modules.
   case "$m" in
-    media|medialink|medialib|iptv|cloud|photos|apps|dashboard|dns|sso|dockerui|ddns|notify|backup|crowdsec|cftunnel) ;;
+    media|medialink|medialib|iptv|cloud|photos|apps|dashboard|dns|sso|dockerui|ddns|notify|backup|crowdsec|cftunnel|gateway) ;;
     base|user|ssh|ssh2fa|firewall|links|raid|pool)
       die "$m cannot be removed with --remove: it would leave the machine unreachable or touch disks. Change its settings in the config instead." ;;
     *) die "$m cannot be removed with --remove yet: it changes package or system settings that serverforge does not record. Turn it off in the config, or undo it by hand." ;;

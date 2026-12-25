@@ -64,6 +64,7 @@ run_test "rebuild from backups" tests/test_rebuild.sh
 run_test "cloudflare tunnel"    tests/test_cftunnel.sh
 run_test "wanted list"          tests/test_wanted.sh
 run_test "catalog + jellyseerr"  tests/test_catalog.sh
+run_test "gateway (app login)"  tests/test_gateway.sh
 run_test "jellyfin discovery"   tests/test_jf_discovery.sh
 run_test "links (connections)"  tests/test_links.sh
 run_test "dns (adguard)"        tests/test_dns.sh

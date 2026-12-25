@@ -11,7 +11,7 @@ jobs:
       - name: Tools used by the tests
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck jq restic qrencode openssh-client caddy zsh python3-cairosvg python3-numpy python3-pil fonts-dejavu-core ffmpeg
+          sudo apt-get install -y -qq shellcheck jq restic qrencode openssh-client caddy zsh python3-cairosvg python3-cryptography python3-numpy python3-pil fonts-dejavu-core ffmpeg
       # docker compose (preinstalled on the runner) and caddy check the generated compose files
       # and Caddy sites for real; the tests skip those checks where the tools are missing.
       # --system: the runner is a throwaway VM, so the tests that install real files may run too

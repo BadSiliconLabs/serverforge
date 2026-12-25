@@ -1,0 +1,712 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "serverforge gateway",
+  "version": "1",
+  "description": "The serverforge app's API (gateway/sf-gateway). Signing in takes three things: the username, the password and the device's keyfile (an Ed25519 key, made on the server with `sf-gateway device add`). The app asks for a challenge, signs it with the keyfile and sends it with the password. Access tokens last 15 minutes; a refresh token (30 days) works once and only with a fresh signature from the same device. Every request and answer is JSON. The keyfile's `ca_sha256`, when set, is the SHA-256 of the DER root certificate the server's HTTPS chain must end in (Caddy's local authority at home): trust that and nothing else."
+ },
+ "servers": [
+  {
+   "url": "{server_url}",
+   "variables": {
+    "server_url": {
+     "default": "https://gateway.home.lan",
+     "description": "the keyfile's server_url"
+    }
+   }
+  }
+ ],
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "the access token from /auth/login or /auth/refresh"
+   }
+  },
+  "schemas": {
+   "Keyfile": {
+    "type": "object",
+    "description": "the .sfkey file (or its QR code)",
+    "required": [
+     "serverforge_keyfile",
+     "server_url",
+     "server_id",
+     "user",
+     "device",
+     "device_id",
+     "private_key"
+    ],
+    "properties": {
+     "serverforge_keyfile": {
+      "const": 1
+     },
+     "server_url": {
+      "type": "string"
+     },
+     "server_id": {
+      "type": "string"
+     },
+     "server_name": {
+      "type": "string"
+     },
+     "ca_sha256": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "user": {
+      "type": "string"
+     },
+     "device": {
+      "type": "string"
+     },
+     "device_id": {
+      "type": "string"
+     },
+     "private_key": {
+      "type": "string",
+      "description": "base64url, the raw 32-byte Ed25519 private key"
+     }
+    }
+   }
+  }
+ },
+ "security": [
+  {
+   "bearer": []
+  }
+ ],
+ "paths": {
+  "/api/v1/hello": {
+   "get": {
+    "summary": "Which server this is (no sign-in)",
+    "tags": [
+     "auth"
+    ],
+    "responses": {
+     "200": {
+      "description": "{serverforge_gateway: 1, server_id, name}"
+     }
+    },
+    "security": []
+   }
+  },
+  "/api/v1/ca": {
+   "get": {
+    "summary": "The local certificate authority's root (PEM), for pinning; check its SHA-256 (DER) against the keyfile's ca_sha256 before trusting it",
+    "tags": [
+     "auth"
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{pem, sha256}"
+     },
+     "404": {
+      "description": "the server uses a public certificate"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/challenge": {
+   "post": {
+    "summary": "A one-time challenge to sign (2 minutes)",
+    "tags": [
+     "auth"
+    ],
+    "responses": {
+     "200": {
+      "description": "{challenge, server_id, expires_in}"
+     },
+     "429": {
+      "description": "too many failed sign-ins: wait"
+     }
+    },
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "user": {
+          "type": "string"
+         },
+         "device_id": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/login": {
+   "post": {
+    "summary": "Sign in: password and the signed challenge",
+    "tags": [
+     "auth"
+    ],
+    "responses": {
+     "200": {
+      "description": "{access, refresh, expires_in, user, role, device, server}"
+     },
+     "401": {
+      "description": "wrong username, password or keyfile (one answer for all)"
+     },
+     "429": {
+      "description": "too many failed sign-ins"
+     }
+    },
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "user": {
+          "type": "string"
+         },
+         "device_id": {
+          "type": "string"
+         },
+         "challenge": {
+          "type": "string"
+         },
+         "signature": {
+          "type": "string",
+          "description": "base64url Ed25519 signature of 'serverforge-login\\n{server_id}\\n{user}\\n{device_id}\\n{challenge}' with the keyfile's private_key"
+         },
+         "password": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/refresh": {
+   "post": {
+    "summary": "New tokens: the refresh token and a fresh signature",
+    "tags": [
+     "auth"
+    ],
+    "responses": {
+     "200": {
+      "description": "as /auth/login"
+     },
+     "401": {
+      "description": "refused: sign in again"
+     }
+    },
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "user": {
+          "type": "string"
+         },
+         "device_id": {
+          "type": "string"
+         },
+         "challenge": {
+          "type": "string"
+         },
+         "signature": {
+          "type": "string"
+         },
+         "refresh": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/logout": {
+   "post": {
+    "summary": "End this device's tokens",
+    "tags": [
+     "auth"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     }
+    },
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "access": {
+          "type": "string"
+         },
+         "refresh": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/me": {
+   "get": {
+    "summary": "Who is signed in, and their devices",
+    "tags": [
+     "account"
+    ],
+    "responses": {
+     "200": {
+      "description": "{user, role, device, devices, server}"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     }
+    }
+   }
+  },
+  "/api/v1/services": {
+   "get": {
+    "summary": "The web apps this account can open (family accounts: the family apps)",
+    "tags": [
+     "apps"
+    ],
+    "responses": {
+     "200": {
+      "description": "[{name, url, family, auth: authelia|own}]"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     }
+    }
+   }
+  },
+  "/api/v1/sessions/authelia": {
+   "post": {
+    "summary": "A single sign-on session for the web apps behind Authelia",
+    "tags": [
+     "apps"
+    ],
+    "responses": {
+     "200": {
+      "description": "{cookie: {name, value, domain}}: set it in the web view"
+     },
+     "404": {
+      "description": "no single sign-on on this server, or no account for this user"
+     },
+     "502": {
+      "description": "Authelia refused"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/sessions/jellyfin": {
+   "post": {
+    "summary": "A Jellyfin token",
+    "tags": [
+     "apps"
+    ],
+    "responses": {
+     "200": {
+      "description": "{token, user_id}"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/media/{what}": {
+   "get": {
+    "summary": "The media catalog (medialib): what = lookup | titles | related | franchise | items | stats",
+    "tags": [
+     "media"
+    ],
+    "responses": {
+     "200": {
+      "description": "medialib's answer"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     }
+    },
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add titles (what = titles: {query, kind, year, artist, status}) or a franchise's picks (what = franchise: {items}); recorded as requested by this user",
+    "tags": [
+     "media"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "query": {
+          "type": "string"
+         },
+         "kind": {
+          "type": "string"
+         },
+         "year": {
+          "type": "integer"
+         },
+         "artist": {
+          "type": "string"
+         },
+         "status": {
+          "type": "string"
+         },
+         "items": {
+          "type": "array"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/media/titles/{id}": {
+   "post": {
+    "summary": "Change a title's status",
+    "tags": [
+     "media"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "status": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/media/titles/{id}/forget": {
+   "post": {
+    "summary": "Take a title off the list",
+    "tags": [
+     "media"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/status": {
+   "get": {
+    "summary": "The server's state (setup.sh --status, plus live CPU, memory and disks) (admin accounts only)",
+    "tags": [
+     "server"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/alerts": {
+   "get": {
+    "summary": "Current health problems (admin accounts only)",
+    "tags": [
+     "server"
+    ],
+    "responses": {
+     "200": {
+      "description": "{ok, problems: [text]}"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/config": {
+   "get": {
+    "summary": "The settings in config.env (secrets shown as •••) (admin accounts only)",
+    "tags": [
+     "server"
+    ],
+    "responses": {
+     "200": {
+      "description": "{path, settings: [{key, value, secret}]}"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/plan": {
+   "post": {
+    "summary": "A dry run of a changed config: show its plan to the person, then apply it with the approval token (admin accounts only)",
+    "tags": [
+     "server"
+    ],
+    "responses": {
+     "200": {
+      "description": "{approval_token, expires_in (30 min), plan: the dry run's report, changed_settings}"
+     },
+     "409": {
+      "description": "the dry run failed (plan included)"
+     },
+     "400": {
+      "description": "bad setting names"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "set": {
+          "type": "object",
+          "additionalProperties": {
+           "type": "string"
+          },
+          "description": "KEY: new value"
+         },
+         "modules": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/apply": {
+   "post": {
+    "summary": "Run an approved plan (once; refused if the config changed since the plan, or a run is going on) (admin accounts only)",
+    "tags": [
+     "server"
+    ],
+    "responses": {
+     "200": {
+      "description": "202 {job}"
+     },
+     "202": {
+      "description": "started: poll /jobs/{id}"
+     },
+     "409": {
+      "description": "refused (reason in error)"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "approval_token": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/{id}": {
+   "get": {
+    "summary": "A run's progress and its report (admin accounts only)",
+    "tags": [
+     "server"
+    ],
+    "responses": {
+     "200": {
+      "description": "{id, user, started, finished, status, report, log}"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/audit": {
+   "get": {
+    "summary": "Who did what, newest first (admin accounts only)",
+    "tags": [
+     "server"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "no valid access token: refresh, or sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    },
+    "parameters": [
+     {
+      "name": "n",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
+   }
+  }
+ }
+}

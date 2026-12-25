@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# sf-gateway against fakes (setup.sh, medialib, Authelia): username + password + keyfile, nothing less;
+# challenges used once; a refresh needs the device's signature; revoked devices and family roles; the
+# media pass-through records who asked; server changes are plan -> approve -> run, refused when the
+# config changed meanwhile; secrets never shown; the Authelia session handed to the app.
+set -Eeuo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="${SF_TEST_PY:-python3}"
+"$PY" -c "import cryptography" 2>/dev/null || { echo "SKIP: python3-cryptography missing (set SF_TEST_PY)"; exit 0; }
+T="$(mktemp -d)"
+trap 'kill "${GW:-0}" "${FK:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
+fail=0
+ok()  { echo "  ok   $1"; }
+bad() { echo "  FAIL $1"; fail=1; }
+port() { "$PY" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
+GP="$(port)" FP="$(port)"
+
+# ---- fakes: setup.sh, medialib, Authelia
+mkdir -p "$T/forge" "$T/etc"
+cat >"$T/forge/setup.sh" <<'EOS'
+#!/bin/sh
+case "$*" in
+  *--status*) echo '{"serverforge":"x","host":"box","health":{"ok":true,"problems":[]},"containers":[]}' ;;
+  *" -n "*|*" -n") c="$(echo "$*" | sed 's/.*-c \([^ ]*\).*/\1/')"; grep -q '^BROKEN=' "$c" && { echo '{"ok":false,"error":"bad config"}'; exit 1; }
+                   echo '{"ok":true,"dry_run":true,"plan":["media"],"modules":[{"name":"media","status":"ok","changes":["would write x"]}]}' ;;
+  *" -y"*) echo '{"ok":true,"dry_run":false,"plan":["media"],"failed":[]}' ;;
+esac
+EOS
+chmod +x "$T/forge/setup.sh"
+printf 'MODULES="media"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret123"\n' >"$T/config.env"
+printf 'admin_PASSWORD=ssopw-admin\n' >"$T/etc/sso.env"
+printf -- '-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n' >"$T/etc/root.crt"
+cat >"$T/fake.py" <<'EOS'
+import json, sys, http.server
+log = open(sys.argv[2], "a")
+class H(http.server.BaseHTTPRequestHandler):
+    def out(self, code, obj, hdr=None):
+        b = json.dumps(obj).encode(); self.send_response(code)
+        for k, v in (hdr or {}).items(): self.send_header(k, v)
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        log.write("GET " + self.path + "\n"); log.flush()
+        self.out(200, [{"title": "Dune", "status": "have"}])
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        log.write("POST " + self.path + " " + body + "\n"); log.flush()
+        if self.path == "/sso/api/firstfactor":
+            d = json.loads(body)
+            if d.get("password") == "ssopw-admin": return self.out(200, {"status": "OK"}, {"Set-Cookie": "authelia_session=sess123; Path=/; HttpOnly"})
+            return self.out(401, {"status": "KO"})
+        self.out(201, {"wanted": {"id": 1}})
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+EOS
+"$PY" "$T/fake.py" "$FP" "$T/fake.log" & FK=$!
+cat >"$T/gw.json" <<EOS
+{"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
+ "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
+ "sso_passwords": "$T/etc/sso.env", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
+ "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
+EOS
+export SF_GATEWAY_CONFIG="$T/gw.json"
+gw() { "$PY" "$HERE/gateway/sf-gateway" "$@"; }
+
+echo "== users and keyfiles"
+printf 'correct horse battery\n' | gw user add admin >/dev/null
+printf 'family password 1\n' | gw user add maria --role family >/dev/null
+(cd "$T" && gw device add admin phone --no-qr >/dev/null && gw device add admin laptop --no-qr >/dev/null && gw device add maria tablet --no-qr >/dev/null)
+K="$T/admin-phone.sfkey"
+[[ "$(stat -c %a "$K")" == 600 ]] && jq -e '.server_url == "https://gateway.home.lan" and .ca_sha256 == "ab12" and .user == "admin" and .device == "phone" and (.private_key | length) == 43' "$K" >/dev/null \
+  && ok "keyfile: root-only, carries the server's address and certificate fingerprint, the device's private key" || bad "keyfile: $(cat "$K")"
+! grep -q "$(jq -r .private_key "$K")" < <(sqlite3 "$T/gw.db" "SELECT * FROM devices" 2>/dev/null) && ok "the server keeps only the public key" || bad "private key stored"
+set +e; printf 'short\n' | gw user add bob >/dev/null 2>&1; rc=$?; set -e; [[ $rc -ne 0 ]] && ok "passwords under 10 characters refused" || bad "short password"
+
+# a tiny client: challenge, sign, login / refresh
+cat >"$T/client.py" <<'EOS'
+import base64, json, sys, urllib.request, urllib.error
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+B = sys.argv[1]
+def b64(b): return base64.urlsafe_b64encode(b).decode().rstrip("=")
+def unb64(s): return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+def call(path, body=None, token=None, method=None, ctype="application/json"):
+    h = {"Content-Type": ctype}
+    if token: h["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(B + path, data=json.dumps(body).encode() if body is not None else None, headers=h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r: return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b"null")
+def sign(kf, ch, sid, user=None, dev=None):
+    k = Ed25519PrivateKey.from_private_bytes(unb64(kf["private_key"]))
+    msg = f"serverforge-login\n{sid}\n{user or kf['user']}\n{dev or kf['device_id']}\n{ch}".encode()
+    return b64(k.sign(msg))
+cmd = sys.argv[2]
+if cmd in ("login", "refresh"):
+    kf = json.load(open(sys.argv[3])); pw = sys.argv[4]; user = sys.argv[5] if len(sys.argv) > 5 and sys.argv[5] else kf["user"]
+    signer = json.load(open(sys.argv[6])) if len(sys.argv) > 6 and sys.argv[6] else kf
+    cc, c = call("/api/v1/auth/challenge", {"user": user, "device_id": kf["device_id"]})
+    if cc != 200:
+        print(json.dumps({"code": cc, **(c or {})})); sys.exit(0)
+    body = {"user": user, "device_id": kf["device_id"], "challenge": c["challenge"], "signature": sign(signer, c["challenge"], c["server_id"], user, kf["device_id"])}
+    if cmd == "login": body["password"] = pw
+    else: body["refresh"] = pw
+    code, d = call("/api/v1/auth/" + cmd, body)
+    if len(sys.argv) > 7 and sys.argv[7] == "replay":
+        code, d = call("/api/v1/auth/" + cmd, body)
+    print(json.dumps({"code": code, **(d or {})}))
+else:
+    method = sys.argv[2]; path = sys.argv[3]; tok = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else None
+    body = json.loads(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else (None if method == "GET" else {})
+    ctype = sys.argv[6] if len(sys.argv) > 6 else "application/json"
+    code, d = call(path, body, tok, method, ctype)
+    print(json.dumps({"code": code, "body": d}))
+EOS
+gw serve >"$T/gw.log" 2>&1 & GW=$!
+for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$GP/api/v1/hello" >/dev/null 2>&1 && break; sleep 0.1; done
+B="http://127.0.0.1:$GP"
+cl() { "$PY" "$T/client.py" "$B" "$@"; }
+[[ "$(curl -fs "$B/api/v1/ca" | jq -r '.sha256 + " " + (.pem | startswith("-----BEGIN CERTIFICATE") | tostring)')" == "ab12 true" ]] && ok "/ca: the root to pin, with its fingerprint, before sign-in" || bad "/ca"
+
+echo "== login: all three, or nothing"
+r="$(cl login "$K" 'correct horse battery')"
+jq -e '.code == 200 and .role == "admin" and (.access | length) > 30 and (.refresh | length) > 30 and .device == "phone"' <<<"$r" >/dev/null && ok "username + password + keyfile: signed in" || bad "login: $r"
+A="$(jq -r .access <<<"$r")" R="$(jq -r .refresh <<<"$r")"
+[[ "$(cl login "$K" 'wrong password' | jq .code)" == 401 ]] && ok "wrong password: refused" || bad "wrong password accepted"
+[[ "$(cl login "$K" 'correct horse battery' "" "$T/admin-laptop.sfkey" | jq .code)" == 401 ]] && ok "signed with another device's key: refused" || bad "wrong key accepted"
+[[ "$(cl login "$T/maria-tablet.sfkey" 'correct horse battery' admin | jq .code)" == 401 ]] && ok "someone else's device for this user: refused" || bad "other user's device accepted"
+[[ "$(cl login "$K" 'correct horse battery' "" "" replay | jq .code)" == 401 ]] && ok "a challenge works once (no replay)" || bad "replayed challenge"
+[[ "$(cl GET /api/v1/me "$A" | jq -r '.body.user + " " + .body.device')" == "admin phone" ]] && ok "the token works" || bad "token"
+
+echo "== refresh: the token AND the device's signature"
+r2="$(cl refresh "$K" "$R")"; [[ "$(jq .code <<<"$r2")" == 200 ]] && ok "refresh with a fresh signature" || bad "refresh: $r2"
+[[ "$(cl refresh "$K" "$R" | jq .code)" == 401 ]] && ok "a refresh token works once" || bad "refresh token reused"
+R2="$(jq -r .refresh <<<"$r2")"
+[[ "$(cl refresh "$K" "$R2" "" "$T/admin-laptop.sfkey" | jq .code)" == 401 ]] && ok "a stolen refresh token without the device's key: useless" || bad "refresh without key"
+A="$(cl login "$K" 'correct horse battery' | jq -r .access)"
+
+echo "== roles"
+F="$(cl login "$T/maria-tablet.sfkey" 'family password 1' | jq -r .access)"
+[[ "$(cl GET /api/v1/status "$F" | jq .code)" == 403 && "$(cl POST /api/v1/plan "$F" '{"set":{"X":"1"}}' | jq .code)" == 403 ]] && ok "family: no server status, no server changes" || bad "family can admin"
+[[ "$(cl GET /api/v1/media/titles "$F" | jq .code)" == 200 ]] && ok "family: the media catalog" || bad "family media"
+[[ "$(cl GET /api/v1/services "$F" | jq -r '[.body[].name] | join(",")')" == "Jellyfin" ]] && ok "family: only the apps meant for them" || bad "family services"
+[[ "$(cl GET /api/v1/status "$A" | jq -r '.body.host')" == box ]] && ok "admin: status" || bad "admin status"
+
+echo "== media through the gateway"
+cl POST /api/v1/media/titles "$F" '{"query":"tmdb:438631","kind":"movie","evil":"x"}' >/dev/null
+grep -q 'POST /api/titles {"query": "tmdb:438631", "kind": "movie", "by": "maria"}' "$T/fake.log" && ok "a request records who asked (maria); unknown fields dropped" || bad "media post: $(tail -2 "$T/fake.log")"
+
+echo "== sessions for the web apps"
+r="$(cl POST /api/v1/sessions/authelia "$A")"
+jq -e '.code == 200 and .body.cookie.name == "authelia_session" and .body.cookie.value == "sess123"' <<<"$r" >/dev/null && ok "the single sign-on session handed to the app" || bad "authelia: $r"
+[[ "$(cl POST /api/v1/sessions/authelia "$F" | jq .code)" == 404 ]] && ok "no single sign-on account (maria): says so" || bad "authelia for maria"
+
+echo "== server changes: plan, approve, run"
+s="$(cl GET /api/v1/config "$A")"
+jq -e '.body.settings | map(select(.key == "NOTIFY_NTFY_TOKEN"))[0].value == "•••"' <<<"$s" >/dev/null && ! grep -q tk_secret123 <<<"$s" && ok "config shown with secrets hidden" || bad "config: $s"
+p="$(cl POST /api/v1/plan "$A" '{"set":{"JELLYFIN_BIND":"lan"}}')"
+TOK="$(jq -r .body.approval_token <<<"$p")"
+jq -e '.code == 200 and .body.plan.dry_run and (.body.changed_settings == ["JELLYFIN_BIND"])' <<<"$p" >/dev/null && grep -q '^JELLYFIN_BIND="127.0.0.1"' "$T/config.env" && ok "plan: a dry run, nothing changed yet" || bad "plan: $p"
+j="$(cl POST /api/v1/apply "$A" "{\"approval_token\":\"$TOK\"}")"; JID="$(jq -r .body.job <<<"$j")"
+for _ in $(seq 1 50); do st="$(cl GET "/api/v1/jobs/$JID" "$A" | jq -r .body.status)"; [[ "$st" != running ]] && break; sleep 0.1; done
+[[ "$st" == "done" ]] && grep -q '^JELLYFIN_BIND=lan' "$T/config.env" && grep -q 'tk_secret123' "$T/config.env" && compgen -G "$T/config.env.before-*" >/dev/null \
+  && ok "approved: the config changed (secrets kept, old one backed up) and the run went through" || bad "apply: $st $(cat "$T/config.env")"
+[[ "$(cl POST /api/v1/apply "$A" "{\"approval_token\":\"$TOK\"}" | jq .code)" == 409 ]] && ok "an approval works once" || bad "approval reused"
+TOK2="$(cl POST /api/v1/plan "$A" '{"set":{"JELLYFIN_BIND":"127.0.0.1"}}' | jq -r .body.approval_token)"
+echo "# edited by hand" >>"$T/config.env"
+[[ "$(cl POST /api/v1/apply "$A" "{\"approval_token\":\"$TOK2\"}" | jq .code)" == 409 ]] && ok "the config changed after the plan: refused" || bad "stale plan applied"
+[[ "$(cl POST /api/v1/plan "$A" '{"set":{"BROKEN":"x"}}' | jq .code)" == 409 ]] && ok "a failing dry run: no approval token" || bad "broken plan approved"
+[[ "$(cl POST /api/v1/plan "$A" '{"set":{"BAD KEY":"x"}}' | jq .code)" == 400 ]] && ok "bad setting names refused" || bad "bad key"
+
+echo "== the rest"
+ch="$(curl -s -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked' --data-binary '{"user":"admin","device_id":"x"}' "$B/api/v1/auth/challenge" | jq -r '.challenge | length')"
+[[ "$ch" -gt 20 ]] && ok "chunked request bodies read too" || bad "chunked body: $ch"
+[[ "$(cl POST /api/v1/media/titles "$A" '{"q":1}' 'text/plain' | jq .code)" == 400 ]] && ok "JSON only" || bad "non-JSON accepted"
+[[ "$(cl GET /api/v1/status "" | jq .code)" == 401 ]] && ok "no token: 401" || bad "no token"
+(cd "$T" && gw device revoke admin phone >/dev/null)
+[[ "$(cl GET /api/v1/me "$A" | jq .code)" == 401 && "$(cl login "$K" 'correct horse battery' | jq .code)" == 401 ]] && ok "revoked device: its tokens die, it cannot sign in" || bad "revoked device still works"
+[[ "$(cl login "$T/admin-laptop.sfkey" 'correct horse battery' | jq .code)" == 200 ]] && ok "the user's other devices keep working" || bad "other device"
+gw audit 50 >"$T/audit.txt"; grep -q 'login failed' "$T/audit.txt" && grep -q ' apply ' "$T/audit.txt" && grep -q 'media titles' "$T/audit.txt" && ok "audit: logins, failures, changes, requests" || bad "audit: $(cat "$T/audit.txt")"
+for _ in $(seq 1 9); do cl login "$T/admin-laptop.sfkey" 'nope nope nope' >/dev/null; done
+[[ "$(cl login "$T/admin-laptop.sfkey" 'correct horse battery' | jq .code)" == 429 ]] && ok "8 failures: even the right login waits (429)" || bad "no rate limit"
+echo "== the module"
+mkdir -p "$T/mod/bin" "$T/mod/root/var/lib/caddy/.local/share/caddy/pki/authorities/local"
+openssl req -x509 -newkey ed25519 -nodes -keyout "$T/mod/ca.key" -subj "/CN=Caddy Local Authority" -days 3 \
+  -out "$T/mod/root/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt" 2>/dev/null
+CA="$(openssl x509 -in "$T/mod/root/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt" -outform DER | sha256sum | cut -d' ' -f1)"
+run_mod() (
+  set -Eeuo pipefail
+  export PATH="$T/mod/bin:$PATH" DRY_RUN=0 ASSUME_YES=1 FORGE_DIR="$HERE" BACKUP_DIR="$T/mod/backups" CURRENT_MODULE=gateway
+  export GATEWAY_ROOT="$T/mod/root" GATEWAY_PY="$PY" SF_BACKUP_D="$T/mod/backup.d" CADDY_DIR="$T/mod/caddy" GATEWAY_CA_WAIT=0
+  export MODULES="media,sso,dns,gateway" DNS_DOMAIN="home.example" LOCAL_HTTPS="yes" MEDIA_SERVICES="jellyfin,sonarr"
+  unset SF_GATEWAY_CONFIG
+  for kv in "$@"; do export "${kv?}"; done
+  # shellcheck disable=SC1091
+  . "$HERE/lib/common.sh"
+  # shellcheck disable=SC1091
+  . "$HERE/modules/gateway.sh"
+  module_gateway
+)
+M="$T/mod/root/etc/serverforge/gateway"
+set +e; run_mod GATEWAY_USERS="admin:admin maria:family" GATEWAY_DEVICES="admin:phone maria:tablet" >"$T/mod1.log" 2>&1; rc=$?; set -e
+[[ $rc -eq 0 ]] && ok "module: runs" || { bad "module rc=$rc"; tail -5 "$T/mod1.log"; }
+j="$M/gateway.json"
+[[ "$(jq -r .server_url "$j")" == https://gateway.home.example && "$(jq -r .ca_sha256 "$j")" == "$CA" ]] && ok "the app's address at home, and the local CA pinned by fingerprint" || bad "config: $(cat "$j")"
+[[ "$(jq -r '.services[] | select(.name=="sonarr") | "\(.family) \(.auth)"' "$j")" == "false authelia" && "$(jq -r '.services[] | select(.name=="jellyfin") | "\(.family) \(.auth)"' "$j")" == "true own" ]] \
+  && ! jq -e '.services[] | select(.name=="gateway")' "$j" >/dev/null && ok "services: Authelia-guarded admin apps, family apps marked" || bad "services: $(jq -c .services "$j")"
+[[ "$(jq -r .ca_file "$j")" == */root.crt ]] && ok "the CA's file for /api/v1/ca" || bad "ca_file"
+[[ "$(jq -r .sso_host "$j")" == auth.home.example ]] && ok "Authelia's address for the session hand-over" || bad "sso_host"
+[[ "$(stat -c %a "$M/passwords.env")" == 600 && "$(grep -c _PASSWORD= "$M/passwords.env")" == 2 ]] && ok "two accounts, passwords root-only (0600)" || bad "passwords"
+! grep -q "$(cut -d= -f2 "$M/passwords.env" | head -1)" "$T/mod1.log" && ok "no password in the log" || bad "password logged"
+[[ "$(jq -r .ca_sha256 "$M/keys/maria-tablet.sfkey")" == "$CA" && "$(stat -c %a "$M/keys/admin-phone.sfkey")" == 600 ]] && ok "a keyfile per device, carrying the CA fingerprint, 0600" || bad "keyfiles"
+SF_GATEWAY_CONFIG="$j" gw user list >"$T/users.txt"; grep -q '^maria  *family' "$T/users.txt" && ok "roles as configured" || bad "users: $(cat "$T/users.txt")"
+cp "$M/keys/admin-phone.sfkey" "$T/kf.before"; cp "$M/passwords.env" "$T/pw.before"
+set +e; run_mod GATEWAY_USERS="admin:admin maria:family" GATEWAY_DEVICES="admin:phone maria:tablet" >"$T/mod2.log" 2>&1; rc=$?; set -e
+[[ $rc -eq 0 ]] && cmp -s "$T/kf.before" "$M/keys/admin-phone.sfkey" && cmp -s "$T/pw.before" "$M/passwords.env" && ok "second run: no new passwords or keys" || bad "re-run changed accounts"
+SF_GATEWAY_CONFIG="$j" gw device revoke maria tablet >/dev/null; rm "$M/keys/maria-tablet.sfkey"
+set +e; run_mod GATEWAY_USERS="admin:admin maria:family" GATEWAY_DEVICES="admin:phone maria:tablet" >"$T/mod3.log" 2>&1; set -e
+[[ ! -e "$M/keys/maria-tablet.sfkey" ]] && grep -q "was revoked" "$T/mod3.log" && ok "a revoked device is not brought back by a re-run" || bad "revoked device recreated"
+rm -f "$T/mod/root/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+set +e; run_mod GATEWAY_USERS="admin:admin" GATEWAY_DEVICES="admin:laptop" >"$T/mod4.log" 2>&1; rc=$?; set -e
+[[ $rc -eq 0 && ! -e "$M/keys/admin-laptop.sfkey" ]] && grep -q "keyfiles wait" "$T/mod4.log" && ok "no local CA yet: keyfiles wait (no unusable keys)" || bad "keyfile without CA"
+set +e; run_mod GATEWAY_USERS="Admin:root" >/dev/null 2>&1; r1=$?; run_mod GATEWAY_DEVICES="bob:phone" >/dev/null 2>&1; r2=$?; set -e
+[[ $r1 -ne 0 && $r2 -ne 0 ]] && ok "bad accounts and devices of unknown users refused" || bad "validation"
+steps="$( . "$HERE/lib/common.sh"; . "$HERE/lib/steps.sh"; GATEWAY_ROOT="$T/mod/root"; DNS_DOMAIN=home.example; LOCAL_HTTPS=yes; step_note() { cat; }; steps_gateway )"
+grep -q "admin-phone.sfkey" <<<"$steps" && grep -q "passwords.env" <<<"$steps" && ok "steps: keyfiles still to hand over, where the passwords are" || bad "steps: $steps"
+undoc="$("$PY" - "$HERE" <<'EOP'
+import json, re, sys
+spec = json.load(open(sys.argv[1] + "/schema/gateway.openapi.json"))
+src = open(sys.argv[1] + "/gateway/sf-gateway").read()
+print(" ".join(sorted(set(re.findall(r'p == "(/api/v1/[^"]+)"', src)) - set(spec["paths"]))))
+EOP
+)"
+[[ -z "$undoc" ]] && ok "every route is in schema/gateway.openapi.json" || bad "not in the OpenAPI spec: $undoc"
+[[ $fail -eq 0 ]] && echo "GATEWAY TESTS PASSED" || { echo "GATEWAY TESTS FAILED"; tail -5 "$T/gw.log"; exit 1; }

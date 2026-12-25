@@ -32,6 +32,7 @@ _dns_apps() {
     [[ " ${APPS:-} " == *" forgejo "* ]] && echo "forgejo 3001"
   fi
   [[ "$m" == *",dashboard,"* ]] && echo "dashboard ${DASH_PORT:-8880}"
+  [[ "$m" == *",gateway,"* ]] && echo "gateway ${GATEWAY_PORT:-8890}"
   echo "dns ${DNS_UI_PORT:-3000}"
   return 0
 }

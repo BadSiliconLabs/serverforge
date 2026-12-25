@@ -607,8 +607,12 @@ class Api(BaseHTTPRequestHandler):
                 if m:
                     row = catalog.set_status(c, m.group(1), d.get("status"))
                     return self.send_json({"title": row, "sync": sync(c)})
+                by = str(d.get("by") or "")[:32] or None   # who asked (the app's gateway passes the signed-in user)
                 if path == "/api/franchise":
                     ids = catalog.want_many(c, d.get("items") or [])
+                    if by:
+                        c.executemany("UPDATE wanted SET requested_by = COALESCE(requested_by, ?) WHERE id = ?", [(by, i) for i in ids])
+                        c.commit()
                     return self.send_json({"wanted": ids, "sync": sync(c)}, 201)
                 year = int(d["year"]) if d.get("year") else None
                 if d.get("status") == "known":
@@ -618,6 +622,9 @@ class Api(BaseHTTPRequestHandler):
                     result = []
                 else:
                     wid = want(c, d.get("query"), d.get("kind", "movie"), year, d.get("artist"))
+                    if by:
+                        c.execute("UPDATE wanted SET requested_by = COALESCE(requested_by, ?) WHERE id = ?", (by, wid))
+                        c.commit()
                     result = sync(c)
                 row = dict(c.execute("SELECT * FROM wanted WHERE id = ?", (wid,)).fetchone())
             finally:

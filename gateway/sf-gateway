@@ -1,0 +1,717 @@
+#!/usr/bin/env python3
+"""sf-gateway - one login for the serverforge app: username + password + a keyfile per device.
+
+  sf-gateway serve                          the API (127.0.0.1:GATEWAY_PORT; Caddy puts HTTPS in front)
+  sf-gateway user add NAME [--role admin|family]     asks for the password (or reads it from stdin)
+  sf-gateway user passwd NAME | user remove NAME | user list
+  sf-gateway device add USER DEVICE [--out FILE]     writes the device's keyfile (and prints a QR code)
+  sf-gateway device list [USER] | device revoke USER DEVICE
+  sf-gateway audit [N]                      what was done through the gateway, newest first
+
+Login: the app asks for a challenge, signs it with the device's private key (the keyfile; Ed25519) and
+sends it with the password. The server keeps only the public key and a scrypt hash of the password: a
+stolen password, or a stolen keyfile, is not enough on its own, and nothing on the server can log in as
+you. Access tokens last 15 minutes; a refresh needs a new signature from the same device's key.
+
+What the app can do (roles: admin = everything, family = media only):
+  status and alerts, the media catalog (medialib), sign-ins for the web apps (Authelia, Jellyfin),
+  and server changes: a plan (dry run) the app shows, an approval, then the run, with its progress.
+Settings: /etc/serverforge/gateway/gateway.json. State: /var/lib/serverforge/gateway/gateway.db (root-only).
+Part of serverforge (AGPL-3.0-or-later). Needs python3-cryptography.
+"""
+import base64
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, PrivateFormat, NoEncryption
+except ImportError:  # pragma: no cover
+    sys.exit("sf-gateway needs python3-cryptography (apt install python3-cryptography)")
+
+CONFIG = os.environ.get("SF_GATEWAY_CONFIG", "/etc/serverforge/gateway/gateway.json")
+ACCESS_TTL, REFRESH_TTL, CHALLENGE_TTL, PLAN_TTL = 15 * 60, 30 * 86400, 120, 30 * 60
+ROLES = ("admin", "family")
+NAME_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
+SECRET_KEY_RE = re.compile(r"(PASS|TOKEN|KEY|SECRET|HASH|PRIVATE)", re.I)
+
+
+def b64(b):
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+def unb64(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def load_config():
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            c = json.load(f)
+    except OSError:
+        c = {}
+    c.setdefault("port", 8890)
+    c.setdefault("db", "/var/lib/serverforge/gateway/gateway.db")
+    c.setdefault("server_url", "")
+    c.setdefault("server_name", os.uname().nodename)
+    c.setdefault("ca_sha256", "")
+    c.setdefault("ca_file", "")
+    c.setdefault("forge_dir", "/opt/serverforge")
+    c.setdefault("config_path", "")
+    c.setdefault("medialib_url", "http://127.0.0.1:8787")
+    c.setdefault("media_etc", "/etc/serverforge/media")
+    c.setdefault("sso_passwords", "/etc/serverforge/sso/passwords.env")
+    c.setdefault("sso_url", "")
+    c.setdefault("sso_host", "")
+    c.setdefault("jellyfin_url", "http://127.0.0.1:8096")
+    c.setdefault("services", [])
+    return c
+
+
+CFG = load_config()
+
+
+def db():
+    os.makedirs(os.path.dirname(CFG["db"]) or ".", exist_ok=True)
+    old = os.umask(0o077)
+    try:
+        c = sqlite3.connect(CFG["db"], timeout=30)
+    finally:
+        os.umask(old)
+    c.row_factory = sqlite3.Row
+    c.executescript("""
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, role TEXT NOT NULL, pw TEXT NOT NULL, created REAL);
+      CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, user TEXT NOT NULL, name TEXT NOT NULL, pub TEXT NOT NULL,
+          created REAL, last_seen REAL, revoked REAL, UNIQUE(user, name));
+      CREATE TABLE IF NOT EXISTS challenges (c TEXT PRIMARY KEY, user TEXT, device TEXT, expires REAL);
+      CREATE TABLE IF NOT EXISTS tokens (h TEXT PRIMARY KEY, kind TEXT, user TEXT, device TEXT, expires REAL);
+      CREATE TABLE IF NOT EXISTS plans (token TEXT PRIMARY KEY, user TEXT, candidate TEXT, digest TEXT, modules TEXT, expires REAL, plan TEXT);
+      CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user TEXT, started REAL, finished REAL, status TEXT, log TEXT, report TEXT);
+      CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at REAL, user TEXT, device TEXT, ip TEXT, action TEXT, detail TEXT);
+    """)
+    return c
+
+
+def server_id(c):
+    r = c.execute("SELECT v FROM meta WHERE k = 'server_id'").fetchone()
+    if r:
+        return r[0]
+    sid = b64(secrets.token_bytes(16))
+    c.execute("INSERT INTO meta (k, v) VALUES ('server_id', ?)", (sid,))
+    c.commit()
+    return sid
+
+
+def audit(c, user, device, ip, action, detail=""):
+    c.execute("INSERT INTO audit (at, user, device, ip, action, detail) VALUES (?, ?, ?, ?, ?, ?)",
+              (time.time(), user, device, ip, action, detail[:500]))
+    c.commit()
+
+
+# ---------------------------------------------------------------- passwords and keys
+
+def hash_pw(pw):
+    salt = secrets.token_bytes(16)
+    d = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=32)
+    return f"scrypt$15$8$1${b64(salt)}${b64(d)}"
+
+
+def check_pw(pw, stored):
+    try:
+        _, n, r, p, salt, d = stored.split("$")
+        got = hashlib.scrypt(pw.encode(), salt=unb64(salt), n=2 ** int(n), r=int(r), p=int(p), maxmem=64 * 1024 * 1024, dklen=32)
+        return hmac.compare_digest(got, unb64(d))
+    except (ValueError, TypeError):
+        return False
+
+
+DUMMY_HASH = hash_pw(secrets.token_hex(8))   # so an unknown user takes as long as a known one
+
+
+def login_message(sid, user, device_id, challenge):
+    return f"serverforge-login\n{sid}\n{user}\n{device_id}\n{challenge}".encode()
+
+
+def verify_sig(pub_b64, message, sig_b64):
+    try:
+        Ed25519PublicKey.from_public_bytes(unb64(pub_b64)).verify(unb64(sig_b64), message)
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+
+
+def new_token(c, kind, user, device, ttl):
+    tok = b64(secrets.token_bytes(32))
+    c.execute("INSERT INTO tokens (h, kind, user, device, expires) VALUES (?, ?, ?, ?, ?)",
+              (hashlib.sha256(tok.encode()).hexdigest(), kind, user, device, time.time() + ttl))
+    return tok
+
+
+def token_row(c, tok, kind):
+    if not tok:
+        return None
+    r = c.execute("SELECT * FROM tokens WHERE h = ? AND kind = ?", (hashlib.sha256(tok.encode()).hexdigest(), kind)).fetchone()
+    if not r or r["expires"] < time.time():
+        return None
+    d = c.execute("SELECT revoked FROM devices WHERE id = ?", (r["device"],)).fetchone()
+    u = c.execute("SELECT role FROM users WHERE name = ?", (r["user"],)).fetchone()
+    if not d or d["revoked"] or not u:
+        return None
+    return {"user": r["user"], "device": r["device"], "role": u["role"]}
+
+
+# ---------------------------------------------------------------- what the gateway talks to
+
+def http_json(url, method="GET", body=None, headers=None, timeout=60):
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers=dict({"Content-Type": "application/json", "Accept": "application/json"}, **(headers or {})))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw else None), r.headers
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"null"), e.headers
+        except ValueError:
+            return e.code, {"error": f"HTTP {e.code}"}, e.headers
+
+
+def env_file(path):
+    out = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                out[k.strip()] = shlex.split(v)[0] if v.strip() else ""
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def setup_sh(args, timeout=7200):
+    cmd = [os.path.join(CFG["forge_dir"], "setup.sh")] + args + ["--json"]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    try:
+        return json.loads(p.stdout or "{}"), p.stderr
+    except ValueError:
+        return {"ok": False, "error": "setup.sh did not answer in JSON"}, p.stderr
+
+
+_status_cache = {"at": 0, "doc": None}
+
+
+def status():
+    if time.time() - _status_cache["at"] > 15 or _status_cache["doc"] is None:
+        doc, _ = setup_sh(["--status"], timeout=60)
+        _status_cache.update(at=time.time(), doc=doc)
+    doc = dict(_status_cache["doc"] or {})
+    # a few live numbers (cheap, from /proc)
+    try:
+        la = open("/proc/loadavg").read().split()[:3]
+        mem = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in open("/proc/meminfo") if ":" in l}
+        st = os.statvfs("/")
+        doc["live"] = {"load": [float(x) for x in la], "ncpu": os.cpu_count(),
+                       "mem_total": mem.get("MemTotal"), "mem_available": mem.get("MemAvailable"),
+                       "disk_total": st.f_blocks * st.f_frsize, "disk_free": st.f_bavail * st.f_frsize,
+                       "uptime": float(open("/proc/uptime").read().split()[0])}
+    except (OSError, ValueError):
+        pass
+    return doc
+
+
+def config_view():
+    path = CFG["config_path"]
+    out = []
+    try:
+        for line in open(path, encoding="utf-8"):
+            m = re.match(r'^\s*([A-Z][A-Z0-9_]*)=(.*)$', line)
+            if m:
+                k, v = m.group(1), m.group(2).strip()
+                try:
+                    v = shlex.split(v)[0] if v else ""
+                except ValueError:
+                    pass
+                out.append({"key": k, "value": "•••" if SECRET_KEY_RE.search(k) and v else v, "secret": bool(SECRET_KEY_RE.search(k))})
+    except OSError:
+        pass
+    return out
+
+
+def candidate_config(changes):
+    """the config with CHANGES applied (secrets you do not touch stay as they are)"""
+    with open(CFG["config_path"], encoding="utf-8") as f:
+        text = f.read()
+    for k, v in changes.items():
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", k) or not isinstance(v, str) or "\n" in v or len(v) > 4000:
+            raise ValueError(f"bad setting {k!r}")
+        line = f'{k}={shlex.quote(v)}'
+        if re.search(rf"^\s*{k}=", text, re.M):
+            text = re.sub(rf"^\s*{k}=.*$", lambda _m: line, text, count=1, flags=re.M)
+        else:
+            text += ("" if text.endswith("\n") else "\n") + line + "\n"
+    return text
+
+
+def run_job(job_id, user, candidate_text):
+    c = db()
+    try:
+        path = CFG["config_path"]
+        if os.path.exists(path):   # the config as it was, next to it
+            shutil.copy2(path, f"{path}.before-{int(time.time())}")
+        old = os.umask(0o077)
+        try:
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(candidate_text)
+            os.replace(path + ".tmp", path)
+        finally:
+            os.umask(old)
+        doc, err = setup_sh(["-c", path, "-y"])
+        ok = bool(doc.get("ok"))
+        c.execute("UPDATE jobs SET finished = ?, status = ?, log = ?, report = ? WHERE id = ?",
+                  (time.time(), "done" if ok else "failed", err[-20000:], json.dumps(doc), job_id))
+        audit(c, user, "", "", "apply finished", f"{job_id}: {'ok' if ok else 'failed: ' + ','.join(doc.get('failed') or [])}")
+    except Exception as e:  # the job must end with a status, whatever happens
+        c.execute("UPDATE jobs SET finished = ?, status = 'failed', log = ? WHERE id = ?", (time.time(), str(e), job_id))
+        c.commit()
+
+
+# ---------------------------------------------------------------- the API
+
+LIMIT = {}          # ip -> [failed attempt times]
+LIMIT_LOCK = threading.Lock()
+
+
+class Api(BaseHTTPRequestHandler):
+    server_version = "sf-gateway"
+    sys_version = ""
+
+    def log_message(self, *a):
+        pass
+
+    # --- plumbing
+    def ip(self):
+        # only Caddy on this machine talks to us (we listen on 127.0.0.1): its X-Forwarded-For is the client
+        xff = self.headers.get("X-Forwarded-For", "")
+        return xff.split(",")[-1].strip() if xff and self.client_address[0] in ("127.0.0.1", "::1") else self.client_address[0]
+
+    def send(self, code, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body(self):
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+            raise ValueError("JSON only")
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            raw = b""
+            while True:   # chunked bodies too (some HTTP clients send nothing else)
+                size = int(self.rfile.readline(64).split(b";")[0].strip() or b"0", 16)
+                if size == 0:
+                    self.rfile.readline(64)
+                    break
+                if len(raw) + size > 65536:
+                    raise ValueError("request too large")
+                raw += self.rfile.read(size)
+                self.rfile.readline(64)
+        else:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0 or n > 65536:
+                raise ValueError("request too large")
+            raw = self.rfile.read(n)
+        d = json.loads(raw or b"{}")
+        if not isinstance(d, dict):
+            raise ValueError("a JSON object")
+        return d
+
+    def who(self, c):
+        auth = self.headers.get("Authorization", "")
+        return token_row(c, auth[7:] if auth.startswith("Bearer ") else "", "access")
+
+    def limited(self):
+        with LIMIT_LOCK:
+            now = time.time()
+            recent = [t for t in LIMIT.get(self.ip(), []) if now - t < 600]
+            LIMIT[self.ip()] = recent
+            return len(recent) >= 8
+
+    def failed(self):
+        with LIMIT_LOCK:
+            LIMIT.setdefault(self.ip(), []).append(time.time())
+            if len(LIMIT) > 10000:
+                LIMIT.clear()
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def route(self, m):
+        u = urllib.parse.urlparse(self.path)
+        p = u.path
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        c = db()
+        try:
+            if p == "/api/v1/hello" and m == "GET":
+                return self.send(200, {"serverforge_gateway": 1, "server_id": server_id(c), "name": CFG["server_name"]})
+            if p == "/api/v1/ca" and m == "GET":
+                # the local authority's root, for the app to pin: it checks the SHA-256 against its keyfile first
+                try:
+                    pem = open(CFG["ca_file"], encoding="ascii").read() if CFG["ca_file"] else ""
+                except OSError:
+                    pem = ""
+                return self.send(200, {"pem": pem, "sha256": CFG["ca_sha256"]}) if pem else self.send(404, {"error": "no local certificate authority"})
+            if p.startswith("/api/v1/auth/"):
+                return self.auth(c, m, p)
+            me = self.who(c)
+            if not me:
+                return self.send(401, {"error": "sign in first"})
+            return self.app(c, m, p, q, me)
+        except ValueError as e:
+            return self.send(400, {"error": str(e)})
+        except Exception as e:  # never a stack trace to the client
+            sys.stderr.write(f"sf-gateway: {m} {p}: {type(e).__name__}: {e}\n")
+            return self.send(500, {"error": "something went wrong on the server"})
+        finally:
+            c.close()
+
+    # --- login
+    def auth(self, c, m, p):
+        if m != "POST":
+            return self.send(405, {"error": "POST"})
+        d = self.body()
+        sid = server_id(c)
+        if p == "/api/v1/auth/challenge":
+            if self.limited():
+                return self.send(429, {"error": "too many failed attempts: wait a few minutes"})
+            ch = b64(secrets.token_bytes(32))
+            c.execute("DELETE FROM challenges WHERE expires < ?", (time.time(),))
+            c.execute("INSERT INTO challenges (c, user, device, expires) VALUES (?, ?, ?, ?)",
+                      (ch, str(d.get("user", ""))[:32], str(d.get("device_id", ""))[:64], time.time() + CHALLENGE_TTL))
+            c.commit()
+            return self.send(200, {"challenge": ch, "server_id": sid, "expires_in": CHALLENGE_TTL})
+        if p in ("/api/v1/auth/login", "/api/v1/auth/refresh"):
+            if self.limited():
+                return self.send(429, {"error": "too many failed attempts: wait a few minutes"})
+            user, dev, ch, sig = str(d.get("user", "")), str(d.get("device_id", "")), str(d.get("challenge", "")), str(d.get("signature", ""))
+            row = c.execute("SELECT * FROM challenges WHERE c = ?", (ch,)).fetchone()
+            c.execute("DELETE FROM challenges WHERE c = ?", (ch,))   # used once, whatever happens
+            c.commit()
+            u = c.execute("SELECT * FROM users WHERE name = ?", (user,)).fetchone()
+            devrow = c.execute("SELECT * FROM devices WHERE id = ? AND user = ?", (dev, user)).fetchone()
+            ok = bool(row and row["expires"] > time.time() and row["user"] == user and row["device"] == dev)
+            ok = verify_sig(devrow["pub"], login_message(sid, user, dev, ch), sig) and ok if devrow and not devrow["revoked"] else False
+            if p.endswith("login"):
+                pw_ok = check_pw(str(d.get("password", "")), u["pw"] if u else DUMMY_HASH)
+                ok = ok and pw_ok and bool(u)
+            else:   # refresh: the refresh token AND a fresh signature from the same device
+                t = token_row(c, str(d.get("refresh", "")), "refresh")
+                ok = ok and bool(t) and t["user"] == user and t["device"] == dev
+                if t:
+                    c.execute("DELETE FROM tokens WHERE h = ?", (hashlib.sha256(str(d.get("refresh", "")).encode()).hexdigest(),))
+            if not ok:
+                self.failed()
+                audit(c, user[:32], dev[:64], self.ip(), "login failed" if p.endswith("login") else "refresh failed")
+                time.sleep(0.5)
+                return self.send(401, {"error": "wrong username, password or keyfile"})
+            access = new_token(c, "access", user, dev, ACCESS_TTL)
+            refresh = new_token(c, "refresh", user, dev, REFRESH_TTL)
+            c.execute("UPDATE devices SET last_seen = ? WHERE id = ?", (time.time(), dev))
+            c.execute("DELETE FROM tokens WHERE expires < ?", (time.time(),))
+            c.commit()
+            if p.endswith("login"):
+                audit(c, user, devrow["name"], self.ip(), "login")
+            return self.send(200, {"access": access, "refresh": refresh, "expires_in": ACCESS_TTL, "user": user,
+                                   "role": u["role"] if u else None, "device": devrow["name"], "server": {"id": sid, "name": CFG["server_name"]}})
+        if p == "/api/v1/auth/logout":
+            for kind in ("access", "refresh"):
+                tok = str(d.get(kind, "")) or (self.headers.get("Authorization", "")[7:] if kind == "access" else "")
+                c.execute("DELETE FROM tokens WHERE h = ?", (hashlib.sha256(tok.encode()).hexdigest(),))
+            c.commit()
+            return self.send(200, {"ok": True})
+        return self.send(404, {"error": "not found"})
+
+    # --- everything after login
+    def app(self, c, m, p, q, me):
+        admin = me["role"] == "admin"
+        devname = (c.execute("SELECT name FROM devices WHERE id = ?", (me["device"],)).fetchone() or ["?"])[0]
+        if p == "/api/v1/me" and m == "GET":
+            devs = [dict(r) for r in c.execute("SELECT name, created, last_seen, revoked FROM devices WHERE user = ? ORDER BY name", (me["user"],))]
+            return self.send(200, {"user": me["user"], "role": me["role"], "device": devname, "devices": devs, "server": {"id": server_id(c), "name": CFG["server_name"]}})
+        # media: everyone (the catalog is the family's), through medialib's own API
+        mm = re.fullmatch(r"/api/v1/media/(lookup|titles|related|franchise|items|stats|titles/\d+|titles/\d+/forget)", p)
+        if mm:
+            sub = mm.group(1)
+            if m == "GET" and sub in ("lookup", "titles", "related", "franchise", "items", "stats"):
+                code, data, _ = http_json(CFG["medialib_url"] + "/api/" + sub + ("?" + urllib.parse.urlencode(q) if q else ""))
+                return self.send(code, data)
+            if m == "POST" and sub in ("titles", "franchise") or re.fullmatch(r"titles/\d+(/forget)?", sub) and m == "POST":
+                d = self.body()
+                d = {k: v for k, v in d.items() if k in ("query", "kind", "year", "artist", "status", "items")}
+                if sub in ("titles", "franchise"):
+                    d["by"] = me["user"]
+                code, data, _ = http_json(CFG["medialib_url"] + "/api/" + sub, "POST", d)
+                audit(c, me["user"], devname, self.ip(), "media " + sub, json.dumps(d)[:300])
+                return self.send(code, data)
+            return self.send(405, {"error": "method not allowed"})
+        if p == "/api/v1/services" and m == "GET":
+            out = [s for s in CFG["services"] if admin or s.get("family")]
+            return self.send(200, out)
+        if p == "/api/v1/sessions/authelia" and m == "POST":
+            return self.authelia(c, me, devname)
+        if p == "/api/v1/sessions/jellyfin" and m == "POST":
+            return self.jellyfin(c, me, devname)
+        if not admin:
+            return self.send(403, {"error": "this needs an admin"})
+        # --- admin only
+        if p == "/api/v1/status" and m == "GET":
+            return self.send(200, status())
+        if p == "/api/v1/alerts" and m == "GET":
+            r = subprocess.run(["sf-health", "--status"], capture_output=True, text=True, timeout=60) if os.path.exists("/usr/local/sbin/sf-health") else None
+            lines = [l for l in (r.stdout.splitlines() if r else []) if l.strip() and l.strip() != "all good"]
+            return self.send(200, {"ok": not lines, "problems": lines})
+        if p == "/api/v1/config" and m == "GET":
+            return self.send(200, {"path": CFG["config_path"], "settings": config_view()})
+        if p == "/api/v1/plan" and m == "POST":
+            d = self.body()
+            changes = d.get("set") or {}
+            modules = [x for x in (d.get("modules") or []) if isinstance(x, str) and re.fullmatch(r"[a-z0-9]+", x)]
+            if not isinstance(changes, dict):
+                raise ValueError("set: {KEY: value}")
+            text = candidate_config(changes)
+            tmp = os.path.join(os.path.dirname(CFG["db"]) or ".", f"plan-{secrets.token_hex(6)}.env")   # root-only, like the state
+            old = os.umask(0o077)
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(text)
+            finally:
+                os.umask(old)
+            try:
+                doc, _ = setup_sh(["-c", tmp, "-n"] + (["-m", ",".join(modules)] if modules else []), timeout=900)
+            finally:
+                os.remove(tmp)
+            if not doc.get("ok"):
+                return self.send(409, {"error": doc.get("error") or "the dry run failed", "plan": doc})
+            tok = b64(secrets.token_bytes(24))
+            base = hashlib.sha256(open(CFG["config_path"], "rb").read()).hexdigest()   # the config the plan starts from
+            c.execute("INSERT INTO plans (token, user, candidate, digest, modules, expires, plan) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                      (tok, me["user"], text, base, ",".join(modules), time.time() + PLAN_TTL, json.dumps(doc)))
+            c.commit()
+            audit(c, me["user"], devname, self.ip(), "plan", json.dumps({"set": sorted(changes), "modules": modules}))
+            return self.send(200, {"approval_token": tok, "expires_in": PLAN_TTL, "plan": doc,
+                                   "changed_settings": sorted(changes)})
+        if p == "/api/v1/apply" and m == "POST":
+            d = self.body()
+            row = c.execute("SELECT * FROM plans WHERE token = ?", (str(d.get("approval_token", "")),)).fetchone()
+            c.execute("DELETE FROM plans WHERE token = ? OR expires < ?", (str(d.get("approval_token", "")), time.time()))
+            c.commit()
+            if not row or row["expires"] < time.time() or row["user"] != me["user"]:
+                return self.send(409, {"error": "no such plan (or it expired): make a new plan"})
+            # the config must not have changed since the plan was made (someone else, another device, by hand)
+            if hashlib.sha256(open(CFG["config_path"], "rb").read()).hexdigest() != row["digest"]:
+                return self.send(409, {"error": "the config changed since this plan was made: make a new plan"})
+            if c.execute("SELECT 1 FROM jobs WHERE finished IS NULL").fetchone():
+                return self.send(409, {"error": "a run is already going on"})
+            jid = b64(secrets.token_bytes(9))
+            c.execute("INSERT INTO jobs (id, user, started, status) VALUES (?, ?, ?, 'running')", (jid, me["user"], time.time()))
+            c.commit()
+            audit(c, me["user"], devname, self.ip(), "apply", jid)
+            threading.Thread(target=run_job, args=(jid, me["user"], row["candidate"]), daemon=True).start()
+            return self.send(202, {"job": jid})
+        mj = re.fullmatch(r"/api/v1/jobs/([A-Za-z0-9_-]+)", p)
+        if mj and m == "GET":
+            r = c.execute("SELECT * FROM jobs WHERE id = ?", (mj.group(1),)).fetchone()
+            if not r:
+                return self.send(404, {"error": "no such job"})
+            j = dict(r)
+            j["report"] = json.loads(j["report"]) if j.get("report") else None
+            j["log"] = (j.get("log") or "")[-6000:]
+            return self.send(200, j)
+        if p == "/api/v1/audit" and m == "GET":
+            n = min(int(q.get("n", 100)), 1000)
+            return self.send(200, [dict(r) for r in c.execute("SELECT at, user, device, ip, action, detail FROM audit ORDER BY id DESC LIMIT ?", (n,))])
+        return self.send(404, {"error": "not found"})
+
+    # --- signed in to the web apps too
+    def authelia(self, c, me, devname):
+        """Authelia's session for this user (the web apps behind the single sign-on open signed in)"""
+        if not CFG["sso_url"]:
+            return self.send(404, {"error": "no single sign-on on this server"})
+        pw = env_file(CFG["sso_passwords"]).get(me["user"] + "_PASSWORD")   # as the sso module keeps them
+        if not pw:
+            return self.send(404, {"error": f"no single sign-on account for {me['user']}"})
+        host = CFG["sso_host"] or (urllib.parse.urlparse(CFG["sso_url"]).hostname or "")
+        # Authelia picks the cookie domain from the address the browser would use, so tell it that one
+        fwd = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": host, "X-Original-URL": f"https://{host}/"}
+        code, data, headers = http_json(CFG["sso_url"].rstrip("/") + "/api/firstfactor", "POST",
+                                        {"username": me["user"], "password": pw, "keepMeLoggedIn": False}, headers=fwd)
+        cookie = ""
+        for h in headers.get_all("Set-Cookie") or []:
+            m_ = re.match(r"(authelia_session)=([^;]+)", h)
+            if m_:
+                cookie = m_.group(2)
+        if code != 200 or not cookie:
+            return self.send(502, {"error": "the single sign-on did not accept the account"})
+        audit(c, me["user"], devname, self.ip(), "session authelia")
+        return self.send(200, {"cookie": {"name": "authelia_session", "value": cookie, "domain": host.split(".", 1)[-1]}})
+
+    def jellyfin(self, c, me, devname):
+        """a Jellyfin token: the admin's account for admins (family accounts: later)"""
+        if me["role"] != "admin":
+            return self.send(501, {"error": "Jellyfin sign-in for family accounts is not there yet: sign in to Jellyfin itself"})
+        cred = env_file(os.path.join(CFG["media_etc"], "credentials.env"))
+        if not cred.get("JF_USER"):
+            return self.send(404, {"error": "no Jellyfin on this server"})
+        hdr = {"Authorization": f'MediaBrowser Client="serverforge app", Device="{devname}", DeviceId="sfgw-{me["device"][:16]}", Version="1"'}
+        code, data, _ = http_json(CFG["jellyfin_url"].rstrip("/") + "/Users/AuthenticateByName", "POST", {"Username": cred["JF_USER"], "Pw": cred["JF_PASS"]}, hdr)
+        if code != 200 or not data:
+            return self.send(502, {"error": "Jellyfin did not accept the sign-in"})
+        audit(c, me["user"], devname, self.ip(), "session jellyfin")
+        return self.send(200, {"token": data.get("AccessToken"), "user_id": (data.get("User") or {}).get("Id")})
+
+
+# ---------------------------------------------------------------- commands
+
+def ask_password():
+    if not sys.stdin.isatty():
+        pw = sys.stdin.readline().rstrip("\n")
+    else:
+        pw = getpass.getpass("password: ")
+        if pw != getpass.getpass("again: "):
+            sys.exit("the two passwords differ")
+    if len(pw) < 10:
+        sys.exit("at least 10 characters, please")
+    return pw
+
+
+def cmd_user(args):
+    c = db()
+    if not args or args[0] == "list":
+        for r in c.execute("SELECT u.name, u.role, COUNT(d.id) FROM users u LEFT JOIN devices d ON d.user = u.name AND d.revoked IS NULL GROUP BY u.name ORDER BY u.name"):
+            print(f"{r[0]:<20} {r[1]:<7} {r[2]} device(s)")
+        return 0
+    if len(args) < 2 or not NAME_RE.fullmatch(args[1]):
+        sys.exit("usage: sf-gateway user add|passwd|remove NAME   (lower-case letters, digits, . _ -)")
+    name = args[1]
+    if args[0] == "add":
+        role = args[args.index("--role") + 1] if "--role" in args else "admin"
+        if role not in ROLES:
+            sys.exit("role: admin or family")
+        if c.execute("SELECT 1 FROM users WHERE name = ?", (name,)).fetchone():
+            sys.exit(f"{name} exists (sf-gateway user passwd {name})")
+        c.execute("INSERT INTO users (name, role, pw, created) VALUES (?, ?, ?, ?)", (name, role, hash_pw(ask_password()), time.time()))
+        c.commit()
+        print(f"user {name} ({role}) added. Now a device: sf-gateway device add {name} phone")
+    elif args[0] == "passwd":
+        if not c.execute("UPDATE users SET pw = ? WHERE name = ?", (hash_pw(ask_password()), name)).rowcount:
+            sys.exit(f"no user {name}")
+        c.execute("DELETE FROM tokens WHERE user = ?", (name,))
+        c.commit()
+        print(f"password of {name} changed (every device signs in again)")
+    elif args[0] == "remove":
+        c.execute("DELETE FROM users WHERE name = ?", (name,))
+        c.execute("UPDATE devices SET revoked = ? WHERE user = ? AND revoked IS NULL", (time.time(), name))
+        c.execute("DELETE FROM tokens WHERE user = ?", (name,))
+        c.commit()
+        print(f"{name} removed, their devices revoked")
+    else:
+        sys.exit("usage: sf-gateway user add|passwd|remove|list")
+    return 0
+
+
+def cmd_device(args):
+    c = db()
+    if not args or args[0] == "list":
+        user = args[1] if len(args) > 1 else None
+        for r in c.execute("SELECT user, name, created, last_seen, revoked FROM devices" + (" WHERE user = ?" if user else "") + " ORDER BY user, name", (user,) if user else ()):
+            seen = time.strftime("%Y-%m-%d", time.localtime(r[3])) if r[3] else "never"
+            print(f"{r[0]:<16} {r[1]:<16} last seen {seen}{'  REVOKED' if r[4] else ''}")
+        return 0
+    if len(args) < 3 or not NAME_RE.fullmatch(args[1]) or not NAME_RE.fullmatch(args[2]):
+        sys.exit("usage: sf-gateway device add|revoke USER DEVICE")
+    user, name = args[1], args[2]
+    if args[0] == "add":
+        if not c.execute("SELECT 1 FROM users WHERE name = ?", (user,)).fetchone():
+            sys.exit(f"no user {user} (sf-gateway user add {user})")
+        if c.execute("SELECT 1 FROM devices WHERE user = ? AND name = ? AND revoked IS NULL", (user, name)).fetchone():
+            sys.exit(f"{user} already has a device called {name} (revoke it first)")
+        c.execute("DELETE FROM devices WHERE user = ? AND name = ?", (user, name))
+        key = Ed25519PrivateKey.generate()
+        pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        priv = key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+        dev_id = str(uuid.uuid4())
+        c.execute("INSERT INTO devices (id, user, name, pub, created) VALUES (?, ?, ?, ?, ?)", (dev_id, user, name, b64(pub), time.time()))
+        c.commit()
+        keyfile = {"serverforge_keyfile": 1, "server_url": CFG["server_url"], "server_id": server_id(c), "server_name": CFG["server_name"],
+                   "ca_sha256": CFG["ca_sha256"] or None, "user": user, "device": name, "device_id": dev_id, "private_key": b64(priv)}
+        out = args[args.index("--out") + 1] if "--out" in args else f"{user}-{name}.sfkey"
+        old = os.umask(0o077)
+        try:
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump(keyfile, f, indent=1)
+        finally:
+            os.umask(old)
+        print(f"keyfile for {user} on {name}: {out}")
+        print("Move it to that device (or scan the QR code below in the app), then delete it here. Anyone with it AND the")
+        print("password can sign in as this user from this device: keep it like a house key.")
+        if "--no-qr" not in args and subprocess.run(["which", "qrencode"], capture_output=True).returncode == 0:
+            subprocess.run(["qrencode", "-t", "ANSIUTF8", json.dumps(keyfile, separators=(",", ":"))])
+    elif args[0] == "revoke":
+        n = c.execute("UPDATE devices SET revoked = ? WHERE user = ? AND name = ? AND revoked IS NULL", (time.time(), user, name)).rowcount
+        c.execute("DELETE FROM tokens WHERE device IN (SELECT id FROM devices WHERE user = ? AND name = ?)", (user, name))
+        c.commit()
+        print(f"{user}/{name} revoked" if n else "no such device")
+        return 0 if n else 1
+    return 0
+
+
+def cmd_audit(args):
+    n = int(args[0]) if args and args[0].isdigit() else 50
+    for r in db().execute("SELECT at, user, device, ip, action, detail FROM audit ORDER BY id DESC LIMIT ?", (n,)):
+        print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(r[0]))}  {r[1] or '-':<12} {r[2] or '-':<10} {r[3] or '-':<15} {r[4]}  {r[5] or ''}")
+    return 0
+
+
+def cmd_serve(_args):
+    server_id(db())
+    srv = ThreadingHTTPServer(("127.0.0.1", int(CFG["port"])), Api)
+    print(f"sf-gateway on 127.0.0.1:{CFG['port']} ({CFG['server_url'] or 'no public URL set'})", flush=True)
+    srv.serve_forever()
+
+
+def main(argv):
+    cmds = {"serve": cmd_serve, "user": cmd_user, "device": cmd_device, "audit": cmd_audit}
+    if not argv or argv[0] not in cmds:
+        print(__doc__.strip())
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    return cmds[argv[0]](argv[1:]) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

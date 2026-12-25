@@ -771,3 +771,29 @@ steps_photos() {
 "
   _s_emit "Your photos: Immich" "$body"
 }
+
+steps_gateway() {
+  local etc="${GATEWAY_ROOT:-}/etc/serverforge/gateway" body="" f url=""
+  [[ -n "${GATEWAY_DOMAIN:-}" ]] && url="https://$GATEWAY_DOMAIN"
+  [[ -n "${GATEWAY_URL:-}" ]] && url="$GATEWAY_URL"
+  [[ -z "$url" && -n "${DNS_DOMAIN:-}" && "${LOCAL_HTTPS:-no}" == yes ]] && url="https://gateway.$DNS_DOMAIN"
+  if [[ -z "$url" ]]; then
+    body+="  - The app has no address to reach this server: set GATEWAY_DOMAIN (a public name), the dns module with
+    LOCAL_HTTPS=\"yes\" (gateway.<DNS_DOMAIN> at home), or GATEWAY_URL, then run  sudo ./setup.sh -m gateway
+"
+  elif [[ -n "${GATEWAY_DOMAIN:-}" ]]; then
+    body+="  - Point DNS for ${GATEWAY_DOMAIN} at $(_s_public_ip) (A/AAAA record); Caddy fetches the certificate itself.$(_s_nat_note "TCP 80 and 443")
+"
+  fi
+  for f in "$etc"/keys/*.sfkey; do
+    [[ -e "$f" ]] || continue
+    body+="  - Keyfile waiting to go to its device: $f
+    In the app: Add server > scan it (sudo qrencode -t ANSIUTF8 < $f) or import the file. Then delete it here:
+    sudo rm $f
+"
+  done
+  [[ -s "$etc/passwords.env" ]] && body+="  - Passwords of the new accounts:  sudo cat $etc/passwords.env   (each person changes theirs:
+    sudo sf-gateway user passwd NAME; then delete that line)
+"
+  _s_emit "Gateway (serverforge app)" "$body"
+}
