@@ -176,7 +176,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 
 ## Dashboard
 
-- [ ] Installable on a phone (web app manifest, icon, offline page).
+- [x] Installable on a phone (web app manifest, icon, offline page).
 - [ ] Two-factor login, or behind the single sign-on (sso module).
 - [ ] A log of what was done from it (it can request downloads now): who, what, when.
 - [x] History: CPU, memory, disk and traffic over 30 days (the gateway samples them; the app draws them).

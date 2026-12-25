@@ -20,6 +20,7 @@ import http.client
 import json
 import mimetypes
 mimetypes.add_type("font/ttf", ".ttf")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 import os
 import pwd
 import re
@@ -366,10 +367,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.session_user():
                 return self.redirect("/")
             return self.login_page()
-        if path == "/static/style.css":
-            return self.static("style.css", public=True)
-        if path in ("/static/anvil.svg", "/static/space-grotesk.ttf"):   # the logo and the headings' font (sign-in page)
+        if path in PUBLIC_STATIC:   # the sign-in page's style, logo and font; what installing on a phone needs
             return self.static(path[len("/static/"):], public=True)
+        if path == "/sw.js":        # the offline page's worker, served from / so that it looks after the whole site
+            return self.static("sw.js", public=True)
         if not self.session_user():
             if path.startswith("/api/"):
                 return self.send_json({"error": "unauthorized"}, 401)

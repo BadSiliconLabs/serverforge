@@ -26,6 +26,9 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
+# served without signing in: the sign-in page's logo and font, and what installing on a phone needs (nothing private)
+PUBLIC_STATIC = {"/static/" + f for f in ("style.css", "anvil.svg", "space-grotesk.ttf", "manifest.webmanifest", "icon-192.png",
+                                          "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "offline.html")}
 HZ = os.sysconf("SC_CLK_TCK")
 PAGE = os.sysconf("SC_PAGE_SIZE")
 ITERATIONS = 600_000

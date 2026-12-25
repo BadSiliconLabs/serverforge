@@ -533,3 +533,6 @@ show(start);
 tickLive(); tickSlow();
 setInterval(tickLive, 1500);
 setInterval(tickSlow, 10000);
+
+// installable on a phone: the worker only shows an offline page when the server does not answer (see sw.js)
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});

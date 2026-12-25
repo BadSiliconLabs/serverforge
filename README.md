@@ -682,6 +682,9 @@ ring gauges, the ember accent, light or dark as your system is): both take their
   `DASH_ALLOWED_HOSTS`) as their host, so a web page you visit cannot reach it through your SSH tunnel
   (DNS rebinding). `X-Forwarded-*` headers are only believed behind its own Caddy site.
 - Add your own cards with `DASH_LINKS="Router|http://192.168.1.1|gateway;..."`.
+- Installable on a phone (Add to home screen) when you reach it over HTTPS (`DASH_DOMAIN`) or the SSH
+  tunnel: it opens like an app, and shows an offline page when the server does not answer. Nothing of the
+  dashboard's data is kept on the phone.
 
 **Docker UI** (`dockerui`): Portainer CE on `127.0.0.1:9000`, with the local Docker already connected and the
 admin account created through its API (it locks itself if left unconfigured, so this also avoids that trap).

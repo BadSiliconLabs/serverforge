@@ -54,6 +54,12 @@ expect "api is 401 when signed out"              "$(code "$U/api/live")" 401
 expect "app.js is NOT public"                    "$(code "$U/static/app.js")" 303
 expect "style.css is public (login page needs it)" "$(code "$U/static/style.css")" 200
 expect "the headings' font is public too (sign-in page)" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$U/static/space-grotesk.ttf")" "200 font/ttf"
+m="$(curl -s -D "$T/mh" "$U/static/manifest.webmanifest")"
+jq -e '.start_url == "/" and .display == "standalone" and (.icons | map(.purpose) | index("maskable") != null)' <<<"$m" >/dev/null && grep -qi "content-type: application/manifest+json" "$T/mh" \
+  && ok "installable: the manifest (standalone, a maskable icon), public" || bad "manifest: $m"
+expect "the icons and the offline page are public" "$(code "$U/static/icon-512.png") $(code "$U/static/apple-touch-icon.png") $(code "$U/static/offline.html")" "200 200 200"
+expect "the offline worker, from / (JavaScript)" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$U/sw.js")" "200 text/javascript; charset=utf-8"
+grep -q 'mode === "navigate"' "$HERE/dashboard/static/sw.js" && ! grep -q "/api/" "$HERE/dashboard/static/sw.js" && ok "the worker caches only the offline page, never the dashboard's data" || bad "sw.js caches more"
 expect "login page renders"                      "$(code "$U/login")" 200
 grep -q 'Test &lt;b&gt;Box&lt;/b&gt;' <<<"$(curl -s "$U/login")" && ok "title is HTML-escaped on login page" || bad "title not escaped"
 

@@ -12,6 +12,10 @@
   and a coloured initial for each app.
 
 ### Added
+- The dashboard can be installed on a phone ("Add to home screen"): a web-app manifest, the ember anvil
+  as its icon (maskable too), the status bar in its colours, and an offline page when the server does not
+  answer. Its service worker keeps only that page (and its style, logo and font); the dashboard's data is
+  never stored on the phone. Needs HTTPS (`DASH_DOMAIN`) or the SSH tunnel (localhost).
 - MCP tools for the new features: `jellyfin_themes` and `action=theme` in `plugins_preview` /
   `plugins_change`; `app_updates`, `app_update_preview`, `app_update` (updates with rollback, behind an
   approval token like every change); `history`, `people`, `audit` from the app's gateway (read only).
