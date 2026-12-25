@@ -88,6 +88,9 @@ n="$(find "$T/root/srv/minecraft/backups" -name 'world-*.tar.gz' | wc -l)"
 [[ "$n" == 2 ]] && grep -q "rcon rcon-cli save-off" "$DOCKER_LOG" && grep -q "rcon rcon-cli save-on" "$DOCKER_LOG" \
   && grep -q "data/world/region/r.0.0.mca" < <(tar -tzf "$(find "$T/root/srv/minecraft/backups" -name 'world-*.tar.gz' | head -1)") \
   && ok "backup: saving paused, the world copied, the last 2 kept" || bad "backup: $n files"
+echo "level-name=survival" >"$T/root/srv/minecraft/data/server.properties"; mkdir -p "$T/root/srv/minecraft/data/survival"; echo l >"$T/root/srv/minecraft/data/survival/level.dat"
+act backup >/dev/null; f="$(find "$T/root/srv/minecraft/backups" -name 'world-*.tar.gz' -newer "$T/root/srv/minecraft/data/survival/level.dat" | head -1)"
+grep -q "data/survival/level.dat" < <(tar -tzf "$f") && ok "backup: the world named in server.properties (level-name)" || bad "level-name backup"
 [[ "$(act logs)" == "[Server] Done" ]] && ok "logs: the container's log, colours stripped" || bad "logs: $(act logs | od -c | head -2)"
 
 echo
