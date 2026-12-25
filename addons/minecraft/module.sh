@@ -150,7 +150,7 @@ steps_minecraft() {
   - Players join at $where:${MINECRAFT_PORT:-25565} (Multiplayer > Add Server).
   - Friends outside your home: forward TCP ${MINECRAFT_PORT:-25565} on your router to this server, and keep
     MINECRAFT_WHITELIST set, or anyone who finds the address can join.
-  - The app (Server > Add-ons > Minecraft) starts and stops it, messages the players, runs console commands,
+  - The app (Apps > Add-ons > Minecraft) starts and stops it, messages the players, runs console commands,
     backs up the world and shows the log.
 STEPS
 }

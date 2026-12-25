@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Added
+- Add-ons from Git, from the app (Apps > Add-ons > Add from Git) or the gateway API: a preview fetches
+  the repository (https only, no submodules, no symbolic links, at most 300 files and 5 MB) and shows
+  every file and the commit; the install takes that preview's token (once, 30 minutes) and puts exactly
+  those files in `/etc/serverforge/addons/<name>`, root's and not writable by others, with where they came
+  from (`.source.json`); an update keeps the version it replaces in the backups. Installing does not turn
+  it on: the app then shows its settings and "Turn it on", reviewed like any change. Your own add-ons
+  can be removed (once they are out of `MODULES`).
+- Fixed: a plan made for some modules (`/api/v1/plan` with `modules`) was applied to the whole config;
+  it now applies exactly the modules it showed. Add-on settings in the app plan and apply only their
+  add-on. The gateway keeps the config file's owner and mode when it rewrites it.
 - Add-ons: modules that live in a folder of their own, shipped in `addons/<name>/` or your own in
   `/etc/serverforge/addons/<name>/` (root's, and not writable by anyone else, or they are skipped: they
   run as root). Each has `module.sh` (a module like any other: turn it on in `MODULES`, it runs after the

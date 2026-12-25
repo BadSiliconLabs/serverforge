@@ -1442,6 +1442,75 @@
      }
     }
    }
+  },
+  "/api/v1/addons/preview": {
+   "post": {
+    "summary": "Fetch an add-on from a Git repository ({url: https://..., ref?}) into a root-only staging folder and show it: name, title, commit, every file with its text. Nothing is installed; the token installs exactly this (once, 30 minutes)",
+    "tags": [
+     "addons"
+    ],
+    "responses": {
+     "200": {
+      "description": "{token, expires_in, name, title, description, icon, color, version, url, commit, replaces, files: [{path, size, executable, text}]}"
+     },
+     "400": {
+      "description": "not an https URL, git failed, no add-on there, a symbolic link, too big, or the name of a built-in module"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/addons/install": {
+   "post": {
+    "summary": "Install a previewed add-on ({token}) into /etc/serverforge/addons/<name> (root's, not writable by others; the version it replaces goes to the backups). It is not set up until it is in MODULES. Audited with its URL and commit",
+    "tags": [
+     "addons"
+    ],
+    "responses": {
+     "200": {
+      "description": "{ok, name, installed}"
+     },
+     "409": {
+      "description": "no such preview, or it expired"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/addons/{name}/uninstall": {
+   "post": {
+    "summary": "Remove one of your own add-ons (moved to the backups). Refused while it is in MODULES",
+    "tags": [
+     "addons"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "404": {
+      "description": "not one of your own add-ons"
+     },
+     "409": {
+      "description": "still set up"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
   }
  }
 }

@@ -18,7 +18,9 @@ GP="$(port)" FP="$(port)" SP="$(port)"
 # ---- fakes: setup.sh, medialib, Authelia
 mkdir -p "$T/forge" "$T/etc"
 cat >"$T/forge/setup.sh" <<'EOS'
-#!/bin/sh
+#!/usr/bin/env bash
+ALL_MODULES=(base user ssh media gateway backup)
+echo "$*" >>"$(dirname "$0")/runs.log"
 case "$*" in
   *--status*) echo '{"serverforge":"x","host":"box","health":{"ok":true,"problems":[]},"containers":[]}' ;;
   *" -n "*|*" -n") c="$(echo "$*" | sed 's/.*-c \([^ ]*\).*/\1/')"; grep -q '^BROKEN=' "$c" && { echo '{"ok":false,"error":"bad config"}'; exit 1; }
@@ -27,7 +29,8 @@ case "$*" in
 esac
 EOS
 chmod +x "$T/forge/setup.sh"
-printf 'MODULES="media,demo"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret123"\n' >"$T/config.env"
+CFG_MODE=640
+printf 'MODULES="media,demo"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret123"\n' >"$T/config.env"; chmod "$CFG_MODE" "$T/config.env"
 printf 'admin_PASSWORD=ssopw-admin\n' >"$T/etc/sso.env"
 printf 'JF_USER=jfadmin\nJF_PASS=jfpw\nND_USER=ndadmin\nND_PASS=ndpw\nABS_USER=root\nABS_PASS=abspw\n' >"$T/etc/credentials.env"
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n' >"$T/etc/root.crt"
@@ -127,7 +130,7 @@ cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
  "plugins_cmd": "$T/fake-sfp", "docker_cmd": "$T/fake-docker", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
- "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"],
+ "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "git_cmd": "$T/fake-git",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -251,13 +254,17 @@ TOK="$(jq -r .body.approval_token <<<"$p")"
 jq -e '.code == 200 and .body.plan.dry_run and (.body.changed_settings == ["JELLYFIN_BIND"])' <<<"$p" >/dev/null && grep -q '^JELLYFIN_BIND="127.0.0.1"' "$T/config.env" && ok "plan: a dry run, nothing changed yet" || bad "plan: $p"
 j="$(cl POST /api/v1/apply "$A" "{\"approval_token\":\"$TOK\"}")"; JID="$(jq -r .body.job <<<"$j")"
 for _ in $(seq 1 50); do st="$(cl GET "/api/v1/jobs/$JID" "$A" | jq -r .body.status)"; [[ "$st" != running ]] && break; sleep 0.1; done
-[[ "$st" == "done" ]] && grep -q '^JELLYFIN_BIND=lan' "$T/config.env" && grep -q 'tk_secret123' "$T/config.env" && compgen -G "$T/config.env.before-*" >/dev/null \
-  && ok "approved: the config changed (secrets kept, old one backed up) and the run went through" || bad "apply: $st $(cat "$T/config.env")"
+[[ "$st" == "done" ]] && [[ "$(stat -c %a "$T/config.env")" == "$CFG_MODE" ]] && grep -q '^JELLYFIN_BIND=lan' "$T/config.env" && grep -q 'tk_secret123' "$T/config.env" && compgen -G "$T/config.env.before-*" >/dev/null \
+  && ok "approved: the config changed (secrets kept, its mode kept, old one backed up) and the run went through" || bad "apply: $st $(cat "$T/config.env")"
 [[ "$(cl POST /api/v1/apply "$A" "{\"approval_token\":\"$TOK\"}" | jq .code)" == 409 ]] && ok "an approval works once" || bad "approval reused"
 TOK2="$(cl POST /api/v1/plan "$A" '{"set":{"JELLYFIN_BIND":"127.0.0.1"}}' | jq -r .body.approval_token)"
 echo "# edited by hand" >>"$T/config.env"
 [[ "$(cl POST /api/v1/apply "$A" "{\"approval_token\":\"$TOK2\"}" | jq .code)" == 409 ]] && ok "the config changed after the plan: refused" || bad "stale plan applied"
 [[ "$(cl POST /api/v1/plan "$A" '{"set":{"BROKEN":"x"}}' | jq .code)" == 409 ]] && ok "a failing dry run: no approval token" || bad "broken plan approved"
+TOK3="$(cl POST /api/v1/plan "$A" '{"set":{"JELLYFIN_BIND":"lan"},"modules":["media"]}' | jq -r .body.approval_token)"
+j="$(cl POST /api/v1/apply "$A" "{\"approval_token\":\"$TOK3\"}")"; JID="$(jq -r .body.job <<<"$j")"
+for _ in $(seq 1 50); do st="$(cl GET "/api/v1/jobs/$JID" "$A" | jq -r .body.status)"; [[ "$st" != running ]] && break; sleep 0.1; done
+[[ "$st" == "done" ]] && grep -q -- "-y -m media --json$" < <(tail -1 "$T/forge/runs.log") && ok "a plan for some modules applies exactly those (not the whole config)" || bad "apply ran: $(tail -1 "$T/forge/runs.log")"
 [[ "$(cl POST /api/v1/plan "$A" '{"set":{"BAD KEY":"x"}}' | jq .code)" == 400 ]] && ok "bad setting names refused" || bad "bad key"
 
 cl POST /api/v1/media/import "$F" '{"text":"Heat (1995)\nArrival (2016)","status":"wanted","evil":1}' >/dev/null
@@ -392,6 +399,50 @@ jq -e '.code == 200 and .body.status.summary == "fine" and ([.body.panel.actions
 [[ "$(cl POST /api/v1/addons/other/actions/hello "$A" '{"input": "x"}' | jq .code)" == 409 ]] && ok "action: not before the add-on is set up (in MODULES)" || bad "not installed"
 [[ "$(cl GET /api/v1/addons "$F" | jq .code)" == 403 && "$(cl GET /api/v1/addons/loose "$A" | jq .code)" == 404 ]] && ok "add-ons: admins only; untrusted ones do not exist" || bad "addon guards"
 grep -q "addon demo hello.*maria ok" < <(gw audit 80) && ok "actions in the audit log" || bad "addon audit"
+echo "== installing add-ons from Git"
+mkdir -p "$T/repos/weather/actions" "$T/repos/nested/stuff/actions" "$T/repos/linky" "$T/repos/clash"
+for r in weather nested/stuff linky clash; do n="${r##*/}"; [[ "$r" == nested/stuff ]] && n=stuff; [[ "$r" == clash ]] && n=ssh
+  printf '#!/usr/bin/env bash\n# %s: a test add-on\nmodule_%s() { log hi; }\n' "$n" "$n" >"$T/repos/$r/module.sh"
+  printf '{"name": "%s", "title": "%s", "panel": {"status": "status", "actions": []}}\n' "$n" "${n^}" >"$T/repos/$r/addon.json"; done
+printf '#!/bin/sh\necho "{\\"state\\": \\"running\\"}"\n' >"$T/repos/weather/actions/status"; chmod 755 "$T/repos/weather/actions/status"
+echo "readme" >"$T/repos/nested/README"; ln -s /etc/passwd "$T/repos/linky/evil"
+cat >"$T/fake-git" <<EOS
+#!/usr/bin/env bash
+# clone ... -- URL DIR: copies the repo named by the URL's last part from $T/repos; -C DIR rev-parse HEAD
+if [[ "\$1" == -C ]]; then echo 0123456789abcdef0123456789abcdef01234567; exit 0; fi
+url="\${@: -2:1}" dir="\${@: -1}"; name="\${url##*/}"; name="\${name%.git}"
+[[ -d "$T/repos/\$name" ]] || { echo "fatal: repository '\$url' not found" >&2; exit 128; }
+cp -a "$T/repos/\$name" "\$dir" && mkdir -p "\$dir/.git"
+EOS
+chmod +x "$T/fake-git"
+[[ "$(cl POST /api/v1/addons/preview "$A" '{"url": "http://example.org/x/weather"}' | jq .code)" == 400 ]] && ok "add-on from Git: https only" || bad "http url accepted"
+[[ "$(cl POST /api/v1/addons/preview "$A" '{"url": "https://example.org/x/nope"}' | jq -r .body.error)" == *"not found"* ]] && ok "add-on from Git: git's error comes back" || bad "missing repo"
+r="$(cl POST /api/v1/addons/preview "$A" '{"url": "https://example.org/x/weather"}')"
+PT="$(jq -r .body.token <<<"$r")"
+jq -e '.code == 200 and .body.name == "weather" and .body.replaces == false and (.body.commit | length) == 40
+       and (.body.files[] | select(.path == "module.sh") | .text | contains("module_weather"))
+       and (.body.files[] | select(.path == "actions/status") | .executable)' <<<"$r" >/dev/null \
+  && ok "preview: the add-on, its commit, every file with its text" || bad "preview: $r"
+[[ ! -e "$T/own/weather" ]] && ok "preview: nothing installed yet" || bad "installed on preview"
+[[ "$(cl POST /api/v1/addons/install "$A" '{"token": "nope"}' | jq .code)" == 409 ]] && ok "install: only with a preview's token" || bad "install without preview"
+[[ "$(cl POST /api/v1/addons/install "$F" "{\"token\": \"$PT\"}" | jq .code)" == 403 ]] && ok "install: admins only" || bad "family installed"
+r="$(cl POST /api/v1/addons/install "$A" "{\"token\": \"$PT\"}")"
+[[ "$(jq .code <<<"$r")" == 200 && -f "$T/own/weather/module.sh" && "$(stat -c %a "$T/own/weather/module.sh")" == 644 && "$(stat -c %a "$T/own/weather/actions/status")" == 755 \
+   && "$(stat -c %a "$T/own/weather")" == 755 && ! -e "$T/own/weather/.git" && "$(jq -r .url "$T/own/weather/.source.json")" == "https://example.org/x/weather" ]] \
+  && ok "install: in your own add-ons, not writable by others, actions executable, where it came from recorded" || bad "install: $r $(ls -la "$T/own/weather" 2>&1)"
+[[ "$(cl POST /api/v1/addons/install "$A" "{\"token\": \"$PT\"}" | jq .code)" == 409 ]] && ok "install: a preview installs once" || bad "token reused"
+jq -e '.body[] | select(.name == "weather") | .own == true and .installed == false and .source.commit == "0123456789abcdef0123456789abcdef01234567"' < <(cl GET /api/v1/addons "$A") >/dev/null \
+  && ok "listed: your own, not set up yet, with its source" || bad "weather not listed"
+PT="$(cl POST /api/v1/addons/preview "$A" '{"url": "https://example.org/x/weather"}' | jq -r .body.token)"
+[[ "$(cl POST /api/v1/addons/install "$A" "{\"token\": \"$PT\"}" | jq .code)" == 200 ]] && compgen -G "$T/addon-backups/weather-*" >/dev/null \
+  && ok "update: the version it replaces is kept" || bad "update backup"
+[[ "$(cl POST /api/v1/addons/preview "$A" '{"url": "https://example.org/x/nested"}' | jq -r .body.name)" == stuff ]] && ok "preview: an add-on in one folder of the repository" || bad "nested"
+[[ "$(cl POST /api/v1/addons/preview "$A" '{"url": "https://example.org/x/linky"}' | jq -r .body.error)" == *"symbolic link"* ]] && ok "preview: no symbolic links" || bad "symlink accepted"
+[[ "$(cl POST /api/v1/addons/preview "$A" '{"url": "https://example.org/x/clash"}' | jq -r .body.error)" == *"already a module"* ]] && ok "preview: not the name of a built-in module" || bad "clash accepted"
+[[ "$(cl POST /api/v1/addons/demo/uninstall "$A" '{}' | jq .code)" == 404 ]] && ok "uninstall: not the shipped ones" || bad "shipped uninstalled"
+[[ "$(cl POST /api/v1/addons/weather/uninstall "$A" '{}' | jq .code)" == 200 && ! -e "$T/own/weather" && "$(compgen -G "$T/addon-backups/weather-*" | wc -l)" -ge 1 ]] \
+  && ok "uninstall: gone from your add-ons, kept in the backups" || bad "uninstall"
+grep -q "addon installed  weather https://example.org/x/weather 0123456789ab" < <(gw audit 200) && ok "installs in the audit log, with where from and the commit" || bad "install audit"
 (cd "$T" && gw device revoke admin phone >/dev/null)
 ! grep -q serverforge-app "$T/home/.ssh/authorized_keys" && grep -q "me@laptop" "$T/home/.ssh/authorized_keys" && ok "revoked device: its SSH key goes too" || bad "ssh key survived revoke"
 [[ "$(cl GET /api/v1/me "$A" | jq .code)" == 401 && "$(cl login "$K" 'correct horse battery' | jq .code)" == 401 ]] && ok "revoked device: its tokens die, it cannot sign in" || bad "revoked device still works"

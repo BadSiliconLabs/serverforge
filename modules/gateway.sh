@@ -36,7 +36,7 @@ module_gateway() {
     [[ "$d" =~ ^[a-z][a-z0-9._-]{0,31}:[a-z][a-z0-9._-]{0,31}$ ]] || die "GATEWAY_DEVICES: '$d' is not user:device (e.g. admin:phone)"
     [[ " $GATEWAY_USERS " == *" ${d%%:*}:"* ]] || die "GATEWAY_DEVICES: '${d%%:*}' is not in GATEWAY_USERS"
   done
-  [[ -n "$R" ]] || pkg_install python3-cryptography qrencode || die "python3-cryptography is needed"
+  [[ -n "$R" ]] || pkg_install python3-cryptography qrencode git || die "python3-cryptography is needed"
 
   # where the app finds it, and which certificate to trust
   local url="$GATEWAY_URL" ca=""

@@ -96,6 +96,8 @@ def load_config():
     c.setdefault("ssh_keys_file", "")        # default: that account's ~/.ssh/authorized_keys
     c.setdefault("ssh_etc", "/etc/ssh")
     c.setdefault("addon_dirs", ["/opt/serverforge/addons", "/etc/serverforge/addons"])
+    c.setdefault("addon_backups", "/var/backups/serverforge/addons")
+    c.setdefault("git_cmd", "git")
     return c
 
 
@@ -286,7 +288,7 @@ def candidate_config(changes):
     return text
 
 
-def run_job(job_id, user, candidate_text):
+def run_job(job_id, user, candidate_text, modules=""):
     c = db()
     try:
         path = CFG["config_path"]
@@ -296,10 +298,17 @@ def run_job(job_id, user, candidate_text):
         try:
             with open(path + ".tmp", "w", encoding="utf-8") as f:
                 f.write(candidate_text)
+            try:   # the config keeps its owner and mode (it may be the admin's file, chmod 600)
+                st = os.stat(path)
+                os.chown(path + ".tmp", st.st_uid, st.st_gid)
+                os.chmod(path + ".tmp", st.st_mode & 0o7777)
+            except OSError:
+                pass
             os.replace(path + ".tmp", path)
         finally:
             os.umask(old)
-        doc, err = setup_sh(["-c", path, "-y"])
+        # exactly what was planned: the modules the dry run covered (all of the config's, when none were named)
+        doc, err = setup_sh(["-c", path, "-y"] + (["-m", modules] if modules else []))
         ok = bool(doc.get("ok"))
         c.execute("UPDATE jobs SET finished = ?, status = ?, log = ?, report = ? WHERE id = ?",
                   (time.time(), "done" if ok else "failed", err[-20000:], json.dumps(doc), job_id))
@@ -475,6 +484,29 @@ class Api(BaseHTTPRequestHandler):
         if not admin:
             return self.send(403, {"error": "admins only"})
         found, installed = addon_dirs(), addons_installed()
+        if p == "/api/v1/addons/preview" and m == "POST":
+            d = self.body()
+            pv = addon_stage(str(d.get("url", "")).strip(), str(d.get("ref", "") or "").strip(), me["user"])
+            audit(c, me["user"], devname, self.ip(), "addon preview", f"{pv['name']} {pv['url']} {pv['commit'][:12]}")
+            return self.send(200, pv)
+        if p == "/api/v1/addons/install" and m == "POST":
+            try:
+                pv = addon_install(str(self.body().get("token", "")), me["user"])
+            except LookupError as e:
+                return self.send(409, {"error": str(e)})
+            audit(c, me["user"], devname, self.ip(), "addon installed", f"{pv['name']} {pv['url']} {pv['commit'][:12]}")
+            return self.send(200, {"ok": True, "name": pv["name"], "installed": pv["name"] in installed})
+        mu = re.fullmatch(r"/api/v1/addons/([a-z][a-z0-9]{1,23})/uninstall", p)
+        if mu and m == "POST":
+            name = mu.group(1)
+            if name not in found or found[name][1]:
+                return self.send(404, {"error": "no such add-on of your own (the ones serverforge ships stay)"})
+            if name in installed:
+                return self.send(409, {"error": f"{name} is still set up: turn it off first (take it out of MODULES; sudo ./setup.sh --remove {name} stops what it runs)"})
+            os.makedirs(CFG["addon_backups"], mode=0o700, exist_ok=True)
+            shutil.move(found[name][0], os.path.join(CFG["addon_backups"], f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"))
+            audit(c, me["user"], devname, self.ip(), "addon uninstalled", name)
+            return self.send(200, {"ok": True})
         if p == "/api/v1/addons" and m == "GET":
             out = []
             for name, (d, _shipped) in found.items():
@@ -483,7 +515,8 @@ class Api(BaseHTTPRequestHandler):
                 except (OSError, ValueError) as e:
                     sys.stderr.write(f"sf-gateway: add-on {name}: {e}\n")
                     continue
-                out.append({k: man[k] for k in ("name", "title", "description", "icon", "color", "version")} | {"installed": name in installed})
+                out.append({k: man[k] for k in ("name", "title", "description", "icon", "color", "version")}
+                           | {"installed": name in installed, "own": not _shipped, "source": addon_source(d)})
             return self.send(200, out)
         mm = re.fullmatch(r"/api/v1/addons/([a-z][a-z0-9]{1,23})(?:/actions/([a-z][a-z0-9_-]{0,31}))?", p)
         if not mm or mm.group(1) not in found:
@@ -492,7 +525,7 @@ class Api(BaseHTTPRequestHandler):
         d, shipped = found[name]
         man = addon_manifest(name, d)
         if act is None and m == "GET":
-            out = man | {"installed": name in installed, "status": None}
+            out = man | {"installed": name in installed, "status": None, "own": not shipped, "source": addon_source(d)}
             if out["installed"] and man["panel"]["status"]:
                 code, data = addon_run(name, d, shipped, man["panel"]["status"])
                 out["status"] = data if code == 0 and isinstance(data, dict) else {"state": "unknown", "summary": str(data)[:300]}
@@ -752,7 +785,7 @@ class Api(BaseHTTPRequestHandler):
             c.execute("INSERT INTO jobs (id, user, started, status) VALUES (?, ?, ?, 'running')", (jid, me["user"], time.time()))
             c.commit()
             audit(c, me["user"], devname, self.ip(), "apply", jid)
-            threading.Thread(target=run_job, args=(jid, me["user"], row["candidate"]), daemon=True).start()
+            threading.Thread(target=run_job, args=(jid, me["user"], row["candidate"], row["modules"] or ""), daemon=True).start()
             return self.send(202, {"job": jid})
         mj = re.fullmatch(r"/api/v1/jobs/([A-Za-z0-9_-]+)", p)
         if mj and m == "GET":
@@ -1167,6 +1200,140 @@ def addon_run(name, d, shipped, action_id, text=""):
         return 0, json.loads(out)
     except ValueError:
         return 0, out
+
+
+# ---- installing an add-on from a Git repository: a preview (every file, to read), then the install with
+# the preview's token (the same files, once, within 30 minutes). Only your own folder is written.
+ADDON_URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._~/-]+$")
+ADDON_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
+PREVIEWS = {}
+PREVIEW_LOCK = threading.Lock()
+
+
+def builtin_modules():
+    try:
+        m = re.search(r"^ALL_MODULES=\(([^)]*)\)", open(os.path.join(CFG["forge_dir"], "setup.sh"), encoding="utf-8").read(), re.M)
+        return set(m.group(1).split()) if m else set()
+    except OSError:
+        return set()
+
+
+def addon_own_dir():
+    return CFG["addon_dirs"][-1]
+
+
+def addon_stage(url, ref, user):
+    """Clones the repository into a root-only staging folder; returns the preview (and keeps it for install)."""
+    if not ADDON_URL_RE.fullmatch(url) or ".." in url:
+        raise ValueError("url: an https:// address of a Git repository")
+    if ref and (not ADDON_REF_RE.fullmatch(ref) or ".." in ref or ref.startswith("-")):
+        raise ValueError("ref: a branch or tag name")
+    base = os.path.join(os.path.dirname(CFG["db"]) or ".", "addon-staging")
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    with PREVIEW_LOCK:   # old previews go
+        for tok, pv in list(PREVIEWS.items()):
+            if pv["expires"] < time.time():
+                shutil.rmtree(pv["dir"], ignore_errors=True)
+                del PREVIEWS[tok]
+    tok = b64(secrets.token_bytes(18))
+    work = os.path.join(base, tok.replace("-", "_"))
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "HOME": base, "LANG": "C"}
+    cmd = [CFG["git_cmd"], "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "clone", "--depth", "1", "--no-recurse-submodules"]
+    cmd += (["--branch", ref] if ref else []) + ["--", url, work]
+    try:
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, input="")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        shutil.rmtree(work, ignore_errors=True)
+        raise ValueError(f"could not fetch it: {e}")
+    if r.returncode != 0:
+        shutil.rmtree(work, ignore_errors=True)
+        raise ValueError("could not fetch it: " + ((r.stderr or "").strip().splitlines() or ["git failed"])[-1][:200])
+    try:
+        commit = subprocess.run([CFG["git_cmd"], "-C", work, "rev-parse", "HEAD"], env=env, capture_output=True, text=True, timeout=20).stdout.strip()
+        shutil.rmtree(os.path.join(work, ".git"), ignore_errors=True)
+        # the add-on: the repository itself, or its one folder with module.sh and addon.json
+        root = work
+        if not all(os.path.isfile(os.path.join(work, f)) for f in ("module.sh", "addon.json")):
+            subs = [d for d in sorted(os.listdir(work)) if all(os.path.isfile(os.path.join(work, d, f)) for f in ("module.sh", "addon.json"))]
+            if len(subs) != 1:
+                raise ValueError("no add-on there: module.sh and addon.json, at the top or in one folder")
+            root = os.path.join(work, subs[0])
+        with open(os.path.join(root, "addon.json"), encoding="utf-8") as f:
+            name = str(json.load(f).get("name", ""))
+        if not ADDON_RE.fullmatch(name):
+            raise ValueError("addon.json: name must be 2-24 lower-case letters and digits")
+        if name in builtin_modules() or (name in addon_dirs() and addon_dirs()[name][1]):
+            raise ValueError(f"{name} is already a module of serverforge")
+        man = addon_manifest(name, root)
+        files, total = [], 0
+        for dp, dns, fns in os.walk(root):
+            dns[:] = sorted(d for d in dns if not os.path.islink(os.path.join(dp, d)))
+            for fn in sorted(fns):
+                fp = os.path.join(dp, fn)
+                rel = os.path.relpath(fp, root)
+                if os.path.islink(fp):
+                    raise ValueError(f"{rel} is a symbolic link: not allowed in an add-on")
+                size = os.path.getsize(fp)
+                total += size
+                if len(files) >= 300 or total > 5 * 1024 * 1024:
+                    raise ValueError("too big for an add-on (at most 300 files, 5 MB)")
+                text = None
+                if size <= 100 * 1024:
+                    try:
+                        text = open(fp, encoding="utf-8").read()
+                    except UnicodeDecodeError:
+                        text = None
+                files.append({"path": rel, "size": size, "executable": os.access(fp, os.X_OK), "text": text})
+    except Exception:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    existing = addon_dirs().get(name)
+    with PREVIEW_LOCK:
+        PREVIEWS[tok] = {"user": user, "dir": work, "root": root, "name": name, "url": url, "ref": ref, "commit": commit, "expires": time.time() + PLAN_TTL}
+    return {"token": tok, "expires_in": PLAN_TTL, "name": name, "title": man["title"], "description": man["description"], "icon": man["icon"],
+            "color": man["color"], "version": man["version"], "url": url, "commit": commit, "replaces": bool(existing), "files": files}
+
+
+def addon_install(tok, user):
+    with PREVIEW_LOCK:
+        pv = PREVIEWS.pop(tok, None)
+    if not pv or pv["expires"] < time.time() or pv["user"] != user:
+        if pv:
+            shutil.rmtree(pv["dir"], ignore_errors=True)
+        raise LookupError("no such preview (or it expired): look at it again first")
+    own = addon_own_dir()
+    os.makedirs(own, mode=0o755, exist_ok=True)
+    dest, new = os.path.join(own, pv["name"]), os.path.join(own, f".{pv['name']}.new")
+    shutil.rmtree(new, ignore_errors=True)
+    try:
+        shutil.copytree(pv["root"], new, symlinks=False)
+        for dp, dns, fns in os.walk(new):   # root's, readable, not writable by others; actions keep their x bit
+            os.chown(dp, 0, 0) if os.geteuid() == 0 else None
+            os.chmod(dp, 0o755)
+            for fn in fns:
+                fp = os.path.join(dp, fn)
+                ex = os.access(fp, os.X_OK) and os.path.basename(dp) == "actions"
+                os.chown(fp, 0, 0) if os.geteuid() == 0 else None
+                os.chmod(fp, 0o755 if ex else 0o644)
+        with open(os.path.join(new, ".source.json"), "w", encoding="utf-8") as f:
+            json.dump({"url": pv["url"], "ref": pv["ref"], "commit": pv["commit"], "installed": int(time.time()), "by": user}, f)
+        os.chmod(os.path.join(new, ".source.json"), 0o644)
+        if os.path.exists(dest):   # the version it replaces is kept
+            os.makedirs(CFG["addon_backups"], mode=0o700, exist_ok=True)
+            shutil.move(dest, os.path.join(CFG["addon_backups"], f"{pv['name']}-{time.strftime('%Y%m%d-%H%M%S')}"))
+        os.rename(new, dest)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+        shutil.rmtree(pv["dir"], ignore_errors=True)
+    return pv
+
+
+def addon_source(d):
+    try:
+        with open(os.path.join(d, ".source.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- SSH from the app
