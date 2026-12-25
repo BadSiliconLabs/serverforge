@@ -1335,6 +1335,9 @@
         }
        }
       }
+     },
+     "500": {
+      "description": "The image it runs now cannot be found (nothing to go back to): not updated"
      }
     }
    }

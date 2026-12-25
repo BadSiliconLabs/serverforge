@@ -3,7 +3,8 @@
 # and tell you which apps now run an older image than the one downloaded (sf-notify).
 #
 # Only compose projects whose file says "managed by serverforge" are touched (yours are left alone).
-# To update an app: re-run its module (sudo ./setup.sh -m media), or docker compose up -d in its folder.
+# To update an app: from the app (Overview > the app > Update: it goes back to the old image by itself if the new
+# one does not come up), re-run its module (sudo ./setup.sh -m media), or docker compose up -d in its folder.
 # Pin an app to a version you trust with MEDIA_IMAGE_<APP> (e.g. MEDIA_IMAGE_QBITTORRENT).
 # SF_DOCKER / SF_NOTIFY_BIN for tests.
 set -uo pipefail
@@ -16,18 +17,28 @@ while IFS= read -r f; do
   [[ " ${files[*]} " == *" $f "* ]] || files+=("$f")
 done < <("$D" ps -a --format '{{.Label "com.docker.compose.project.config_files"}}' 2>/dev/null | tr ',' '\n')
 [[ ${#files[@]} -gt 0 ]] || { echo "sf-image-updates: no serverforge apps running"; exit 0; }
+# what each app runs now, before pulling: the image each one runs is kept under a name of its own
+# (serverforge-rollback/<container>:previous), so the app's update (from the app or the gateway) can go back
+# to it. Without that name, Docker may delete the old image as soon as the pull takes its tag (containerd).
+apps=()
+while read -r name ref running file; do
+  [[ -n "$name" && " ${files[*]} " == *" ${file%%,*} "* ]] || continue
+  apps+=("$name $ref $running")
+  "$D" tag "$running" "serverforge-rollback/${name,,}:previous" >/dev/null 2>&1 || true
+done < <("$D" ps -a --filter label=com.docker.compose.project --format '{{.Names}}' 2>/dev/null | while read -r c; do
+  "$D" inspect -f '{{.Name}} {{.Config.Image}} {{.Image}} {{index .Config.Labels "com.docker.compose.project.config_files"}}' "$c" 2>/dev/null | sed 's|^/||'
+done)
 for f in "${files[@]}"; do "$D" compose -f "$f" pull --quiet --ignore-pull-failures >/dev/null 2>&1 || true; done
 updates=()
-while read -r name ref running; do
-  [[ -n "$name" ]] || continue
-  latest="$("$D" image inspect -f '{{.Id}}' "$ref" 2>/dev/null)" || continue
-  [[ -n "$latest" && "$latest" != "$running" ]] && updates+=("$name ($ref)")
-done < <("$D" ps -a --filter label=com.docker.compose.project --format '{{.Names}}' 2>/dev/null | while read -r c; do
-  "$D" inspect -f '{{.Name}} {{.Config.Image}} {{.Image}}' "$c" 2>/dev/null | sed 's|^/||'
-done)
+for a in "${apps[@]}"; do
+  read -r name ref running <<<"$a"
+  latest="$("$D" image inspect -f '{{.Id}}' "$ref" 2>/dev/null)" || latest=""
+  if [[ -n "$latest" && "$latest" != "$running" ]]; then updates+=("$name ($ref)")
+  else "$D" rmi "serverforge-rollback/${name,,}:previous" >/dev/null 2>&1 || true; fi     # nothing newer: nothing to go back to
+done
 if [[ ${#updates[@]} -eq 0 ]]; then echo "sf-image-updates: everything is up to date"; exit 0; fi
 msg="$(printf '%s\n' "${updates[@]}")
-Newer images are downloaded; nothing was restarted. Update with: sudo ./setup.sh -m <module> (or docker compose up -d in the app's folder)."
+Newer images are downloaded; nothing was restarted. Update from the app (it goes back by itself if the new one fails), or with: sudo ./setup.sh -m <module>."
 echo "sf-image-updates: ${#updates[@]} app(s) can be updated:"; printf '  %s\n' "${updates[@]}"
 [[ -x "$NOTIFY" ]] && printf '%s\n' "$msg" | "$NOTIFY" -t "${#updates[@]} app update(s) ready" -p low -T package >/dev/null 2>&1
 exit 0

@@ -106,6 +106,7 @@ def load_config():
     c.setdefault("history_disk", "/")       # the filesystem whose fill the history follows
     c.setdefault("history_every", 300)      # seconds between samples; 30 days are kept
     c.setdefault("update_wait", 90)         # seconds an updated container has to come up healthy
+    c.setdefault("update_settle", 8)        # ... and then stay up, without restarting
     return c
 
 
@@ -1045,28 +1046,46 @@ class Api(BaseHTTPRequestHandler):
         def up():
             return docker(*compose, "up", "-d", "--no-deps", service, timeout=600)
 
+        def state():   # [status, restart count, health if it has a health check]
+            return docker("inspect", "-f", "{{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{end}}",
+                          name).stdout.decode(errors="replace").split()
+
         def comes_up():
             end = time.time() + int(CFG["update_wait"])
             while True:
-                st = docker("inspect", "-f", "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", name).stdout.decode(errors="replace").split()
-                if st and st[0] == "running" and (len(st) == 1 or st[1] == "healthy"):
-                    return True
-                if (st and st[0] in ("exited", "dead")) or (len(st) > 1 and st[1] == "unhealthy") or time.time() > end:
+                st = state()
+                if len(st) >= 2 and st[0] == "running" and (len(st) == 2 or st[2] == "healthy"):
+                    time.sleep(int(CFG["update_settle"]))     # and still up a moment later, not restarting in a loop
+                    again = state()
+                    return len(again) >= 2 and again[0] == "running" and again[1] == st[1]
+                if (st and st[0] in ("exited", "dead")) or (len(st) > 2 and st[2] == "unhealthy") or time.time() > end:
                     return False
                 time.sleep(3)
 
+        # the old image under a name of its own first: once its tag moves to another image, Docker may delete it
+        # (the containerd image store does), and then there would be nothing to go back to. sf-image-updates keeps
+        # it under that name before it pulls; when the old image can still be found, it is (re)kept here.
+        keep = f"serverforge-rollback/{name.lower()}:previous"
+        if docker("tag", old, keep).returncode != 0 and \
+                docker("image", "inspect", "-f", "{{.Id}}", keep).stdout.decode(errors="replace").strip() != old:
+            return self.send(500, {"error": f"{name}'s current image cannot be found any more (so there would be nothing to go back to): "
+                                            "it was not updated. Update it on the server (sudo ./setup.sh -m <its module>)"})
         r = up()
         if r.returncode == 0 and comes_up():
+            docker("rmi", keep)
             audit(c, me["user"], devname, self.ip(), "container update", f"{name}: {ref}")
             return self.send(200, {"updated": name, "image": ref})
         tail = docker("logs", "--tail", "20", name, timeout=30)
         why = ((tail.stdout + tail.stderr).decode(errors="replace").strip().splitlines() or [r.stderr.decode(errors="replace").strip()])[-5:]
-        docker("tag", old, ref)          # the old image under its name again
-        back = up()
-        audit(c, me["user"], devname, self.ip(), "container update", f"{name}: {ref} failed, rolled back" + ("" if back.returncode == 0 else " (rollback failed too)"))
-        return self.send(409, {"error": f"{name} did not come up on the new image: it runs the old one again" if back.returncode == 0
-                               else f"{name} did not come up on the new image, and putting the old one back failed: look at it on the server",
-                               "rolled_back": back.returncode == 0, "log": why})
+        back = docker("tag", keep, ref).returncode == 0 and up().returncode == 0 and comes_up()
+        if back:
+            docker("rmi", keep)
+        audit(c, me["user"], devname, self.ip(), "container update",
+              f"{name}: {ref} failed, " + ("rolled back" if back else f"rollback failed too (the old image is {keep})"))
+        return self.send(409, {"error": f"{name} did not come up on the new image: it runs the old one again" if back
+                               else f"{name} did not come up on the new image, and going back to the old one failed too: "
+                                    f"look at it on the server (the old image is kept as {keep})",
+                               "rolled_back": back, "log": why})
 
     # --- the services' plugins, through sf-plugins (what the app changes is recorded in /etc/serverforge/plugins)
     def plugins(self, c, m, p, q, me, devname):

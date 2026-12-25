@@ -5,9 +5,13 @@
 ### Added
 - App updates from the app: `POST /api/v1/containers/<name>/update` recreates one of serverforge's
   apps on the newer image the weekly check already downloaded (only containers whose compose file says
-  "managed by serverforge"). If it does not come up running (and healthy, if it has a health check)
-  within `update_wait` seconds (90), the old image is put back and the app runs on it again; the answer
-  says so, with the last log lines. Audited; admins only.
+  "managed by serverforge"). If it does not come up running (and healthy, if it has a health check) and
+  stay up within `update_wait` seconds (90), the old image is put back and the app runs on it again; the
+  answer says so, with the new one's last log lines. Audited; admins only.
+- The weekly image check (`sf-image-updates`) keeps the image each app runs as
+  `serverforge-rollback/<container>:previous` before it pulls (dropped again when nothing newer came):
+  with Docker's containerd image store the old image is otherwise deleted as soon as the pull takes its
+  tag, and there is nothing to go back to. An update whose old image is gone is refused.
 - History: the gateway samples CPU (load per core), memory, disk and network every 5 minutes and keeps 30
   days; `/api/v1/history?hours=6|24|168|720` returns them averaged into at most 288 points, and the app
   draws them (Overview > History).
