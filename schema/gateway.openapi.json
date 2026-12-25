@@ -1112,6 +1112,38 @@
      }
     }
    }
+  },
+  "/api/v1/sessions/audiobookshelf": {
+   "post": {
+    "summary": "Audiobookshelf's session cookies (refresh_token, connect.sid): its root account for admin accounts; for family accounts a user of their own (same name, not an administrator), made on first use",
+    "tags": [
+     "apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{cookies: [{name, value}]}: set them for the Audiobookshelf address in the web view"
+     },
+     "404": {
+      "description": "no Audiobookshelf login on this server"
+     },
+     "409": {
+      "description": "a user with that name exists already, made outside serverforge"
+     },
+     "401": {
+      "description": "sign in again"
+     }
+    }
+   }
   }
  }
 }

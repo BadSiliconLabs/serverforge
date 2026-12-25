@@ -84,6 +84,7 @@ def load_config():
     c.setdefault("jellyfin_url", "http://127.0.0.1:8096")
     c.setdefault("seerr_url", "http://127.0.0.1:5055")
     c.setdefault("navidrome_url", "http://127.0.0.1:4533")
+    c.setdefault("audiobookshelf_url", "http://127.0.0.1:13378")
     c.setdefault("services", [])
     c.setdefault("plugins_cmd", "/usr/local/sbin/sf-plugins")
     return c
@@ -494,6 +495,8 @@ class Api(BaseHTTPRequestHandler):
             return self.seerr(c, me, devname)
         if p == "/api/v1/sessions/navidrome" and m == "POST":
             return self.navidrome(c, me, devname)
+        if p == "/api/v1/sessions/audiobookshelf" and m == "POST":
+            return self.audiobookshelf(c, me, devname)
         if not admin:
             return self.send(403, {"error": "this needs an admin"})
         # --- admin only
@@ -661,6 +664,50 @@ class Api(BaseHTTPRequestHandler):
         keep = ("id", "name", "username", "isAdmin", "token", "subsonicSalt", "subsonicToken", "avatar")
         return self.send(200, {"auth": {k: data[k] for k in keep if k in data}})
 
+    def audiobookshelf(self, c, me, devname):
+        """Audiobookshelf's session cookies (what its login sets in a browser): its root account for admins;
+        for family accounts a user of their own (same name, not an administrator), made on first use"""
+        cred = env_file(os.path.join(CFG["media_etc"], "credentials.env"))
+        if not cred.get("ABS_USER"):
+            return self.send(404, {"error": "no Audiobookshelf login on this server (medialink sets it up)"})
+        base = CFG["audiobookshelf_url"].rstrip("/")
+        if me["role"] == "admin":
+            user, pw = cred["ABS_USER"], cred.get("ABS_PASS", "")
+        else:
+            with JF_USERS_LOCK:
+                users = jf_users("audiobookshelf")
+                user, pw = me["user"], users.get(me["user"])
+                if not pw:
+                    code, root, _ = http_json(base + "/login", "POST", {"username": cred["ABS_USER"], "password": cred.get("ABS_PASS", "")},
+                                              {"x-return-tokens": "true"})
+                    tok = ((root or {}).get("user") or {}).get("accessToken") or ((root or {}).get("user") or {}).get("token") if code == 200 else None
+                    if not tok:
+                        return self.send(502, {"error": "Audiobookshelf did not accept the server's root login"})
+                    ah = {"Authorization": "Bearer " + tok}
+                    code, existing, _ = http_json(base + "/api/users", "GET", None, ah)
+                    listed = (existing or {}).get("users", existing) if code == 200 else None
+                    if listed is None:
+                        return self.send(502, {"error": "Audiobookshelf did not list its users"})
+                    if any(str(u.get("username", "")).lower() == me["user"].lower() for u in listed or []):
+                        return self.send(409, {"error": f"Audiobookshelf already has a user called {me['user']}, made outside serverforge: sign in to Audiobookshelf itself"})
+                    pw = secrets.token_urlsafe(18)
+                    code, _, _ = http_json(base + "/api/users", "POST", {"username": me["user"], "password": pw, "type": "user", "isActive": True}, ah)
+                    if code not in (200, 201):
+                        return self.send(502, {"error": "Audiobookshelf did not create the user"})
+                    users[me["user"]] = pw
+                    save_jf_users(users, "audiobookshelf")
+                    audit(c, me["user"], devname, self.ip(), "audiobookshelf user created")
+        code, _, headers = http_json(base + "/login", "POST", {"username": user, "password": pw})
+        cookies = []
+        for h in (headers.get_all("Set-Cookie") or []) if headers else []:
+            m_ = re.match(r"(connect\.sid|refresh_token)=([^;]+)", h)
+            if m_:
+                cookies.append({"name": m_.group(1), "value": m_.group(2)})
+        if code != 200 or not cookies:
+            return self.send(502, {"error": "Audiobookshelf did not accept the sign-in"})
+        audit(c, me["user"], devname, self.ip(), "session audiobookshelf")
+        return self.send(200, {"cookies": cookies})
+
     # --- signed in to the web apps too
     def authelia(self, c, me, devname):
         """Authelia's session for this user (the web apps behind the single sign-on open signed in)"""
@@ -768,7 +815,7 @@ def jf_auth(user, pw, devname, device):
     return data if code == 200 and data and data.get("AccessToken") else None
 
 
-# the Jellyfin (and Navidrome) users made for family accounts: {user: password}, root-only next to the database
+# the Jellyfin (Navidrome, Audiobookshelf) users made for family accounts: {user: password}, root-only next to the database
 JF_USERS_LOCK = threading.Lock()
 
 

@@ -29,7 +29,7 @@ EOS
 chmod +x "$T/forge/setup.sh"
 printf 'MODULES="media"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret123"\n' >"$T/config.env"
 printf 'admin_PASSWORD=ssopw-admin\n' >"$T/etc/sso.env"
-printf 'JF_USER=jfadmin\nJF_PASS=jfpw\nND_USER=ndadmin\nND_PASS=ndpw\n' >"$T/etc/credentials.env"
+printf 'JF_USER=jfadmin\nJF_PASS=jfpw\nND_USER=ndadmin\nND_PASS=ndpw\nABS_USER=root\nABS_PASS=abspw\n' >"$T/etc/credentials.env"
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n' >"$T/etc/root.crt"
 cat >"$T/fake-sfp" <<EOS
 #!/bin/sh
@@ -46,6 +46,7 @@ import json, sys, http.server
 log = open(sys.argv[2], "a")
 JF = {"Hand": "x"}      # Jellyfin users and their passwords ("Hand" was made by hand)
 ND = {"ndadmin": "ndpw", "hand": "y"}   # Navidrome users
+AB = {"root": "abspw", "hand": "z"}     # Audiobookshelf users
 class H(http.server.BaseHTTPRequestHandler):
     def out(self, code, obj, hdr=None):
         b = json.dumps(obj).encode(); self.send_response(code)
@@ -56,6 +57,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/nd/api/user":
             if self.headers.get("x-nd-authorization") != "Bearer ndtok-ndadmin": return self.out(401, {})
             return self.out(200, [{"userName": n} for n in ND])
+        if self.path == "/abs/api/users":
+            if self.headers.get("Authorization") != "Bearer abs-root": return self.out(401, {})
+            return self.out(200, {"users": [{"username": n} for n in AB]})
         if self.path == "/jf/Users":
             if 'Token="jftok"' not in (self.headers.get("Authorization") or ""): return self.out(401, {})
             return self.out(200, [{"Name": n} for n in ["jfadmin", *JF]])
@@ -70,6 +74,17 @@ class H(http.server.BaseHTTPRequestHandler):
             if JF.get(d.get("Username")) == d.get("Pw") and d.get("Username") != "Hand":
                 return self.out(200, {"AccessToken": "tok-" + d["Username"], "ServerId": "srv1", "User": {"Id": "id-" + d["Username"]}})
             return self.out(401, {})
+        if self.path == "/abs/login":
+            d = json.loads(body); u = d.get("username")
+            if AB.get(u) != d.get("password") or u == "hand": return self.out(401, {})
+            if self.headers.get("x-return-tokens") == "true": return self.out(200, {"user": {"accessToken": "abs-" + u}})
+            self.send_response(200)
+            for v in (f"refresh_token=rt-{u}; Path=/; HttpOnly", f"connect.sid=s%3A{u}; Path=/; HttpOnly"): self.send_header("Set-Cookie", v)
+            self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}"); return
+        if self.path == "/abs/api/users":
+            if self.headers.get("Authorization") != "Bearer abs-root": return self.out(401, {})
+            d = json.loads(body); AB[d["username"]] = d["password"]
+            return self.out(200, {"user": {"id": "id-" + d["username"], "type": d["type"]}})
         if self.path == "/nd/auth/login":
             d = json.loads(body)
             if ND.get(d.get("username")) == d.get("password") and d.get("username") != "hand":
@@ -101,7 +116,7 @@ EOS
 cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
- "plugins_cmd": "$T/fake-sfp", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
+ "plugins_cmd": "$T/fake-sfp", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -206,11 +221,14 @@ n="$(grep -c 'POST /jf/Users/New' "$T/fake.log")"; cl POST /api/v1/sessions/jell
 [[ "$(cl POST /api/v1/sessions/navidrome "$A" | jq -r '.body.auth | "\(.username) \(.token) \(has("lastFMApiKey"))"')" == "ndadmin ndtok-ndadmin false" ]] \
   && [[ "$(cl POST /api/v1/sessions/navidrome "$F" | jq -r '.body.auth | "\(.username) \(.isAdmin)"')" == "maria false" ]] && [[ "$(stat -c %a "$T/navidrome-users.json")" == 600 ]] \
   && ok "Navidrome: the admin's sign-in; a family account gets a user of her own (root-only password); only what the web client needs" || bad "navidrome session: $(cl POST /api/v1/sessions/navidrome "$F")"
+[[ "$(cl POST /api/v1/sessions/audiobookshelf "$A" | jq -r '[.body.cookies[] | "\(.name)=\(.value)"] | join(" ")')" == "refresh_token=rt-root connect.sid=s%3Aroot" ]] \
+  && [[ "$(cl POST /api/v1/sessions/audiobookshelf "$F" | jq -r '.body.cookies[0].value')" == "rt-maria" ]] && [[ "$(stat -c %a "$T/audiobookshelf-users.json")" == 600 ]] \
+  && ok "Audiobookshelf: its session cookies (root for admins, a user of her own for family accounts)" || bad "audiobookshelf session: $(cl POST /api/v1/sessions/audiobookshelf "$F")"
 printf 'family password 2\n' | gw user add hand --role family >/dev/null; (cd "$T" && gw device add hand phone --no-qr >/dev/null)
 H="$(cl login "$T/hand-phone.sfkey" 'family password 2' | jq -r .access)"
 [[ "$(cl POST /api/v1/sessions/jellyfin "$H" | jq -r '"\(.code) \(.body.error)"')" == "409 Jellyfin already has a user called hand, made outside serverforge: sign in to Jellyfin itself" ]] \
   && ok "a Jellyfin user made by hand with that name is never taken over" || bad "hand-made user"
-[[ "$(cl POST /api/v1/sessions/navidrome "$H" | jq .code)" == 409 ]] && ok "the same for Navidrome" || bad "hand-made navidrome user"
+[[ "$(cl POST /api/v1/sessions/navidrome "$H" | jq .code)" == 409 && "$(cl POST /api/v1/sessions/audiobookshelf "$H" | jq .code)" == 409 ]] && ok "the same for Navidrome and Audiobookshelf" || bad "hand-made navidrome/abs user"
 [[ "$(cl POST /api/v1/sessions/authelia "$F" | jq .code)" == 404 ]] && ok "no single sign-on account (maria): says so" || bad "authelia for maria"
 
 echo "== server changes: plan, approve, run"

@@ -39,6 +39,8 @@
   medialink now creates it with a generated password (`ABS_USER`/`ABS_PASS` in
   `/etc/serverforge/media/credentials.env`, root-only) and adds the Audiobooks and Podcasts libraries.
   One set up by hand is left alone (the run asks for its login).
+- The app opens Audiobookshelf signed in too (`/api/v1/sessions/audiobookshelf`): its root account for
+  admins, a user of their own (made on first use) for family accounts.
 - The app opens Navidrome signed in too (`/api/v1/sessions/navidrome`): the server's Navidrome admin for
   admins, a Navidrome user of their own (made on first use, not an administrator) for family accounts.
 - The app opens Jellyseerr signed in too (`/api/v1/sessions/seerr`): with the same Jellyfin account
