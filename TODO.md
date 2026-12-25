@@ -162,6 +162,18 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [ ] Tailscale as a one-setting option for private remote access (with MagicDNS names for the apps).
 - [ ] Sharing with family: one step creates their Jellyfin and Seerr accounts and sends them the links.
 
+## The app and its gateway (serverforge-app)
+
+- [ ] Behind `sso`, the *arr apps still show their own login after Authelia (in the app and in browsers). Option:
+      set their `AuthenticationMethod` to `External` when Authelia guards them and they are not exposed
+      (`EXPOSE_*`); then anything on the server itself reaches them without a login. The user's call.
+- [ ] A release signing key for the APK (now the debug key), and a GitHub release with the APKs.
+- [ ] Jellyfin opens signed in (the gateway already hands out a token; the web client needs it in localStorage).
+- [ ] Family accounts get their own Jellyfin user (now `/sessions/jellyfin` is admin only).
+- [ ] Android share sheet: share a title from any app → "want" it.
+- [ ] Alerts as push notifications in the app (today: ntfy/Telegram/e-mail via `notify`).
+- [ ] Several keyfiles per server on one phone (two people sharing a tablet).
+
 ## Dashboard
 
 - [ ] Installable on a phone (web app manifest, icon, offline page).
