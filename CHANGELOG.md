@@ -35,6 +35,8 @@
   server. Revoke a lost phone with `sf-gateway device revoke USER DEVICE`. Everything is in an audit
   log (`sf-gateway audit`). Listens on 127.0.0.1 only; HTTPS through Caddy (`GATEWAY_DOMAIN`, or
   `gateway.<DNS_DOMAIN>` at home).
+- The app opens Navidrome signed in too (`/api/v1/sessions/navidrome`): the server's Navidrome admin for
+  admins, a Navidrome user of their own (made on first use, not an administrator) for family accounts.
 - The app opens Jellyseerr signed in too (`/api/v1/sessions/seerr`): with the same Jellyfin account
   (the server's admin for admins, their own Jellyfin user for family accounts; Seerr makes the account
   on the first sign-in, allowed to request).

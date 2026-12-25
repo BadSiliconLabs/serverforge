@@ -83,6 +83,7 @@ def load_config():
     c.setdefault("sso_host", "")
     c.setdefault("jellyfin_url", "http://127.0.0.1:8096")
     c.setdefault("seerr_url", "http://127.0.0.1:5055")
+    c.setdefault("navidrome_url", "http://127.0.0.1:4533")
     c.setdefault("services", [])
     c.setdefault("plugins_cmd", "/usr/local/sbin/sf-plugins")
     return c
@@ -491,6 +492,8 @@ class Api(BaseHTTPRequestHandler):
             return self.jellyfin(c, me, devname)
         if p == "/api/v1/sessions/seerr" and m == "POST":
             return self.seerr(c, me, devname)
+        if p == "/api/v1/sessions/navidrome" and m == "POST":
+            return self.navidrome(c, me, devname)
         if not admin:
             return self.send(403, {"error": "this needs an admin"})
         # --- admin only
@@ -621,6 +624,43 @@ class Api(BaseHTTPRequestHandler):
             audit(c, me["user"], devname, self.ip(), f"plugins {action} {svc}", (ident + (" failed" if code != 200 else ""))[:300])
         return self.send(code, doc)
 
+    def navidrome(self, c, me, devname):
+        """a Navidrome sign-in (what its web client keeps): the server's Navidrome admin for admins; for
+        family accounts a Navidrome user of their own (same name, not an administrator), made on first use"""
+        cred = env_file(os.path.join(CFG["media_etc"], "credentials.env"))
+        if not cred.get("ND_USER"):
+            return self.send(404, {"error": "no Navidrome on this server"})
+        if me["role"] == "admin":
+            user, pw = cred["ND_USER"], cred.get("ND_PASS", "")
+        else:
+            with JF_USERS_LOCK:
+                users = jf_users("navidrome")
+                user, pw = me["user"], users.get(me["user"])
+                if not pw:
+                    admin = nd_login(cred["ND_USER"], cred.get("ND_PASS", ""))
+                    if not admin:
+                        return self.send(502, {"error": "Navidrome did not accept the server's admin login"})
+                    ah = {"x-nd-authorization": "Bearer " + admin["token"]}
+                    code, existing, _ = http_json(CFG["navidrome_url"].rstrip("/") + "/api/user", "GET", None, ah)
+                    if code != 200:
+                        return self.send(502, {"error": "Navidrome did not list its users"})
+                    if any(str(u.get("userName", "")).lower() == me["user"].lower() for u in existing or []):
+                        return self.send(409, {"error": f"Navidrome already has a user called {me['user']}, made outside serverforge: sign in to Navidrome itself"})
+                    pw = secrets.token_urlsafe(18)
+                    code, _, _ = http_json(CFG["navidrome_url"].rstrip("/") + "/api/user", "POST",
+                                           {"userName": me["user"], "name": me["user"], "password": pw, "isAdmin": False}, ah)
+                    if code not in (200, 201):
+                        return self.send(502, {"error": "Navidrome did not create the user"})
+                    users[me["user"]] = pw
+                    save_jf_users(users, "navidrome")
+                    audit(c, me["user"], devname, self.ip(), "navidrome user created")
+        data = nd_login(user, pw)
+        if not data:
+            return self.send(502, {"error": "Navidrome did not accept the sign-in"})
+        audit(c, me["user"], devname, self.ip(), "session navidrome")
+        keep = ("id", "name", "username", "isAdmin", "token", "subsonicSalt", "subsonicToken", "avatar")
+        return self.send(200, {"auth": {k: data[k] for k in keep if k in data}})
+
     # --- signed in to the web apps too
     def authelia(self, c, me, devname):
         """Authelia's session for this user (the web apps behind the single sign-on open signed in)"""
@@ -713,6 +753,11 @@ class Api(BaseHTTPRequestHandler):
         return self.send(200, {"cookie": {"name": "connect.sid", "value": cookie}})
 
 
+def nd_login(user, pw):
+    code, data, _ = http_json(CFG["navidrome_url"].rstrip("/") + "/auth/login", "POST", {"username": user, "password": pw})
+    return data if code == 200 and isinstance(data, dict) and data.get("token") else None
+
+
 def jf_hdr(devname, device):
     return f'MediaBrowser Client="serverforge app", Device="{devname}", DeviceId="sfgw-{device[:16]}", Version="1"'
 
@@ -723,32 +768,32 @@ def jf_auth(user, pw, devname, device):
     return data if code == 200 and data and data.get("AccessToken") else None
 
 
-# the Jellyfin users made for family accounts: {user: password}, root-only next to the database
+# the Jellyfin (and Navidrome) users made for family accounts: {user: password}, root-only next to the database
 JF_USERS_LOCK = threading.Lock()
 
 
-def jf_users_path():
-    return os.path.join(os.path.dirname(CFG["db"]) or ".", "jellyfin-users.json")
+def jf_users_path(service="jellyfin"):
+    return os.path.join(os.path.dirname(CFG["db"]) or ".", f"{service}-users.json")
 
 
-def jf_users():
+def jf_users(service="jellyfin"):
     try:
-        with open(jf_users_path(), encoding="utf-8") as f:
+        with open(jf_users_path(service), encoding="utf-8") as f:
             d = json.load(f)
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def save_jf_users(users):
-    tmp = jf_users_path() + ".tmp"
+def save_jf_users(users, service="jellyfin"):
+    tmp = jf_users_path(service) + ".tmp"
     old = os.umask(0o077)
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(users, f)
     finally:
         os.umask(old)
-    os.replace(tmp, jf_users_path())
+    os.replace(tmp, jf_users_path(service))
 
 
 # ---------------------------------------------------------------- commands

@@ -29,7 +29,7 @@ EOS
 chmod +x "$T/forge/setup.sh"
 printf 'MODULES="media"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret123"\n' >"$T/config.env"
 printf 'admin_PASSWORD=ssopw-admin\n' >"$T/etc/sso.env"
-printf 'JF_USER=jfadmin\nJF_PASS=jfpw\n' >"$T/etc/credentials.env"
+printf 'JF_USER=jfadmin\nJF_PASS=jfpw\nND_USER=ndadmin\nND_PASS=ndpw\n' >"$T/etc/credentials.env"
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n' >"$T/etc/root.crt"
 cat >"$T/fake-sfp" <<EOS
 #!/bin/sh
@@ -45,6 +45,7 @@ cat >"$T/fake.py" <<'EOS'
 import json, sys, http.server
 log = open(sys.argv[2], "a")
 JF = {"Hand": "x"}      # Jellyfin users and their passwords ("Hand" was made by hand)
+ND = {"ndadmin": "ndpw", "hand": "y"}   # Navidrome users
 class H(http.server.BaseHTTPRequestHandler):
     def out(self, code, obj, hdr=None):
         b = json.dumps(obj).encode(); self.send_response(code)
@@ -52,6 +53,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         log.write("GET " + self.path + "\n"); log.flush()
+        if self.path == "/nd/api/user":
+            if self.headers.get("x-nd-authorization") != "Bearer ndtok-ndadmin": return self.out(401, {})
+            return self.out(200, [{"userName": n} for n in ND])
         if self.path == "/jf/Users":
             if 'Token="jftok"' not in (self.headers.get("Authorization") or ""): return self.out(401, {})
             return self.out(200, [{"Name": n} for n in ["jfadmin", *JF]])
@@ -66,6 +70,16 @@ class H(http.server.BaseHTTPRequestHandler):
             if JF.get(d.get("Username")) == d.get("Pw") and d.get("Username") != "Hand":
                 return self.out(200, {"AccessToken": "tok-" + d["Username"], "ServerId": "srv1", "User": {"Id": "id-" + d["Username"]}})
             return self.out(401, {})
+        if self.path == "/nd/auth/login":
+            d = json.loads(body)
+            if ND.get(d.get("username")) == d.get("password") and d.get("username") != "hand":
+                u = d["username"]
+                return self.out(200, {"id": "id-" + u, "username": u, "isAdmin": u == "ndadmin", "token": "ndtok-" + u, "subsonicSalt": "s", "subsonicToken": "t", "lastFMApiKey": "no"})
+            return self.out(401, {})
+        if self.path == "/nd/api/user":
+            if self.headers.get("x-nd-authorization") != "Bearer ndtok-ndadmin": return self.out(401, {})
+            d = json.loads(body); ND[d["userName"]] = d["password"]
+            return self.out(200 if not d.get("isAdmin") else 400, {"id": "id-" + d["userName"]})
         if self.path == "/seerr/api/v1/auth/jellyfin":
             d = json.loads(body)
             if (d.get("username"), d.get("password")) == ("jfadmin", "jfpw") or (d.get("username") in JF and JF[d["username"]] == d.get("password") and d["username"] != "Hand"):
@@ -87,7 +101,7 @@ EOS
 cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
- "plugins_cmd": "$T/fake-sfp", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
+ "plugins_cmd": "$T/fake-sfp", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -189,10 +203,14 @@ n="$(grep -c 'POST /jf/Users/New' "$T/fake.log")"; cl POST /api/v1/sessions/jell
 [[ "$(grep -c 'POST /jf/Users/New' "$T/fake.log")" == "$n" ]] && ok "the next time: the same user, nothing made" || bad "jellyfin user made twice"
 [[ "$(cl POST /api/v1/sessions/seerr "$A" | jq -r '.body.cookie | "\(.name)=\(.value)"')" == "connect.sid=s%3Ajfadmin.sig" && "$(cl POST /api/v1/sessions/seerr "$F" | jq -r .body.cookie.value)" == "s%3Amaria.sig" ]] \
   && ok "Jellyseerr: a session with the same Jellyfin account (admin: the server's; family: their own)" || bad "seerr session: $(cl POST /api/v1/sessions/seerr "$F")"
+[[ "$(cl POST /api/v1/sessions/navidrome "$A" | jq -r '.body.auth | "\(.username) \(.token) \(has("lastFMApiKey"))"')" == "ndadmin ndtok-ndadmin false" ]] \
+  && [[ "$(cl POST /api/v1/sessions/navidrome "$F" | jq -r '.body.auth | "\(.username) \(.isAdmin)"')" == "maria false" ]] && [[ "$(stat -c %a "$T/navidrome-users.json")" == 600 ]] \
+  && ok "Navidrome: the admin's sign-in; a family account gets a user of her own (root-only password); only what the web client needs" || bad "navidrome session: $(cl POST /api/v1/sessions/navidrome "$F")"
 printf 'family password 2\n' | gw user add hand --role family >/dev/null; (cd "$T" && gw device add hand phone --no-qr >/dev/null)
 H="$(cl login "$T/hand-phone.sfkey" 'family password 2' | jq -r .access)"
 [[ "$(cl POST /api/v1/sessions/jellyfin "$H" | jq -r '"\(.code) \(.body.error)"')" == "409 Jellyfin already has a user called hand, made outside serverforge: sign in to Jellyfin itself" ]] \
   && ok "a Jellyfin user made by hand with that name is never taken over" || bad "hand-made user"
+[[ "$(cl POST /api/v1/sessions/navidrome "$H" | jq .code)" == 409 ]] && ok "the same for Navidrome" || bad "hand-made navidrome user"
 [[ "$(cl POST /api/v1/sessions/authelia "$F" | jq .code)" == 404 ]] && ok "no single sign-on account (maria): says so" || bad "authelia for maria"
 
 echo "== server changes: plan, approve, run"

@@ -1080,6 +1080,38 @@
      }
     }
    }
+  },
+  "/api/v1/sessions/navidrome": {
+   "post": {
+    "summary": "A Navidrome sign-in (what its web client keeps): the server's Navidrome admin for admin accounts; for family accounts a Navidrome user of their own (same name, not an administrator), made on first use",
+    "tags": [
+     "apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{auth: {id, name, username, isAdmin, token, subsonicSalt, subsonicToken}}"
+     },
+     "404": {
+      "description": "no Navidrome on this server"
+     },
+     "409": {
+      "description": "a Navidrome user with that name exists already, made outside serverforge"
+     },
+     "401": {
+      "description": "sign in again"
+     }
+    }
+   }
   }
  }
 }
