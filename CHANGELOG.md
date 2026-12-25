@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.10.0: the app's gateway, add-ons (Minecraft, Home Assistant), plugins, SSH from the app, NVIDIA, IPv6, signed releases
+
 ### Changed
 - The two largest files are split: medialink's helpers and each app's wiring are in `lib/medialink/`
   (base, downloads, arr, apps; the module keeps its settings and the order things run in), and the

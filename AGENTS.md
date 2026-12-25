@@ -84,7 +84,7 @@ for real runs, to `/var/log/serverforge.log`). With `--json`, a run must say `-n
 
 ```jsonc
 {
-  "serverforge": "1.9.0",
+  "serverforge": "1.10.0",
   "ok": true,                  // false if anything failed or the run stopped early
   "exit_code": 0,              // 0 all good, 1 a module failed or the run was refused
   "dry_run": true,
