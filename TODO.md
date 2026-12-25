@@ -170,6 +170,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [x] Jellyfin opens signed in (app 0.2.0).
 - [x] Family accounts get their own Jellyfin user (made on first use).
 - [x] Android share sheet: share a title from any app → "want" it (app, unreleased).
+- [ ] Audiobookshelf opens signed in from the app (its root login is in credentials.env now; family users like Navidrome's).
 - [ ] Alerts as push notifications in the app (today: ntfy/Telegram/e-mail via `notify`).
 - [x] Several keyfiles per server on one phone (two people sharing a tablet): one entry per server and user.
 

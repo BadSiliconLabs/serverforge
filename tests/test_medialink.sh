@@ -57,12 +57,12 @@ run_module() {
     export DRY_RUN=0 ASSUME_YES=1 ML_NONINTERACTIVE=1 ML_SLEEP=0 ML_WAIT=5
     export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker" GPU_ETC="$T/gpu" FORGE_DIR="$HERE" ML_SYSROOT="$T/sys" BACKUP_DIR="$T/backups"
     export MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_ROOT="$T/media"
-    export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome,unpackerr,bazarr"
+    export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome,audiobookshelf,unpackerr,bazarr"
     export BAZARR_LANGUAGES="en it" ML_PORT_BAZARR=16767
     export JELLYFIN_PLUGIN_REPOS="Extra Repo|https://repo.example/manifest.json"
     export QBIT_UP_LIMIT_KB=500 QBIT_SLOW_HOURS="08:30-23:00" QBIT_SLOW_DL_KB=2048 QBIT_SEED_RATIO=2 QBIT_SEED_DAYS=14
     export ML_PORT_SONARR=18989 ML_PORT_RADARR=17878 ML_PORT_LIDARR=18686 ML_PORT_PROWLARR=19696
-    export ML_PORT_QBITTORRENT=18080 ML_PORT_SABNZBD=18085 ML_PORT_JELLYFIN=18096 ML_PORT_JELLYSEERR=15055 ML_PORT_NAVIDROME=14533
+    export ML_PORT_QBITTORRENT=18080 ML_PORT_SABNZBD=18085 ML_PORT_JELLYFIN=18096 ML_PORT_JELLYSEERR=15055 ML_PORT_NAVIDROME=14533 ML_PORT_AUDIOBOOKSHELF=23378
     # shellcheck disable=SC1091
     . "$HERE/lib/common.sh"
     detect_os
@@ -104,6 +104,8 @@ check "no forwarded port: localhost still needs the login" '.qbit.prefs | has("b
 check "qBittorrent slow hours 08:30-23:00"   '.qbit.prefs | .scheduler_enabled and .schedule_from_hour == 8 and .schedule_from_min == 30 and .schedule_to_hour == 23 and .alt_dl_limit == 2097152 and .alt_up_limit == 0'
 check "qBittorrent seeding: ratio 2 or 14 days, then stop" '.qbit.prefs | .max_ratio_enabled and .max_ratio == 2 and .max_seeding_time == 20160 and .max_ratio_act == 0'
 check "Navidrome admin created with the stored login" ".nd.creates == 1 and .nd.users[0][0] == \"admin\""
+check "Audiobookshelf: root account from the stored login, before anyone else takes it" '.abs.inits == 1 and .abs.root[0] == "root" and (.abs.root[1] | length) >= 16'
+check "Audiobookshelf: libraries for audiobooks and podcasts" '[.abs.libraries[] | "\(.name):\(.folders[0].fullPath):\(.mediaType)"] == ["Audiobooks:/audiobooks:book", "Podcasts:/podcasts:podcast"]'
 check "Lidarr tells Navidrome about new music" '.lidarr.notification | map(select(.name == "Navidrome" and .implementation == "Subsonic")) | .[0] | (.fields | map({(.name): .value}) | add) as $f | $f.host == "navidrome" and $f.port == 4533 and $f.updateLibrary and .onReleaseImport and .onUpgrade and (.onGrab | not)'
 check "Lidarr has the medialib hook too"     '.lidarr.notification | map(select(.name == "medialib")) | length == 1'
 check "medialib hook in Sonarr and Radarr"    '[[.sonarr, .radarr][] | .notification | map(select(.name == "medialib" and .implementation == "CustomScript" and (.fields[] | select(.name == "path") | .value) == "/medialib-hook.sh")) | length == 1] | all'
@@ -132,6 +134,7 @@ check "no duplicate clients/apps/indexers"   '(.sonarr.downloadclient|length)==2
 check "no reinstall / extra restart"         '(.jf.installs|length)==2 and .jf.restarts==1 and (.jf.libraries|length)==3'
 check "hardware transcoding not written again" '.jf.encoding_posts == 1'
 check "Navidrome admin not created twice"    '.nd.creates == 1'
+check "Audiobookshelf: not set up twice"     '.abs.inits == 1 and (.abs.libraries | length) == 2'
 check "bazarr: an existing languages profile is kept" '.bz.posts == 2 and (.bz.profiles | length == 1) and .bz.languages == ["en","it"]'
 check "medialib connection updated, not duplicated" '[[.sonarr, .radarr][] | .notification | length == 1] | all'
 check "second run used PUT (update in place)" '[.prowlarr.calls[]|select(startswith("PUT "))]|length > 0'

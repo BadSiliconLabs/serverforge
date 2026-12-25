@@ -39,7 +39,7 @@ _ml_port() {
   if [[ -n "${!v:-}" ]]; then printf '%s' "${!v}"; return 0; fi
   case "$1" in
     sonarr) echo 8989 ;; radarr) echo 7878 ;; lidarr) echo 8686 ;; prowlarr) echo 9696 ;;
-    qbittorrent) echo 8080 ;; sabnzbd) echo 8085 ;; jellyfin) echo 8096 ;; jellyseerr) echo 5055 ;; navidrome) echo 4533 ;;
+    qbittorrent) echo 8080 ;; sabnzbd) echo 8085 ;; jellyfin) echo 8096 ;; jellyseerr) echo 5055 ;; navidrome) echo 4533 ;; audiobookshelf) echo 13378 ;;
     bazarr) echo 6767 ;;
     *) return 1 ;;
   esac
@@ -884,6 +884,39 @@ _ml_bazarr() {
 
 # Navidrome: the admin account (first start only) and, with Lidarr, its Subsonic connection so new
 # albums show up right after import instead of at the next scheduled scan.
+# Audiobookshelf: its root account (a fresh install gives it to whoever opens it first), and libraries
+# for audiobooks and podcasts. The login goes to credentials.env (ABS_USER, ABS_PASS) like the others.
+_ml_audiobookshelf() {
+  local base st body tok libs
+  base="http://$ML_HOST:$(_ml_port audiobookshelf)"
+  _ml_wait "$base/status" || { warn "Audiobookshelf did not come up"; return 1; }
+  [[ -n "${ABS_USER:-}" ]] || _ml_save ABS_USER root
+  [[ -n "${ABS_PASS:-}" ]] || _ml_save ABS_PASS "$(_ml_genpass)"
+  st="$(_ml_http GET "$base/status" "Accept: application/json")" || return 1
+  body="$(U="$ABS_USER" P="$ABS_PASS" jq -nc '{username: $ENV.U, password: $ENV.P}')"
+  if [[ "$(jq -r '.isInit' <<<"$st")" == false ]]; then
+    _ml_http POST "$base/init" "Accept: application/json" "$(jq -c '{newRoot: .}' <<<"$body")" >/dev/null || return 1
+    ok "Audiobookshelf: root account '$ABS_USER' created"
+  fi
+  tok="$(_ml_http POST "$base/login" "Accept: application/json" "$body" 2>/dev/null | jq -r '.user.accessToken // .user.token // empty')" || tok=""
+  if [[ -z "$tok" ]]; then
+    ML_SKIPPED+=("Audiobookshelf was set up by hand: put its root login in $ML_DIR/credentials.env (ABS_USER, ABS_PASS) so serverforge (and the app) can use it")
+    return 0
+  fi
+  libs="$(_ml_http GET "$base/api/libraries" "Authorization: Bearer $tok")" || return 1
+  local name path kind
+  while read -r name path kind; do
+    jq -e --arg p "$path" '[(.libraries // .)[] | .folders[]?.fullPath] | index($p)' <<<"$libs" >/dev/null && continue
+    _ml_http POST "$base/api/libraries" "Authorization: Bearer $tok" \
+      "$(jq -nc --arg n "$name" --arg p "$path" --arg k "$kind" '{name: $n, folders: [{fullPath: $p}], mediaType: $k}')" >/dev/null || return 1
+    log "Audiobookshelf: library $name ($path) added"
+  done <<'LIBS'
+Audiobooks /audiobooks book
+Podcasts /podcasts podcast
+LIBS
+  return 0
+}
+
 _ml_navidrome() {
   local base body code out
   base="http://$ML_HOST:$(_ml_port navidrome)"
@@ -1031,6 +1064,7 @@ module_medialink() {
   if _ml_has prowlarr && [[ -n "${ML_KEY[prowlarr]:-}" ]]; then _ml_step prowlarr _ml_prowlarr; fi
   _ml_has jellyfin && _ml_step jellyfin _ml_jellyfin
   _ml_has navidrome && _ml_step navidrome _ml_navidrome
+  _ml_has audiobookshelf && _ml_step audiobookshelf _ml_audiobookshelf
   _ml_has bazarr && _ml_step bazarr _ml_bazarr
   for app in sonarr radarr lidarr prowlarr; do
     [[ -n "${ML_KEY[$app]:-}" ]] && _ml_step "$app login" _ml_arr_auth "$app"

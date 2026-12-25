@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 STATE_FILE = sys.argv[1]
 LOCK = threading.Lock()
 PORTS = {"sonarr": 18989, "radarr": 17878, "lidarr": 18686, "prowlarr": 19696,
-         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533, "bazarr": 16767, "tmdb": 13333}
+         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533, "audiobookshelf": 23378, "bazarr": 16767, "tmdb": 13333}
 KEYS = {"sonarr": "sonarrkey", "radarr": "radarrkey", "lidarr": "lidarrkey", "prowlarr": "prowlarrkey"}
 SABKEY = "sabkey123"
 # what the *arr lookups find (the wanted list): two films with the same title, a series, an album
@@ -83,6 +83,7 @@ S = {
     "hostcfg": {a: {"id": 1, "authenticationMethod": "none", "authenticationRequired": "disabledForLocalAddresses", "username": "", "password": ""} for a in ("sonarr", "radarr", "lidarr", "prowlarr")},
     "portainer": {"admin": None, "init_calls": 0, "fail_first": True, "setup_token": "5e7up70k3n"},
     "nd": {"users": [], "creates": 0},
+    "abs": {"root": None, "inits": 0, "libraries": []},
     "seerr": {"requests": [{"id": 1, "status": 2, "type": "movie", "media": {"tmdbId": 1726}, "requestedBy": {"displayName": "maria"}},
                            {"id": 2, "status": 3, "type": "movie", "media": {"tmdbId": 1724}, "requestedBy": {"displayName": "luca"}}]},
     "bz": {"settings": {"general": {"use_sonarr": False, "use_radarr": False}, "sonarr": {"ip": "127.0.0.1", "port": 8989, "apikey": ""},
@@ -453,6 +454,32 @@ class H(BaseHTTPRequestHandler):
                 return self.send(403, {"error": "Cannot create another first admin"})
             nd["users"].append([data["username"], data["password"]]); nd["creates"] += 1
             return self.send(200, {"token": "ndtok", "username": data["username"], "isAdmin": True})
+        return self.send(404, {})
+
+    # ---------------- audiobookshelf
+    def h_audiobookshelf(self, m):
+        a = S["abs"]
+        path = urllib.parse.urlparse(self.path).path
+        raw = self.body()
+        data = json.loads(raw) if raw else {}
+        if path == "/status":
+            return self.send(200, {"app": "audiobookshelf", "isInit": a["root"] is not None})
+        if path == "/init" and m == "POST":
+            if a["root"]:
+                return self.send(500, {"error": "already initialized"})
+            a["root"] = [data["newRoot"]["username"], data["newRoot"]["password"]]; a["inits"] += 1
+            return self.send(200, raw=b"OK")
+        if path == "/login" and m == "POST":
+            if a["root"] == [data.get("username"), data.get("password")]:
+                return self.send(200, {"user": {"username": data["username"], "type": "root", "accessToken": "abstok"}})
+            return self.send(401, raw=b"Invalid username or password")
+        if path == "/api/libraries":
+            if self.headers.get("Authorization") != "Bearer abstok":
+                return self.send(401, {})
+            if m == "POST":
+                a["libraries"].append(data)
+                return self.send(200, data)
+            return self.send(200, {"libraries": a["libraries"]})
         return self.send(404, {})
 
     # ---------------- jellyfin
