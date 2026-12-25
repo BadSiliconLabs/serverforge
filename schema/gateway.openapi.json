@@ -1048,6 +1048,38 @@
      }
     }
    }
+  },
+  "/api/v1/sessions/seerr": {
+   "post": {
+    "summary": "A Jellyseerr (Seerr) session with the same Jellyfin account as /sessions/jellyfin (Seerr makes the account on the first sign-in, allowed to request)",
+    "tags": [
+     "apps"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{cookie: {name: connect.sid, value}}: set it for the Jellyseerr address in the web view"
+     },
+     "409": {
+      "description": "a Jellyfin user with that name exists already, made outside serverforge"
+     },
+     "502": {
+      "description": "Jellyseerr refused"
+     },
+     "401": {
+      "description": "sign in again"
+     }
+    }
+   }
   }
  }
 }

@@ -66,6 +66,11 @@ class H(http.server.BaseHTTPRequestHandler):
             if JF.get(d.get("Username")) == d.get("Pw") and d.get("Username") != "Hand":
                 return self.out(200, {"AccessToken": "tok-" + d["Username"], "ServerId": "srv1", "User": {"Id": "id-" + d["Username"]}})
             return self.out(401, {})
+        if self.path == "/seerr/api/v1/auth/jellyfin":
+            d = json.loads(body)
+            if (d.get("username"), d.get("password")) == ("jfadmin", "jfpw") or (d.get("username") in JF and JF[d["username"]] == d.get("password") and d["username"] != "Hand"):
+                return self.out(200, {"id": 1}, {"Set-Cookie": f"connect.sid=s%3A{d['username']}.sig; Path=/; HttpOnly"})
+            return self.out(401, {})
         if self.path == "/jf/Users/New":
             if 'Token="jftok"' not in (self.headers.get("Authorization") or ""): return self.out(401, {})
             d = json.loads(body); JF[d["Name"]] = d["Password"]
@@ -82,7 +87,7 @@ EOS
 cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
- "plugins_cmd": "$T/fake-sfp", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
+ "plugins_cmd": "$T/fake-sfp", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -182,6 +187,8 @@ r="$(cl POST /api/v1/sessions/jellyfin "$F")"
   && ok "its password: generated, root-only, never logged" || bad "jellyfin users file"
 n="$(grep -c 'POST /jf/Users/New' "$T/fake.log")"; cl POST /api/v1/sessions/jellyfin "$F" >/dev/null
 [[ "$(grep -c 'POST /jf/Users/New' "$T/fake.log")" == "$n" ]] && ok "the next time: the same user, nothing made" || bad "jellyfin user made twice"
+[[ "$(cl POST /api/v1/sessions/seerr "$A" | jq -r '.body.cookie | "\(.name)=\(.value)"')" == "connect.sid=s%3Ajfadmin.sig" && "$(cl POST /api/v1/sessions/seerr "$F" | jq -r .body.cookie.value)" == "s%3Amaria.sig" ]] \
+  && ok "Jellyseerr: a session with the same Jellyfin account (admin: the server's; family: their own)" || bad "seerr session: $(cl POST /api/v1/sessions/seerr "$F")"
 printf 'family password 2\n' | gw user add hand --role family >/dev/null; (cd "$T" && gw device add hand phone --no-qr >/dev/null)
 H="$(cl login "$T/hand-phone.sfkey" 'family password 2' | jq -r .access)"
 [[ "$(cl POST /api/v1/sessions/jellyfin "$H" | jq -r '"\(.code) \(.body.error)"')" == "409 Jellyfin already has a user called hand, made outside serverforge: sign in to Jellyfin itself" ]] \

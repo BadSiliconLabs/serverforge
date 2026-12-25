@@ -35,6 +35,9 @@
   server. Revoke a lost phone with `sf-gateway device revoke USER DEVICE`. Everything is in an audit
   log (`sf-gateway audit`). Listens on 127.0.0.1 only; HTTPS through Caddy (`GATEWAY_DOMAIN`, or
   `gateway.<DNS_DOMAIN>` at home).
+- The app opens Jellyseerr signed in too (`/api/v1/sessions/seerr`): with the same Jellyfin account
+  (the server's admin for admins, their own Jellyfin user for family accounts; Seerr makes the account
+  on the first sign-in, allowed to request).
 - Family accounts open Jellyfin signed in too, as a Jellyfin user of their own (same name, not an
   administrator), made on first use with a generated password kept root-only
   (`/var/lib/serverforge/gateway/jellyfin-users.json`). A Jellyfin user of that name made by hand is

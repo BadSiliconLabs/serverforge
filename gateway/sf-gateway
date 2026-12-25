@@ -82,6 +82,7 @@ def load_config():
     c.setdefault("sso_url", "")
     c.setdefault("sso_host", "")
     c.setdefault("jellyfin_url", "http://127.0.0.1:8096")
+    c.setdefault("seerr_url", "http://127.0.0.1:5055")
     c.setdefault("services", [])
     c.setdefault("plugins_cmd", "/usr/local/sbin/sf-plugins")
     return c
@@ -488,6 +489,8 @@ class Api(BaseHTTPRequestHandler):
             return self.authelia(c, me, devname)
         if p == "/api/v1/sessions/jellyfin" and m == "POST":
             return self.jellyfin(c, me, devname)
+        if p == "/api/v1/sessions/seerr" and m == "POST":
+            return self.seerr(c, me, devname)
         if not admin:
             return self.send(403, {"error": "this needs an admin"})
         # --- admin only
@@ -641,50 +644,83 @@ class Api(BaseHTTPRequestHandler):
         audit(c, me["user"], devname, self.ip(), "session authelia")
         return self.send(200, {"cookie": {"name": "authelia_session", "value": cookie, "domain": host.split(".", 1)[-1]}})
 
-    def jellyfin(self, c, me, devname):
-        """a Jellyfin token: the server's Jellyfin admin for admins; for family accounts a Jellyfin user of
-        their own (same name, not an administrator), made on first use with a password kept root-only"""
+    def jellyfin_login(self, c, me, devname):
+        """(username, password) of this user's Jellyfin account, or (None, reply already sent): the server's
+        Jellyfin admin for admins; for family accounts a user of their own (same name, not an administrator),
+        made on first use with a password kept root-only"""
         cred = env_file(os.path.join(CFG["media_etc"], "credentials.env"))
         if not cred.get("JF_USER"):
-            return self.send(404, {"error": "no Jellyfin on this server"})
-        base = CFG["jellyfin_url"].rstrip("/")
-        hdr = {"Authorization": f'MediaBrowser Client="serverforge app", Device="{devname}", DeviceId="sfgw-{me["device"][:16]}", Version="1"'}
-
-        def login(user, pw):
-            code, data, _ = http_json(base + "/Users/AuthenticateByName", "POST", {"Username": user, "Pw": pw}, hdr)
-            return data if code == 200 and data and data.get("AccessToken") else None
-
+            self.send(404, {"error": "no Jellyfin on this server"})
+            return None, None
         if me["role"] == "admin":
-            data = login(cred["JF_USER"], cred["JF_PASS"])
-        else:
-            with JF_USERS_LOCK:
-                users = jf_users()
-                pw = users.get(me["user"])
-                if not pw:
-                    admin = login(cred["JF_USER"], cred["JF_PASS"])
-                    if not admin:
-                        return self.send(502, {"error": "Jellyfin did not accept the server's admin login"})
-                    ah = {"Authorization": hdr["Authorization"] + f', Token="{admin["AccessToken"]}"'}
-                    code, existing, _ = http_json(base + "/Users", "GET", None, ah)
-                    if code != 200:
-                        return self.send(502, {"error": "Jellyfin did not list its users"})
-                    if any(str(u.get("Name", "")).lower() == me["user"].lower() for u in existing or []):
-                        # never take over an account someone made by hand
-                        return self.send(409, {"error": f"Jellyfin already has a user called {me['user']}, made outside serverforge: sign in to Jellyfin itself"})
-                    pw = secrets.token_urlsafe(18)
-                    code, made, _ = http_json(base + "/Users/New", "POST", {"Name": me["user"], "Password": pw}, ah)
-                    if code not in (200, 204):
-                        return self.send(502, {"error": "Jellyfin did not create the user"})
-                    users[me["user"]] = pw
-                    save_jf_users(users)
-                    audit(c, me["user"], devname, self.ip(), "jellyfin user created")
-            data = login(me["user"], pw)
+            return cred["JF_USER"], cred.get("JF_PASS", "")
+        base = CFG["jellyfin_url"].rstrip("/")
+        with JF_USERS_LOCK:
+            users = jf_users()
+            if users.get(me["user"]):
+                return me["user"], users[me["user"]]
+            admin = jf_auth(cred["JF_USER"], cred.get("JF_PASS", ""), devname, me["device"])
+            if not admin:
+                self.send(502, {"error": "Jellyfin did not accept the server's admin login"})
+                return None, None
+            ah = {"Authorization": jf_hdr(devname, me["device"]) + f', Token="{admin["AccessToken"]}"'}
+            code, existing, _ = http_json(base + "/Users", "GET", None, ah)
+            if code != 200:
+                self.send(502, {"error": "Jellyfin did not list its users"})
+                return None, None
+            if any(str(u.get("Name", "")).lower() == me["user"].lower() for u in existing or []):
+                # never take over an account someone made by hand
+                self.send(409, {"error": f"Jellyfin already has a user called {me['user']}, made outside serverforge: sign in to Jellyfin itself"})
+                return None, None
+            pw = secrets.token_urlsafe(18)
+            code, _, _ = http_json(base + "/Users/New", "POST", {"Name": me["user"], "Password": pw}, ah)
+            if code not in (200, 204):
+                self.send(502, {"error": "Jellyfin did not create the user"})
+                return None, None
+            users[me["user"]] = pw
+            save_jf_users(users)
+            audit(c, me["user"], devname, self.ip(), "jellyfin user created")
+            return me["user"], pw
+
+    def jellyfin(self, c, me, devname):
+        """a Jellyfin token for this user's Jellyfin account (see jellyfin_login)"""
+        user, pw = self.jellyfin_login(c, me, devname)
+        if user is None:
+            return None
+        data = jf_auth(user, pw, devname, me["device"])
         if not data:
             return self.send(502, {"error": "Jellyfin did not accept the sign-in"})
         audit(c, me["user"], devname, self.ip(), "session jellyfin")
         # the server's id too: Jellyfin's web client keeps its sign-in per server id (the app opens it signed in)
         return self.send(200, {"token": data.get("AccessToken"), "user_id": (data.get("User") or {}).get("Id"),
                                "server_id": data.get("ServerId"), "server_name": (data.get("User") or {}).get("ServerName") or CFG["server_name"]})
+
+    def seerr(self, c, me, devname):
+        """a Jellyseerr (Seerr) session: it signs in with the same Jellyfin account (Seerr makes the account
+        on the first sign-in, allowed to request)"""
+        user, pw = self.jellyfin_login(c, me, devname)
+        if user is None:
+            return None
+        code, _, headers = http_json(CFG["seerr_url"].rstrip("/") + "/api/v1/auth/jellyfin", "POST", {"username": user, "password": pw})
+        cookie = ""
+        for h in headers.get_all("Set-Cookie") or [] if headers else []:
+            m_ = re.match(r"(connect\.sid)=([^;]+)", h)
+            if m_:
+                cookie = m_.group(2)
+        if code != 200 or not cookie:
+            return self.send(502, {"error": "Jellyseerr did not accept the sign-in"})
+        audit(c, me["user"], devname, self.ip(), "session seerr")
+        return self.send(200, {"cookie": {"name": "connect.sid", "value": cookie}})
+
+
+def jf_hdr(devname, device):
+    return f'MediaBrowser Client="serverforge app", Device="{devname}", DeviceId="sfgw-{device[:16]}", Version="1"'
+
+
+def jf_auth(user, pw, devname, device):
+    code, data, _ = http_json(CFG["jellyfin_url"].rstrip("/") + "/Users/AuthenticateByName", "POST", {"Username": user, "Pw": pw},
+                              {"Authorization": jf_hdr(devname, device)})
+    return data if code == 200 and data and data.get("AccessToken") else None
 
 
 # the Jellyfin users made for family accounts: {user: password}, root-only next to the database
