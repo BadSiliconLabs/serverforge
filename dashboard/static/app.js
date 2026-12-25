@@ -441,11 +441,40 @@ function setTab(t) {
   if (list) renderChips();
   mRun();
 }
+// a watchlist from elsewhere onto the list (IMDb/Letterboxd CSV, Trakt JSON, one title per line)
+function importPanel() {
+  const p = el("div", "panel import"), ta = el("textarea"), file = el("input"), st = el("select"), go = el("button", "primary", "Import"), res = el("div", "m");
+  ta.rows = 6; ta.placeholder = "Paste a list: one title per line, like Heat (1995), or an IMDb/Letterboxd CSV export";
+  file.type = "file"; file.accept = ".csv,.json,.txt,text/plain,text/csv,application/json";
+  file.addEventListener("change", async () => { const f = file.files[0]; if (!f) return; if (f.size > 2 << 20) { toast("That file is larger than 2 MB", true); return; } ta.value = await f.text(); });
+  [["wanted", "Get them (download)"], ["known", "Just record them"]].forEach(([v, t]) => { const o = el("option", "", t); o.value = v; st.append(o); });
+  go.type = "button";
+  go.addEventListener("click", () => {
+    if (!ta.value.trim()) return;
+    if (st.value === "wanted" && !confirm("Get everything on this list? Each title is downloaded to the server.")) return;
+    act(go, () => mPost("/api/import", { text: ta.value, status: st.value }), (d) => {
+      clear(res);
+      res.append(el("strong", "", d.listed + " added"), document.createTextNode([d.already ? " · " + d.already + " already on the list" : "", d.failed && d.failed.length ? " · " + d.failed.length + " not added" : ""].join("")));
+      (d.failed || []).forEach((f) => res.append(el("div", "bad", f)));
+      go.disabled = false; go.textContent = "Import";
+      return d.listed + " titles added";
+    });
+  });
+  const row = el("div", "toolbar"); row.append(file, st, go);
+  p.append(el("h2", "", "Import a list"), ta, row, res);
+  return p;
+}
 function renderChips() {
   const c = $("m-chips"); clear(c);
   [["", "Everything"], ["upcoming", "Upcoming"], ["wanted", "Wanted"], ["known", "Known"], ["unavailable", "Unavailable"], ["have", "Have it"], ["not found", "Not found"]].forEach(([v, label]) => {
     const b = button(label, "chip", () => { mListFilter = v; renderChips(); mRun(); }); b.setAttribute("aria-pressed", String(mListFilter === v)); c.append(b);
   });
+  const imp = button("Import a list…", "chip", () => {
+    const out = $("m-out"), have = out.querySelector(".import");
+    if (have) { have.remove(); return; }
+    out.prepend(importPanel());
+  });
+  c.append(imp);
 }
 document.querySelectorAll("#v-media [data-tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
 $("m-kind").addEventListener("change", () => { if (mTab === "find") $("m-q").placeholder = "Search " + kindWord(); if ($("m-q").value.trim()) mRun(); });

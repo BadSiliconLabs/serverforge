@@ -348,8 +348,8 @@ def library_stats(url):
 # the media catalog (medialib's API on localhost) through the dashboard: only these routes. Reads
 # and writes need a signed-in user; writes are JSON only (see do_POST).
 ML_GET = re.compile(r"/api/(wanted|titles|lookup|related|franchise|items)")
-ML_POST = re.compile(r"/api/(wanted|titles|titles/\d+|titles/\d+/forget|franchise)")
-ML_FIELDS = {"query", "kind", "year", "artist", "status", "items"}
+ML_POST = re.compile(r"/api/(wanted|titles|titles/\d+|titles/\d+/forget|franchise|import)")
+ML_FIELDS = {"query", "kind", "year", "artist", "status", "items", "text"}
 
 
 def medialib_proxy(stats_url, method, path, query="", body=None):
@@ -1004,7 +1004,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if length < 0 or length > (65536 if ML_POST.fullmatch(path) else 4096):
+        if length < 0 or length > ((2 << 20) if path == "/api/import" else 65536 if ML_POST.fullmatch(path) else 4096):
             self.close_connection = True
             return self.send_bytes(413, b"bad or too large request body", "text/plain")
         body = self.rfile.read(length).decode("utf-8", "replace")

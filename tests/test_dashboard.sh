@@ -69,6 +69,10 @@ expect "wanted: a form post -> 415 (what another site could send)" "$(code -b "$
 r="$(curl -s -b "$JAR" -H 'Content-Type: application/json' -d '{"query":"Dune","year":2021,"kind":"movie","evil":"x"}' "$U/api/wanted")"
 jq -e '.wanted.query == "Dune" and .wanted.year == 2021 and (.wanted | has("evil") | not)' <<<"$r" >/dev/null && ok "wanted: passed on to medialib (only query/kind/year/artist)" || bad "wanted post: $r"
 [[ "$(curl -s -b "$JAR" "$U/api/wanted" | jq 'length')" == 1 ]] && ok "wanted: the list through the dashboard" || bad "wanted list"
+big="$(python3 -c 'print("Heat (1995)\n" * 9000, end="")')"
+r="$(jq -n --arg t "$big" '{text: $t, status: "known", evil: 1}' | curl -s -b "$JAR" -H 'Content-Type: application/json' --data-binary @- "$U/api/import")"
+jq -e --arg t "$big" '.wanted.text == $t and (.wanted.text | length) > 90000 and (.wanted | has("evil") | not)' <<<"$r" >/dev/null && ok "import: a long list passed on to medialib (text and status only)" || bad "import: $(head -c 200 <<<"$r")"
+expect "import: signed out -> 401" "$(code -H 'Content-Type: application/json' -d '{"text":"Heat"}' "$U/api/import")" 401
 p="$(curl -s -b "$JAR" "$U/api/franchise?q=MCU" | jq -r '.items[0].poster')"
 [[ "$p" == "/api/poster?u=https%3A%2F%2Fimage.tmdb.org%2Ft%2Fp%2Fw185%2Fim.jpg" ]] && ok "catalog posters served through the dashboard (the page loads nothing from elsewhere)" || bad "poster rewrite: $p"
 expect "poster: a host not on the list -> 404" "$(code -b "$JAR" "$U/api/poster?u=https%3A%2F%2Fevil.example%2Fx.jpg")" 404

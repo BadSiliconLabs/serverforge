@@ -144,8 +144,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [ ] A tested set of pinned image versions per release (many apps still use :latest; Jellyseerr's image
       went stale silently), checked by the media VM test; `sf-image-updates` proposes the next set.
 - [ ] Lint: flag `run_x ... ||` in tests (bash ignores errexit there; a module dying in a real run passes).
-- [ ] A helper for long-running services (sf-links watch, medialib serve ...): restart them when their
-      script or config changes, everywhere, not module by module.
+- [x] Long-running services restart when their code changes (all of them; a lint check keeps it so).
 - [ ] Dashboard screenshot tests in CI (desktop + phone, light + dark), compared for layout breakage.
 
 ## More for the media stack

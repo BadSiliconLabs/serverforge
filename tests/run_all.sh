@@ -45,6 +45,13 @@ fi
 python3 -m py_compile dashboard/app.py tests/mock_media.py || lint_ok=0
 python3 -c 'import ast,sys; [ast.parse(open(f).read()) for f in sys.argv[1:]]' medialib/medialib mcp/serverforge-mcp schema/check.py media/sf-jellyfin-discovery medialib/catalog.py gateway/sf-gateway plugins/sf-plugins || lint_ok=0
 rm -rf dashboard/__pycache__ tests/__pycache__
+# a module that installs a long-running service must restart it when its code changes (a running daemon
+# keeps the old code in memory: medialib's API did, after 1.9.0)
+for f in modules/*.sh; do
+  if grep -qE '^Restart=(on-failure|always)' "$f" && ! grep -qE 'systemctl restart|svc_restart' "$f"; then
+    echo "    $f: installs a long-running service but never restarts it after an update"; lint_ok=0
+  fi
+done
 if command -v node >/dev/null; then node --check dashboard/static/app.js || lint_ok=0; fi
 if [[ $lint_ok -eq 1 ]]; then record lint ok $((SECONDS - start)); else record lint FAIL $((SECONDS - start)); fi
 

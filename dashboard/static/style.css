@@ -260,3 +260,9 @@ label.row:hover{background:var(--surface-2)}
 .login input{min-height:44px;width:100%}
 .login button{min-height:46px;border-radius:12px;border:0;background:var(--accent);color:var(--accent-ink);font-weight:650;margin-top:6px}
 .login .error{color:var(--bad);font-size:14px;min-height:1em}
+/* importing a list (My list) */
+.import{margin-bottom:14px;display:grid;gap:10px}
+.import textarea{width:100%;font:inherit;font-size:14px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--bg);color:var(--text);resize:vertical}
+.import select{min-height:40px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);color:var(--text);padding:0 10px}
+.import .toolbar input[type=file]{width:auto;min-height:auto}
+.import .bad{color:var(--bad);font-size:13px;margin-top:4px}
