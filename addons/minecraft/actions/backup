@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# a consistent copy: saving paused while the world is copied, then MINECRAFT_BACKUPS_KEEP kept
+cd "$MINECRAFT_DIR"
+running=0; [[ "$(mc_state)" == running ]] && running=1
+if [[ $running -eq 1 ]]; then rcon save-off >/dev/null; rcon save-all flush >/dev/null; sleep 2; fi
+f="backups/world-$(date +%Y%m%d-%H%M%S).tar.gz"
+trap '[[ $running -eq 1 ]] && rcon save-on >/dev/null 2>&1 || true' EXIT
+worlds=(); for w in data/world data/world_nether data/world_the_end; do [[ -d "$w" ]] && worlds+=("$w"); done
+[[ ${#worlds[@]} -gt 0 ]] || { echo "there is no world yet (start the server once)" >&2; exit 1; }
+tar -czf "$f.part" "${worlds[@]}" && mv "$f.part" "$f"
+ls -1t backups/world-*.tar.gz | tail -n +"$((MINECRAFT_BACKUPS_KEEP + 1))" | xargs -r rm -f
+echo "saved $MINECRAFT_DIR/$f ($(du -h "$f" | cut -f1)); keeping the last $MINECRAFT_BACKUPS_KEEP"

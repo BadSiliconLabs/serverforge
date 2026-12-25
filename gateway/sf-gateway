@@ -29,7 +29,9 @@ import re
 import secrets
 import shlex
 import shutil
+import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import threading
@@ -88,6 +90,12 @@ def load_config():
     c.setdefault("services", [])
     c.setdefault("plugins_cmd", "/usr/local/sbin/sf-plugins")
     c.setdefault("docker_cmd", "docker")
+    c.setdefault("ssh_enabled", True)        # GATEWAY_SSH: admins open an SSH session from the app
+    c.setdefault("ssh_port", 22)
+    c.setdefault("ssh_user", "")             # the server's admin account (ADMIN_USER)
+    c.setdefault("ssh_keys_file", "")        # default: that account's ~/.ssh/authorized_keys
+    c.setdefault("ssh_etc", "/etc/ssh")
+    c.setdefault("addon_dirs", ["/opt/serverforge/addons", "/etc/serverforge/addons"])
     return c
 
 
@@ -462,6 +470,170 @@ class Api(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         return self.send(404, {"error": "not found"})
 
+    # --- add-ons: their panels in the app (admins)
+    def addons(self, c, m, p, me, admin, devname):
+        if not admin:
+            return self.send(403, {"error": "admins only"})
+        found, installed = addon_dirs(), addons_installed()
+        if p == "/api/v1/addons" and m == "GET":
+            out = []
+            for name, (d, _shipped) in found.items():
+                try:
+                    man = addon_manifest(name, d)
+                except (OSError, ValueError) as e:
+                    sys.stderr.write(f"sf-gateway: add-on {name}: {e}\n")
+                    continue
+                out.append({k: man[k] for k in ("name", "title", "description", "icon", "color", "version")} | {"installed": name in installed})
+            return self.send(200, out)
+        mm = re.fullmatch(r"/api/v1/addons/([a-z][a-z0-9]{1,23})(?:/actions/([a-z][a-z0-9_-]{0,31}))?", p)
+        if not mm or mm.group(1) not in found:
+            return self.send(404, {"error": "no such add-on"})
+        name, act = mm.group(1), mm.group(2)
+        d, shipped = found[name]
+        man = addon_manifest(name, d)
+        if act is None and m == "GET":
+            out = man | {"installed": name in installed, "status": None}
+            if out["installed"] and man["panel"]["status"]:
+                code, data = addon_run(name, d, shipped, man["panel"]["status"])
+                out["status"] = data if code == 0 and isinstance(data, dict) else {"state": "unknown", "summary": str(data)[:300]}
+            return self.send(200, out)
+        if act is not None and m == "POST":
+            if name not in installed:
+                return self.send(409, {"error": f"{man['title']} is not set up on this server (add {name} to MODULES)"})
+            spec = next((a for a in man["panel"]["actions"] if a["id"] == act), None)
+            if spec is None and act not in (man["panel"]["status"], man["panel"]["logs"]):
+                return self.send(404, {"error": f"{man['title']} has no action {act}"})
+            text = str(self.body().get("input", ""))
+            want = (spec or {}).get("input")
+            if want:
+                pat = str(want.get("pattern", r"^[^\x00-\x1f]{1,200}$")) if isinstance(want, dict) else r"^[^\x00-\x1f]{1,200}$"
+                if len(text) > 1000 or "\n" in text or "\x00" in text or not re.fullmatch(pat, text):
+                    raise ValueError(f"{(want.get('label') if isinstance(want, dict) else None) or 'the input'}: not accepted")
+            elif text:
+                raise ValueError(f"{act} takes no input")
+            code, data = addon_run(name, d, shipped, act, text)
+            if spec is not None:
+                audit(c, me["user"], devname, self.ip(), f"addon {name} {act}", (text[:60] + " " if text else "") + ("ok" if code == 0 else f"failed ({code})"))
+            if code != 0:
+                return self.send(409, {"error": str(data)})
+            return self.send(200, {"ok": True, "output": data})
+        return self.send(405, {"error": "GET the add-on, POST its actions"})
+
+    # --- SSH from the app (admins)
+    def ssh(self, c, m, p, me, admin, devname):
+        if not admin:
+            return self.send(403, {"error": "admins only"})
+        if not CFG["ssh_enabled"] or not (CFG["ssh_user"] or CFG["ssh_keys_file"]):
+            return self.send(404, {"error": "SSH from the app is off on this server (GATEWAY_SSH)"})
+        if p == "/api/v1/ssh" and m == "GET":
+            return self.send(200, {"user": CFG["ssh_user"], "port": CFG["ssh_port"], "host_keys": ssh_host_keys(),
+                                   "key_authorized": ssh_device_has_key(me["device"])})
+        if p == "/api/v1/ssh/key" and m == "POST":
+            # adding a way into the server: the password again, rate-limited like a sign-in
+            if self.limited():
+                return self.send(429, {"error": "too many failed attempts: wait a few minutes"})
+            d = self.body()
+            pub = " ".join(str(d.get("public_key", "")).split()[:2])
+            if not SSH_KEY_RE.fullmatch(pub):
+                raise ValueError("public_key: an ssh-ed25519 key")
+            row = c.execute("SELECT pw FROM users WHERE name = ?", (me["user"],)).fetchone()
+            if not row or not check_pw(str(d.get("password", "")), row["pw"]):
+                self.failed()
+                audit(c, me["user"], devname, self.ip(), "ssh key refused")
+                time.sleep(0.5)
+                return self.send(403, {"error": "the password is not right"})
+            ssh_set_key(me["device"], pub)
+            audit(c, me["user"], devname, self.ip(), "ssh key added", pub[-16:])
+            return self.send(200, {"ok": True})
+        if p == "/api/v1/ssh/key/remove" and m == "POST":
+            ssh_set_key(me["device"], None)
+            audit(c, me["user"], devname, self.ip(), "ssh key removed")
+            return self.send(200, {"ok": True})
+        if p == "/api/v1/ssh/connect" and m == "GET":
+            return self.ssh_relay(c, me, devname)
+        return self.send(404, {"error": "not found"})
+
+    def ssh_relay(self, c, me, devname):
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if (self.headers.get("Upgrade") or "").lower() != "websocket" or not key:
+            raise ValueError("a WebSocket upgrade")
+        try:
+            sock = socket.create_connection(("127.0.0.1", int(CFG["ssh_port"])), timeout=10)
+        except OSError:
+            return self.send(502, {"error": "SSH is not answering on this server"})
+        sock.settimeout(None)
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode())
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        audit(c, me["user"], devname, self.ip(), "ssh opened")
+        lock = threading.Lock()
+        sent = [0, 0]
+
+        def frame(op, data=b""):
+            n = len(data)
+            head = bytes([0x80 | op]) + (bytes([n]) if n < 126 else (bytes([126]) + struct.pack(">H", n) if n < 65536 else bytes([127]) + struct.pack(">Q", n)))
+            with lock:
+                self.wfile.write(head + data)
+                self.wfile.flush()
+
+        def to_app():
+            try:
+                while True:
+                    b = sock.recv(65536)
+                    if not b:
+                        break
+                    sent[1] += len(b)
+                    frame(2, b)
+            except OSError:
+                pass
+            try:
+                frame(8)
+                self.connection.shutdown(socket.SHUT_RD)   # ends the read loop below if the app stays quiet
+            except OSError:
+                pass
+
+        t = threading.Thread(target=to_app, daemon=True)
+        t.start()
+        r = self.rfile.read
+        try:
+            while True:
+                h = r(2)
+                if len(h) < 2:
+                    break
+                op, n = h[0] & 0x0F, h[1] & 0x7F
+                if not h[1] & 0x80:
+                    break   # a client must mask its frames
+                if n == 126:
+                    n = struct.unpack(">H", r(2))[0]
+                elif n == 127:
+                    n = struct.unpack(">Q", r(8))[0]
+                if n > 1 << 20:
+                    break
+                mask = r(4)
+                raw = r(n)
+                data = (int.from_bytes(raw, "big") ^ int.from_bytes((mask * (n // 4 + 1))[:n], "big")).to_bytes(n, "big")
+                if op in (0, 1, 2):
+                    sent[0] += len(data)
+                    sock.sendall(data)
+                elif op == 9:
+                    frame(10, data)
+                elif op == 8:
+                    break
+        except OSError:
+            pass
+        finally:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+            t.join(5)
+            audit(c, me["user"], devname, self.ip(), "ssh closed", f"{sent[0]} bytes up, {sent[1]} down")
+
     # --- everything after login
     def app(self, c, m, p, q, me):
         admin = me["role"] == "admin"
@@ -488,6 +660,10 @@ class Api(BaseHTTPRequestHandler):
             c.commit()
             audit(c, me["user"], devname, self.ip(), "password changed")
             return self.send(200, {"ok": True, "other_devices_signed_out": True})
+        if p.startswith("/api/v1/ssh"):
+            return self.ssh(c, m, p, me, admin, devname)
+        if p == "/api/v1/addons" or p.startswith("/api/v1/addons/"):
+            return self.addons(c, m, p, me, admin, devname)
         if p == "/api/v1/me" and m == "GET":
             devs = [dict(r) for r in c.execute("SELECT name, created, last_seen, revoked FROM devices WHERE user = ? ORDER BY name", (me["user"],))]
             return self.send(200, {"user": me["user"], "role": me["role"], "device": devname, "devices": devs, "server": {"id": server_id(c), "name": CFG["server_name"]}})
@@ -895,6 +1071,181 @@ def save_jf_users(users, service="jellyfin"):
     os.replace(tmp, jf_users_path(service))
 
 
+# ---------------------------------------------------------------- add-ons
+# An add-on is a module that lives in its own folder (addons/<name>/ or /etc/serverforge/addons/<name>/):
+# module.sh sets it up, addon.json describes its panel in the app, actions/<id> are what the panel's
+# buttons run (as root, so only the actions the manifest lists, with input its pattern allows).
+ADDON_RE = re.compile(r"^[a-z][a-z0-9]{1,23}$")
+ACTION_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+def addon_trusted(path, shipped):
+    """Your own add-ons run as root: root's, and not writable by anyone else (the shipped ones come with serverforge)."""
+    if shipped:
+        return not os.path.islink(path)
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return not os.path.islink(path) and st.st_uid == os.geteuid() and not st.st_mode & 0o022
+
+
+def addon_dirs():
+    """name -> (folder, shipped) for every add-on with a module.sh and a valid addon.json; the first one found wins."""
+    out = {}
+    for i, base in enumerate(CFG["addon_dirs"]):
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for n in names:
+            d = os.path.join(base, n)
+            if n in out or not ADDON_RE.fullmatch(n) or not all(os.path.isfile(os.path.join(d, f)) for f in ("module.sh", "addon.json")):
+                continue
+            if addon_trusted(d, i == 0) and addon_trusted(os.path.join(d, "addon.json"), i == 0):
+                out[n] = (d, i == 0)
+    return out
+
+
+def addon_manifest(name, d):
+    with open(os.path.join(d, "addon.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    if not isinstance(m, dict) or m.get("name") != name:
+        raise ValueError(f"{name}: addon.json must name it")
+    panel = m.get("panel") if isinstance(m.get("panel"), dict) else {}
+    acts = [a for a in panel.get("actions", []) if isinstance(a, dict) and ACTION_RE.fullmatch(str(a.get("id", "")))]
+    return {"name": name, "title": str(m.get("title") or name), "description": str(m.get("description", "")),
+            "icon": str(m.get("icon", "extension")), "color": str(m.get("color", "")), "version": str(m.get("version", "")),
+            "panel": {"status": panel.get("status") if ACTION_RE.fullmatch(str(panel.get("status", ""))) else None,
+                      "logs": panel.get("logs") if ACTION_RE.fullmatch(str(panel.get("logs", ""))) else None,
+                      "actions": acts}}
+
+
+def addons_installed():
+    """The add-ons this server runs: named in MODULES of its config."""
+    try:
+        mods = env_file(CFG["config_path"]).get("MODULES", "")
+    except OSError:
+        mods = ""
+    return {x.strip() for x in mods.split(",") if x.strip()}
+
+
+def addon_run(name, d, shipped, action_id, text=""):
+    """Runs actions/<id> of the add-on; returns (exit code, output). Output is JSON when it parses."""
+    script = os.path.join(d, "actions", action_id)
+    if not os.path.isfile(script) or not os.access(script, os.X_OK) or not addon_trusted(script, shipped):
+        raise ValueError(f"{name} has no action {action_id}")
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "SF_ADDON": name,
+           "SF_INPUT": text, "SF_CONFIG": CFG["config_path"] or "", "FORGE_DIR": CFG["forge_dir"]}
+    try:
+        r = subprocess.run([script], cwd=d, env=env, input="", capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return 124, "it took longer than 5 minutes and was stopped"
+    out = (r.stdout or "")[-262144:]
+    if r.returncode != 0:
+        lines = [x for x in ((r.stderr or "") + "\n" + out).splitlines() if x.strip()]
+        return r.returncode, lines[-1] if lines else f"failed (exit {r.returncode})"
+    try:
+        return 0, json.loads(out)
+    except ValueError:
+        return 0, out
+
+
+# ---------------------------------------------------------------- SSH from the app
+# The app is a real SSH client: the gateway only carries its bytes to sshd on this machine (a
+# WebSocket for admins), so sshd's own rules (keys, AllowUsers, 2FA) still decide who gets in. Each
+# device brings its own key; it is accepted only from 127.0.0.1, that is through the gateway.
+SSH_KEY_RE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]{68}$")
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def ssh_keys_path():
+    if CFG["ssh_keys_file"]:
+        return CFG["ssh_keys_file"]
+    import pwd
+    return os.path.join(pwd.getpwnam(CFG["ssh_user"]).pw_dir, ".ssh", "authorized_keys")
+
+
+def ssh_tag(device_id):
+    return f"serverforge-app:{device_id}"
+
+
+def ssh_lines():
+    path = ssh_keys_path()
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return path, []
+    with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+        return path, f.read().splitlines()
+
+
+def ssh_set_key(device_id, pub):
+    """The device's line in authorized_keys: replaced, added (pub) or removed (None). Everything else stays."""
+    path, lines = ssh_lines()
+    tag = ssh_tag(device_id)
+    keep = [line for line in lines if not line.rstrip().endswith(" " + tag)]
+    if pub:
+        keep.append(f'from="127.0.0.1,::1",no-agent-forwarding,no-X11-forwarding,no-port-forwarding {pub} {tag}')
+    if keep == lines:
+        return
+    d = os.path.dirname(path)
+    if CFG["ssh_keys_file"]:
+        uid = gid = -1
+    else:
+        import pwd
+        pw = pwd.getpwnam(CFG["ssh_user"])
+        uid, gid = pw.pw_uid, pw.pw_gid
+        if not os.path.isdir(d):
+            os.mkdir(d, 0o700)
+            os.chown(d, uid, gid)
+    if os.path.islink(d):
+        raise ValueError(f"{d} is a symbolic link: not touching it")
+    tmp = os.path.join(d, f".authorized_keys.sf-{os.getpid()}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("".join(line + "\n" for line in keep))
+    if uid != -1:
+        os.chown(tmp, uid, gid)
+    os.replace(tmp, path)
+
+
+def ssh_device_has_key(device_id):
+    try:
+        return any(line.rstrip().endswith(" " + ssh_tag(device_id)) for line in ssh_lines()[1])
+    except (OSError, KeyError):
+        return False
+
+
+def ssh_host_keys():
+    out = []
+    try:
+        names = sorted(os.listdir(CFG["ssh_etc"]))
+    except OSError:
+        names = []
+    for n in names:
+        if not re.fullmatch(r"ssh_host_\w+_key\.pub", n):
+            continue
+        try:
+            kind, blob = open(os.path.join(CFG["ssh_etc"], n), encoding="ascii").read().split()[:2]
+            fp = base64.b64encode(hashlib.sha256(base64.b64decode(blob)).digest()).decode().rstrip("=")
+            out.append({"type": kind, "sha256": "SHA256:" + fp})
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def ssh_forget_devices(c, where, args):
+    """Revoked devices lose their SSH key too (best effort: SSH from the app may be off)."""
+    if not CFG["ssh_user"] and not CFG["ssh_keys_file"]:
+        return
+    for (dev_id,) in c.execute("SELECT id FROM devices WHERE " + where, args).fetchall():
+        try:
+            ssh_set_key(dev_id, None)
+        except (OSError, KeyError, ValueError) as e:
+            sys.stderr.write(f"sf-gateway: could not remove the SSH key of {dev_id}: {e}\n")
+
+
 # ---------------------------------------------------------------- commands
 
 def ask_password():
@@ -935,6 +1286,7 @@ def cmd_user(args):
         print(f"password of {name} changed (every device signs in again)")
     elif args[0] == "remove":
         c.execute("DELETE FROM users WHERE name = ?", (name,))
+        ssh_forget_devices(c, "user = ? AND revoked IS NULL", (name,))
         c.execute("UPDATE devices SET revoked = ? WHERE user = ? AND revoked IS NULL", (time.time(), name))
         c.execute("DELETE FROM tokens WHERE user = ?", (name,))
         c.commit()
@@ -982,6 +1334,7 @@ def cmd_device(args):
         if "--no-qr" not in args and subprocess.run(["which", "qrencode"], capture_output=True).returncode == 0:
             subprocess.run(["qrencode", "-t", "ANSIUTF8", json.dumps(keyfile, separators=(",", ":"))])
     elif args[0] == "revoke":
+        ssh_forget_devices(c, "user = ? AND name = ? AND revoked IS NULL", (user, name))
         n = c.execute("UPDATE devices SET revoked = ? WHERE user = ? AND name = ? AND revoked IS NULL", (time.time(), user, name)).rowcount
         c.execute("DELETE FROM tokens WHERE device IN (SELECT id FROM devices WHERE user = ? AND name = ?)", (user, name))
         c.commit()

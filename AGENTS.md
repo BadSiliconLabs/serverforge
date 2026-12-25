@@ -70,6 +70,7 @@ modules, once, within 30 minutes). With the media catalog (medialib) installed i
 `media_know`, `media_set_status` and `media_import`: requesting downloads uses the user's bandwidth and disk, so name the
 exact titles (and that they go to Jellyseerr/Radarr/Sonarr/Lidarr) and wait for their yes. Run it on the server as root, e.g. over SSH:
 `claude mcp add serverforge -- ssh -T admin@myserver sudo /opt/serverforge/mcp/serverforge-mcp`.
+With add-ons it has no extra tools yet: their panels are in the app (gateway `/api/v1/addons`).
 With the plugins module it has `plugins_list`, `plugins_inspect`, `plugins_preview` (returns an
 `approval_token`) and `plugins_change` (needs that token: the same change, once, within 30 minutes): name each
 plugin and where it comes from to the user, and wait for their yes (a plugin is code that runs on the server).
@@ -130,6 +131,8 @@ Name these to the user before the real run, and go ahead only on their explicit 
 | sets `AUTO_REBOOT="yes"`, or the report says `reboot_required` | The machine goes down | Ask before rebooting. Never reboot on your own. |
 | first runs the baseline on a machine the user already uses | `anvil` renames the OS to "Anvil ..." and gives the admin zsh as login shell; `updates` upgrades every package | Say so; `ANVIL_OS_NAME="no"` / `ANVIL_ZSH_DEFAULT_SHELL="no"` / leaving `updates` out are the user's call. |
 | would remove or overwrite data, users or settings the user did not mention | | Stop and ask. |
+| turns on an add-on (`addons/<name>/`, `/etc/serverforge/addons/<name>/` in `MODULES`), or adds one to `/etc/serverforge/addons` | An add-on's module and actions run as root | Name it and where it comes from; for one the user did not write, show them its module.sh and actions. Add or enable only on the user's yes. |
+| enables `minecraft` | Mojang's EULA, and a game server on the LAN (or the internet, with a router forward) | The user reads and accepts the EULA themselves; only then set `MINECRAFT_EULA="yes"`. Confirm `MINECRAFT_BIND` and the whitelist. |
 | installs plugins (`NAVIDROME_PLUGINS`, `QBIT_SEARCH_PLUGINS`, `JELLYFIN_PLUGIN_REPOS`, `/etc/serverforge/plugins/*/plugins.list`, `sf-plugins install`) | A plugin is code from outside that runs on the server, with the service's access | Name each plugin and where it comes from; for Navidrome show `sf-plugins inspect` (author, permissions, SHA-256). Install only on the user's yes. |
 | uses `--rebuild REPO` | It writes the old server's settings, keys and app data onto this machine | Only on a machine the user says is the replacement. The user puts the restic password in a root-only file (`RESTIC_PASSWORD_FILE`); never ask for it in the chat. Then check disks/addresses in the restored config with the user, dry run, and their go. |
 | uses `--remove MODULE` | It stops that module's services and containers and deletes the files it wrote (backed up; data and secrets stay) | Dry run first (`--remove MODULE -n --json`), show the user the list, and run it with `-y` only on their go. Then take the module out of `MODULES`. |
@@ -183,6 +186,8 @@ asking.
 - Bash, `set -Eeuo pipefail`. Each module is `modules/<name>.sh` with `module_<name>()`; line 2 of the
   file is its one-line description. Register it in `ALL_MODULES` in `setup.sh` (the order there is the
   run order). Optional `steps_<name>()` in `lib/steps.sh` records manual steps.
+- An add-on (a module in a folder of its own, with a panel in the app) goes in `addons/<name>/`: see
+  `addons/README.md`. It is found on its own; do not add it to `ALL_MODULES`.
 - Use the helpers in `lib/common.sh`: `run` (respects the dry run), `write_file` / `write_file_checked`
   (idempotent, backs up, validates), `pkg_install`, `cfg VAR default`, `ensure_line`, `svc_*`.
   Every change to the system goes through them, so `-n` stays truthful and `--json` can list it.

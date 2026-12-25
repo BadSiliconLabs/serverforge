@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+[[ "$(mc_state)" != stopped ]] || { echo "already stopped"; exit 0; }
+rcon say "The server is stopping now." >/dev/null 2>&1 || true
+"$DOCKER" compose -f "$MINECRAFT_COMPOSE" stop >/dev/null 2>&1
+echo "stopped (the world was saved)"

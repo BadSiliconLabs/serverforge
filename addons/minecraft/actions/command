@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+need_running
+out="$(rcon "$SF_INPUT")"
+echo "${out:-done (no answer)}"

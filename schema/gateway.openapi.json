@@ -603,7 +603,7 @@
   },
   "/api/v1/config": {
    "get": {
-    "summary": "The settings in config.env (secrets shown as •••) (admin accounts only)",
+    "summary": "The settings in config.env (secrets shown as \u2022\u2022\u2022) (admin accounts only)",
     "tags": [
      "server"
     ],
@@ -1270,6 +1270,175 @@
      },
      "401": {
       "description": "sign in again"
+     }
+    }
+   }
+  },
+  "/api/v1/ssh": {
+   "get": {
+    "summary": "SSH from the app: the server's admin account, its SSH port, the host key fingerprints to check, and whether this device's key is authorized (admin accounts only)",
+    "tags": [
+     "ssh"
+    ],
+    "responses": {
+     "200": {
+      "description": "{user, port, host_keys: [{type, sha256}], key_authorized}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     },
+     "404": {
+      "description": "SSH from the app is off (GATEWAY_SSH)"
+     }
+    }
+   }
+  },
+  "/api/v1/ssh/key": {
+   "post": {
+    "summary": "Authorize this device's SSH key ({public_key: 'ssh-ed25519 ...', password}): one line per device in the admin's authorized_keys, accepted only from 127.0.0.1 (through the gateway), removed when the device is revoked",
+    "tags": [
+     "ssh"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "400": {
+      "description": "not an ssh-ed25519 key"
+     },
+     "429": {
+      "description": "too many failed attempts"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account, or the password is not right"
+     },
+     "404": {
+      "description": "SSH from the app is off (GATEWAY_SSH)"
+     }
+    }
+   }
+  },
+  "/api/v1/ssh/key/remove": {
+   "post": {
+    "summary": "Remove this device's SSH key",
+    "tags": [
+     "ssh"
+    ],
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     },
+     "404": {
+      "description": "SSH from the app is off (GATEWAY_SSH)"
+     }
+    }
+   }
+  },
+  "/api/v1/ssh/connect": {
+   "get": {
+    "summary": "A WebSocket (Upgrade: websocket, the token in Authorization) carrying an SSH connection to sshd on this server, binary frames both ways: the app is the SSH client, sshd checks the login. Opened and closed sessions are audited",
+    "tags": [
+     "ssh"
+    ],
+    "responses": {
+     "101": {
+      "description": "switching to the WebSocket"
+     },
+     "400": {
+      "description": "not a WebSocket upgrade"
+     },
+     "502": {
+      "description": "sshd is not answering"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     },
+     "404": {
+      "description": "SSH from the app is off (GATEWAY_SSH)"
+     }
+    }
+   }
+  },
+  "/api/v1/addons": {
+   "get": {
+    "summary": "The add-ons on this server (addons/<name>/ shipped, /etc/serverforge/addons/<name>/ your own, root-only), with whether it runs them (in MODULES) (admin accounts only)",
+    "tags": [
+     "addons"
+    ],
+    "responses": {
+     "200": {
+      "description": "[{name, title, description, icon, color, version, installed}]"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/addons/{name}": {
+   "get": {
+    "summary": "An add-on's panel (from its addon.json: status and logs actions, the actions with their label, icon, when, input {label, pattern} and confirm) and, when it runs, its status ({state, summary, facts: [{label, value}]})",
+    "tags": [
+     "addons"
+    ],
+    "responses": {
+     "200": {
+      "description": "the manifest, installed, status"
+     },
+     "404": {
+      "description": "no such add-on"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
+     }
+    }
+   }
+  },
+  "/api/v1/addons/{name}/actions/{action}": {
+   "post": {
+    "summary": "Run one of the add-on's listed actions ({input} when it takes one, checked against its pattern): actions/<id> runs as root, up to 5 minutes; audited",
+    "tags": [
+     "addons"
+    ],
+    "responses": {
+     "200": {
+      "description": "{ok, output}: JSON when the action prints JSON, else its text"
+     },
+     "400": {
+      "description": "input not accepted"
+     },
+     "404": {
+      "description": "no such add-on or action"
+     },
+     "409": {
+      "description": "the add-on is not set up, or the action failed: {error}"
+     },
+     "401": {
+      "description": "sign in again"
+     },
+     "403": {
+      "description": "a family account"
      }
     }
    }

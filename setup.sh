@@ -17,6 +17,47 @@ export FORGE_DIR
 # backup last (other modules register their data with it).
 ALL_MODULES=(base user ssh ssh2fa firewall links fail2ban crowdsec updates sysctl anvil notify ddns raid pool ups gpu docker dockerui vpn nas caddy medialib media medialink iptv cloud photos apps dashboard sso dns plugins gateway cftunnel backup)
 
+# ---------- add-ons: modules that live outside modules/ ----------
+# addons/<name>/ here (shipped with serverforge) and /etc/serverforge/addons/<name>/ (your own): each has
+# module.sh (module_<name>, like any module), addon.json (its panel in the app) and actions/ (what the
+# panel's buttons run, through the gateway). They run after the built-in modules and before backup.
+ADDON_DIRS=("$FORGE_DIR/addons" "${SF_ADDONS_DIR:-/etc/serverforge/addons}")
+declare -A MODULE_FILE=()
+# addon_trusted DIR : your own add-ons run as root, so they must be root's and not writable by anyone else
+addon_trusted() {
+  local p o
+  for p in "$1" "$1/module.sh"; do
+    [[ -e "$p" && ! -L "$p" ]] || return 1
+    o="$(stat -c %u "$p")"
+    [[ "$o" == 0 || "$o" == "$(id -u)" ]] || return 1
+    (( (8#$(stat -c %a "$p") & 8#022) == 0 )) || return 1
+  done
+}
+load_addons() {
+  local d a name known=" ${ALL_MODULES[*]} " added=()
+  for d in "${ADDON_DIRS[@]}"; do
+    [[ -d "$d" ]] || continue
+    for a in "$d"/*/; do
+      a="${a%/}"; name="${a##*/}"
+      [[ -f "$a/module.sh" ]] || continue
+      if [[ ! "$name" =~ ^[a-z][a-z0-9]{1,23}$ ]]; then warn "add-on $a skipped: its name must be 2-24 lower-case letters and digits"; continue; fi
+      if [[ "$known" == *" $name "* ]]; then warn "add-on $a skipped: there is already a module called $name"; continue; fi
+      if [[ "$d" != "$FORGE_DIR/addons" ]] && ! addon_trusted "$a"; then
+        warn "add-on $a skipped: it runs as root, so it must belong to root and not be writable by others"; continue
+      fi
+      MODULE_FILE[$name]="$a/module.sh"; known+="$name "; added+=("$name")
+    done
+  done
+  if ((${#added[@]})); then
+    [[ "${ALL_MODULES[-1]}" == backup ]] || die "internal: backup must be the last module"
+    ALL_MODULES=("${ALL_MODULES[@]:0:${#ALL_MODULES[@]}-1}" "${added[@]}" backup)
+  fi
+}
+# module_file NAME : the file that defines module_NAME
+module_file() { printf '%s' "${MODULE_FILE[$1]:-$FORGE_DIR/modules/$1.sh}"; }
+is_addon() { [[ -n "${MODULE_FILE[$1]:-}" ]]; }
+load_addons
+
 # collect_steps MODULE... : print the recorded manual steps of those modules
 collect_steps() {
   local m f
@@ -31,7 +72,7 @@ collect_steps() {
 list_modules() {
   local m desc
   for m in "${ALL_MODULES[@]}"; do
-    desc="$(sed -n '2s/^# *[a-z0-9]*: *//p' "$FORGE_DIR/modules/$m.sh")"
+    desc="$(sed -n '2s/^# *[a-z0-9]*: *//p' "$(module_file "$m")")"
     printf '  %-10s %s\n' "$m" "$desc"
   done
 }
@@ -50,7 +91,7 @@ run_module() {
     # shellcheck disable=SC2154  # rc is assigned inside the trap string itself
     trap 'rc=$?; warn "failed (exit $rc) at ${BASH_SOURCE[0]##*/}:$LINENO: $BASH_COMMAND"' ERR
     # shellcheck disable=SC1090
-    . "$FORGE_DIR/modules/$m.sh"
+    . "$(module_file "$m")"
     "module_${m}"
     trap - ERR
     if [[ "$DRY_RUN" != "1" ]] && declare -F "steps_${m}" >/dev/null; then
@@ -105,7 +146,7 @@ json_steps() {
 json_modules() {
   local m f desc out="" settings key def seen
   for m in "${ALL_MODULES[@]}"; do
-    f="$FORGE_DIR/modules/$m.sh"
+    f="$(module_file "$m")"
     desc="$(sed -n '2s/^# *[a-z0-9]*: *//p' "$f")"
     settings="" seen=" "
     while read -r key def; do
@@ -295,8 +336,9 @@ if [[ -n "$REMOVE_MOD" ]]; then
   # only modules whose whole footprint is known: their recorded files, plus a remove_<module> hook in the
   # module where something else needs undoing. The rest reach into package configs (Samba, Caddy, SSH),
   # the network or the other modules.
-  case "$m" in
-    media|medialink|medialib|iptv|cloud|photos|apps|dashboard|dns|sso|dockerui|ddns|notify|backup|crowdsec|cftunnel|gateway|plugins) ;;
+  is_addon "$m" && m_kind=addon || m_kind="$m"   # an add-on's footprint: its recorded files and its remove_<name>
+  case "$m_kind" in
+    addon|media|medialink|medialib|iptv|cloud|photos|apps|dashboard|dns|sso|dockerui|ddns|notify|backup|crowdsec|cftunnel|gateway|plugins) ;;
     base|user|ssh|ssh2fa|firewall|links|raid|pool)
       die "$m cannot be removed with --remove: it would leave the machine unreachable or touch disks. Change its settings in the config instead." ;;
     *) die "$m cannot be removed with --remove yet: it changes package or system settings that serverforge does not record. Turn it off in the config, or undo it by hand." ;;
@@ -332,7 +374,7 @@ if [[ -n "$REMOVE_MOD" ]]; then
   CURRENT_MODULE="$m"
   # the module's own undo for what is not in its files (firewall rules, package services)
   # shellcheck disable=SC1090
-  . "$FORGE_DIR/modules/$m.sh"
+  . "$(module_file "$m")"
   if declare -F "remove_$m" >/dev/null; then "remove_$m" || warn "remove_$m reported a problem (see above)"; fi
   # timers and path units first, so nothing starts again what is being stopped
   for u in $(printf '%s\n' "${units[@]}" | awk -F. '{ print ($NF == "service" ? 1 : 0) "\t" $0 }' | sort | cut -f2); do run systemctl disable --now "$u" || true; done
@@ -456,7 +498,7 @@ for m in "${WANTED[@]}"; do
   found=0
   for a in "${ALL_MODULES[@]}"; do [[ "$a" == "$m" ]] && found=1; done
   [[ $found -eq 1 ]] || die "unknown module: $m (see --list)"
-  [[ -r "$FORGE_DIR/modules/$m.sh" ]] || die "module file missing: modules/$m.sh"
+  [[ -r "$(module_file "$m")" ]] || die "module file missing: $(module_file "$m")"
 done
 REQUESTED=()
 for a in "${ALL_MODULES[@]}"; do

@@ -11,6 +11,9 @@
 #                          authority's fingerprint written into each keyfile so the app trusts exactly this server
 #   GATEWAY_URL=""         or say where the app finds it (e.g. a Cloudflare Tunnel or Tailscale name)
 #   GATEWAY_PORT="8890"    on 127.0.0.1 only: HTTPS comes from Caddy
+#   GATEWAY_SSH="yes"      admins open an SSH terminal in the app: the gateway carries it to sshd here, sshd
+#                          still checks the login; each device's key (added from the app, with the password)
+#                          is accepted only through the gateway (from="127.0.0.1") and goes when it is revoked
 # The gateway runs setup.sh for approved changes, so it runs as root; it listens on 127.0.0.1 only.
 # GATEWAY_ROOT (tests) prefixes what it writes; GATEWAY_PY the python that runs sf-gateway.
 
@@ -20,6 +23,8 @@ module_gateway() {
   cfg GATEWAY_DOMAIN ""
   cfg GATEWAY_URL ""
   cfg GATEWAY_PORT "8890"
+  cfg GATEWAY_SSH "yes"
+  [[ "$GATEWAY_SSH" =~ ^(yes|no)$ ]] || die "GATEWAY_SSH must be yes or no"
   local R="${GATEWAY_ROOT:-}" etc py="${GATEWAY_PY:-python3}" u role d
   etc="$R/etc/serverforge/gateway"
   [[ "$GATEWAY_PORT" =~ ^[0-9]+$ ]] || die "GATEWAY_PORT must be a port number"
@@ -72,9 +77,12 @@ module_gateway() {
   write_file "$etc/gateway.json" 0600 < <(jq -n --argjson port "$GATEWAY_PORT" --arg db "$R/var/lib/serverforge/gateway/gateway.db" --arg url "$url" \
     --arg name "$(hostname 2>/dev/null || echo server)" --arg ca "$ca" --arg caf "$([[ -n "$ca" ]] && echo "$root_crt")" --arg forge "$FORGE_DIR" --arg cfg "$cfgpath" \
     --arg ml "http://127.0.0.1:${MEDIALIB_PORT:-8787}" --arg sso "$sso_url" --arg ssoh "$sso_host" --argjson svc "$services" \
+    --argjson ssh "$([[ "$GATEWAY_SSH" == yes ]] && echo true || echo false)" --argjson sshport "${SSH_PORT:-22}" --arg sshuser "${ADMIN_USER:-}" \
     '{port: $port, db: $db, server_url: $url, server_name: $name, ca_sha256: $ca, ca_file: $caf, forge_dir: $forge, config_path: $cfg,
       medialib_url: $ml, sso_url: $sso, sso_host: $ssoh, sso_passwords: "/etc/serverforge/sso/passwords.env",
-      media_etc: "/etc/serverforge/media", jellyfin_url: "http://127.0.0.1:8096", services: $svc}')
+      media_etc: "/etc/serverforge/media", jellyfin_url: "http://127.0.0.1:8096", services: $svc,
+      ssh_enabled: $ssh, ssh_port: $sshport, ssh_user: $sshuser,
+      addon_dirs: [($forge + "/addons"), "/etc/serverforge/addons"]}')
   local changed=$FILE_CHANGED
   write_file "$R/usr/local/sbin/sf-gateway" 0755 <"$FORGE_DIR/gateway/sf-gateway"
   [[ "$FILE_CHANGED" -eq 1 ]] && changed=1

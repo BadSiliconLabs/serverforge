@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# minecraft: a Minecraft Java server in a container (vanilla, Paper, Fabric, Forge...), its world backed up, managed from the app.
+# shellcheck shell=bash
+#
+# An add-on: this folder holds the module (this file), its panel in the app (addon.json) and what the
+# panel's buttons run (actions/, through the gateway). Turn it on by adding "minecraft" to MODULES.
+#
+#   MINECRAFT_EULA=""            "yes" once you have read and accept Mojang's EULA (https://aka.ms/MinecraftEULA)
+#   MINECRAFT_TYPE="VANILLA"     VANILLA, PAPER, PURPUR, FABRIC, QUILT, FORGE, NEOFORGE or SPIGOT
+#   MINECRAFT_VERSION="LATEST"   a game version (1.21.4) or LATEST
+#   MINECRAFT_MEMORY="2G"        the Java heap
+#   MINECRAFT_BIND="lan"         where players connect: lan (your network) or 127.0.0.1. For friends over the
+#                                internet, forward MINECRAFT_PORT on your router to this server
+#   MINECRAFT_PORT="25565"
+#   MINECRAFT_MOTD, MINECRAFT_MAX_PLAYERS, MINECRAFT_DIFFICULTY, MINECRAFT_MODE, MINECRAFT_ONLINE_MODE
+#   MINECRAFT_WHITELIST="alice,bob"   only these players (empty: anyone with the address); MINECRAFT_OPS: operators
+#   MINECRAFT_DIR="/srv/minecraft"    data/ (the world, mods, settings) and backups/ (MINECRAFT_BACKUPS_KEEP of them)
+# The world goes into the server's backups too (backup module). MINECRAFT_ROOT / MINECRAFT_DOCKER (tests).
+
+module_minecraft() {
+  cfg MINECRAFT_EULA ""
+  cfg MINECRAFT_TYPE "VANILLA"
+  cfg MINECRAFT_VERSION "LATEST"
+  cfg MINECRAFT_MEMORY "2G"
+  cfg MINECRAFT_BIND "lan"
+  cfg MINECRAFT_PORT "25565"
+  cfg MINECRAFT_MOTD "A serverforge Minecraft server"
+  cfg MINECRAFT_MAX_PLAYERS "10"
+  cfg MINECRAFT_DIFFICULTY "normal"
+  cfg MINECRAFT_MODE "survival"
+  cfg MINECRAFT_ONLINE_MODE "yes"
+  cfg MINECRAFT_WHITELIST ""
+  cfg MINECRAFT_OPS ""
+  cfg MINECRAFT_DIR "/srv/minecraft"
+  cfg MINECRAFT_BACKUPS_KEEP "7"
+  cfg MINECRAFT_IMAGE "itzg/minecraft-server:2026.12.1"
+  local R="${MINECRAFT_ROOT:-}" docker="${MINECRAFT_DOCKER:-docker}" etc
+
+  # ---- checks first: nothing changes unless the whole config makes sense
+  [[ "$MINECRAFT_EULA" == yes ]] || die "MINECRAFT_EULA: Minecraft servers need Mojang's EULA accepted (https://aka.ms/MinecraftEULA). Read it, then set MINECRAFT_EULA=\"yes\""
+  [[ "$MINECRAFT_TYPE" =~ ^(VANILLA|PAPER|PURPUR|FABRIC|QUILT|FORGE|NEOFORGE|SPIGOT)$ ]] || die "MINECRAFT_TYPE: VANILLA, PAPER, PURPUR, FABRIC, QUILT, FORGE, NEOFORGE or SPIGOT (got '$MINECRAFT_TYPE')"
+  [[ "$MINECRAFT_VERSION" =~ ^(LATEST|SNAPSHOT|[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]] || die "MINECRAFT_VERSION: LATEST, SNAPSHOT or a version like 1.21.4 (got '$MINECRAFT_VERSION')"
+  [[ "$MINECRAFT_MEMORY" =~ ^[0-9]+[MG]$ ]] || die "MINECRAFT_MEMORY: like 2G or 1536M (got '$MINECRAFT_MEMORY')"
+  [[ "$MINECRAFT_PORT" =~ ^[0-9]+$ && "$MINECRAFT_PORT" -ge 1024 && "$MINECRAFT_PORT" -le 65535 ]] || die "MINECRAFT_PORT: 1024-65535 (got '$MINECRAFT_PORT')"
+  local motd_re='^[][A-Za-z0-9 .,:!?()&+_/-]{0,80}$'
+  [[ "$MINECRAFT_MOTD" =~ $motd_re ]] || die "MINECRAFT_MOTD: up to 80 letters, digits, spaces and simple punctuation (no quotes)"
+  [[ "$MINECRAFT_MAX_PLAYERS" =~ ^[0-9]{1,3}$ && "$MINECRAFT_MAX_PLAYERS" -ge 1 ]] || die "MINECRAFT_MAX_PLAYERS: a number from 1"
+  [[ "$MINECRAFT_DIFFICULTY" =~ ^(peaceful|easy|normal|hard)$ ]] || die "MINECRAFT_DIFFICULTY: peaceful, easy, normal or hard"
+  [[ "$MINECRAFT_MODE" =~ ^(survival|creative|adventure|spectator)$ ]] || die "MINECRAFT_MODE: survival, creative, adventure or spectator"
+  [[ "$MINECRAFT_ONLINE_MODE" =~ ^(yes|no)$ ]] || die "MINECRAFT_ONLINE_MODE: yes (players must own the game) or no"
+  local who
+  for who in ${MINECRAFT_WHITELIST//,/ } ${MINECRAFT_OPS//,/ }; do
+    [[ "$who" =~ ^[A-Za-z0-9_]{3,16}$ ]] || die "MINECRAFT_WHITELIST / MINECRAFT_OPS: '$who' is not a Minecraft player name"
+  done
+  [[ "$MINECRAFT_DIR" == /* && "$MINECRAFT_DIR" =~ ^[A-Za-z0-9/._-]+$ ]] || die "MINECRAFT_DIR: an absolute path without spaces or quotes"
+  [[ "$MINECRAFT_BACKUPS_KEEP" =~ ^[0-9]{1,3}$ && "$MINECRAFT_BACKUPS_KEEP" -ge 1 ]] || die "MINECRAFT_BACKUPS_KEEP: a number from 1"
+  [[ "$MINECRAFT_IMAGE" =~ ^[a-z0-9][a-z0-9._/:@-]*$ ]] || die "MINECRAFT_IMAGE: not an image name"
+  local bind
+  bind="$(publish_ip "$MINECRAFT_BIND")"
+  have "$docker" || [[ "$DRY_RUN" == 1 ]] || die "Docker is needed: add docker to MODULES"
+
+  # ---- folders, and what the app's actions need to know
+  local dir="$R$MINECRAFT_DIR" uid="${MEDIA_PUID:-1000}" gid="${MEDIA_PGID:-1000}"
+  etc="$R/etc/serverforge/minecraft"
+  run install -d -m 0755 "$dir"
+  run install -d -m 0750 -o "$uid" -g "$gid" "$dir/data"
+  run install -d -m 0750 "$dir/backups"
+  run install -d -m 0700 "$etc"
+  write_file "$etc/addon.env" 0600 <<ENV
+# managed by serverforge (minecraft): what the app's buttons use
+MINECRAFT_DIR=$MINECRAFT_DIR
+MINECRAFT_COMPOSE=$MINECRAFT_DIR/compose.yaml
+MINECRAFT_CONTAINER=sf-minecraft
+MINECRAFT_ADDRESS=$bind:$MINECRAFT_PORT
+MINECRAFT_TYPE=$MINECRAFT_TYPE
+MINECRAFT_VERSION=$MINECRAFT_VERSION
+MINECRAFT_BACKUPS_KEEP=$MINECRAFT_BACKUPS_KEEP
+ENV
+
+  local wl=""
+  [[ -n "$MINECRAFT_WHITELIST" ]] && wl="      WHITELIST: \"$MINECRAFT_WHITELIST\"
+      ENFORCE_WHITELIST: \"TRUE\"
+"
+  write_file "$dir/compose.yaml" 0644 <<YAML
+# managed by serverforge (minecraft). Change MINECRAFT_* in the config and run again.
+name: minecraft
+services:
+  minecraft:
+    image: $MINECRAFT_IMAGE
+    container_name: sf-minecraft
+    restart: unless-stopped
+    stop_grace_period: 60s
+    tty: true
+    stdin_open: true
+    ports: ["$bind:$MINECRAFT_PORT:25565"]
+    environment:
+      EULA: "TRUE"
+      TYPE: "$MINECRAFT_TYPE"
+      VERSION: "$MINECRAFT_VERSION"
+      MEMORY: "$MINECRAFT_MEMORY"
+      UID: "$uid"
+      GID: "$gid"
+      TZ: "${TIMEZONE:-UTC}"
+      MOTD: "$MINECRAFT_MOTD"
+      MAX_PLAYERS: "$MINECRAFT_MAX_PLAYERS"
+      DIFFICULTY: "$MINECRAFT_DIFFICULTY"
+      MODE: "$MINECRAFT_MODE"
+      ONLINE_MODE: "$([[ "$MINECRAFT_ONLINE_MODE" == yes ]] && echo TRUE || echo FALSE)"
+      OPS: "$MINECRAFT_OPS"
+${wl}    volumes:
+      - "$MINECRAFT_DIR/data:/data"
+YAML
+
+  backup_paths minecraft "$MINECRAFT_DIR/data"
+  backup_excludes minecraft "$MINECRAFT_DIR/data/logs" "$MINECRAFT_DIR/data/cache"
+
+  if [[ "$DRY_RUN" == 1 ]]; then
+    log "[dry-run] would run: docker compose -f $MINECRAFT_DIR/compose.yaml up -d ($MINECRAFT_TYPE $MINECRAFT_VERSION on $bind:$MINECRAFT_PORT)"
+    return 0
+  fi
+  "$docker" compose -f "$dir/compose.yaml" config -q || { warn "the generated compose file is not valid: $dir/compose.yaml"; return 1; }
+  "$docker" compose -f "$dir/compose.yaml" up -d --remove-orphans
+  ok "Minecraft ($MINECRAFT_TYPE $MINECRAFT_VERSION) starting on $bind:$MINECRAFT_PORT; the first start downloads the game and makes the world (a few minutes)"
+  return 0
+}
+
+steps_minecraft() {
+  local where="${MINECRAFT_BIND:-lan}"
+  [[ "$where" == lan ]] && where="$(server_ip 2>/dev/null || echo this-server)"
+  step_note "Minecraft" <<STEPS
+  - Players join at $where:${MINECRAFT_PORT:-25565} (Multiplayer > Add Server).
+  - Friends outside your home: forward TCP ${MINECRAFT_PORT:-25565} on your router to this server, and keep
+    MINECRAFT_WHITELIST set, or anyone who finds the address can join.
+  - The app (Server > Add-ons > Minecraft) starts and stops it, messages the players, runs console commands,
+    backs up the world and shows the log.
+STEPS
+}
+
+# setup.sh --remove minecraft: the container and the compose file go; the world and its backups stay
+remove_minecraft() { return 0; }

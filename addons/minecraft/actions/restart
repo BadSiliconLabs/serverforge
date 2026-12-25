@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+rcon say "The server restarts now: back in a minute." >/dev/null 2>&1 || true
+"$DOCKER" compose -f "$MINECRAFT_COMPOSE" restart >/dev/null 2>&1
+echo "restarting: the world is loading again"

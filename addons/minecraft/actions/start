@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+[[ "$(mc_state)" == stopped ]] || { echo "already running"; exit 0; }
+"$DOCKER" compose -f "$MINECRAFT_COMPOSE" up -d >/dev/null 2>&1
+echo "starting: the world is loading (a minute or two)"

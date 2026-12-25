@@ -1,0 +1,25 @@
+{
+  "name": "minecraft",
+  "title": "Minecraft",
+  "description": "A Minecraft Java server: start and stop it, talk to the players, run console commands, back up the world.",
+  "icon": "sports_esports",
+  "color": "#22C55E",
+  "version": "1.0",
+  "panel": {
+    "status": "status",
+    "logs": "logs",
+    "actions": [
+      {"id": "start", "label": "Start", "icon": "play_arrow", "when": ["stopped"]},
+      {"id": "stop", "label": "Stop", "icon": "stop", "when": ["running", "starting"], "confirm": "Everyone playing is disconnected."},
+      {"id": "restart", "label": "Restart", "icon": "restart_alt", "when": ["running"], "confirm": "Everyone playing is disconnected for a minute."},
+      {"id": "backup", "label": "Back up the world", "icon": "backup", "when": ["running", "stopped"]},
+      {"id": "say", "label": "Message the players", "icon": "chat", "when": ["running"],
+       "input": {"label": "Message", "pattern": "^[^\\x00-\\x1f]{1,200}$"}},
+      {"id": "whitelist", "label": "Let a player in", "icon": "person_add", "when": ["running"],
+       "input": {"label": "Player name", "pattern": "^[A-Za-z0-9_]{3,16}$"}},
+      {"id": "command", "label": "Console command", "icon": "terminal", "when": ["running"],
+       "input": {"label": "Command, without the slash", "pattern": "^[^/\\x00-\\x1f][^\\x00-\\x1f]{0,255}$"},
+       "confirm": "It runs on the server console with full operator rights."}
+    ]
+  }
+}

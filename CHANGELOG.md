@@ -3,6 +3,25 @@
 ## Unreleased
 
 ### Added
+- Add-ons: modules that live in a folder of their own, shipped in `addons/<name>/` or your own in
+  `/etc/serverforge/addons/<name>/` (root's, and not writable by anyone else, or they are skipped: they
+  run as root). Each has `module.sh` (a module like any other: turn it on in `MODULES`, it runs after the
+  built-in modules and before backup, `--remove` works), `addon.json` (its panel in the app: a status,
+  buttons with an icon, the states they fit, an input with its pattern and a confirmation, a log) and
+  `actions/<id>` (what the buttons run, through the gateway, as root: only the actions addon.json lists,
+  with input its pattern allows; audited). The app draws the panel from addon.json, so an add-on gets
+  new controls without a new app. See `addons/README.md`.
+- The `minecraft` add-on: a Minecraft Java server in a container (vanilla, Paper, Purpur, Fabric,
+  Quilt, Forge, NeoForge or Spigot; `itzg/minecraft-server`, pinned), on your LAN, with a whitelist and
+  operators from the config, its world in the server's backups. From the app: start, stop, restart,
+  message the players, let a player in, console commands, back up the world (saving paused while it is
+  copied, the last `MINECRAFT_BACKUPS_KEEP` kept) and the log. Needs `MINECRAFT_EULA="yes"`: Mojang's
+  EULA is yours to accept.
+- SSH from the app (`GATEWAY_SSH`, on by default): admins open a terminal on the server. The app is the
+  SSH client and the gateway carries the connection to sshd here over a WebSocket, so sshd still checks
+  the login (keys, `AllowUsers`, 2FA codes). Each device makes its own key and adds it with the password;
+  the key is accepted only through the gateway (`from="127.0.0.1"`) and goes when the device is revoked.
+  The app checks the server's host key against the fingerprints the gateway reports. Sessions are audited.
 - `plugins` and `sf-plugins`: the plugins of every service that has them, in one place: Jellyfin
   (catalog, repositories, each plugin's settings), Navidrome (.ndp plugins, inspected first: author,
   permissions, SHA-256; settings and permissions), Nextcloud apps (and their settings), CrowdSec hub

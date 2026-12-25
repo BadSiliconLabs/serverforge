@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+need_running
+rcon say "$SF_INPUT" >/dev/null
+echo "sent to everyone playing"

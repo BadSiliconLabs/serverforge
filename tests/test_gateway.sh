@@ -8,12 +8,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="${SF_TEST_PY:-python3}"
 "$PY" -c "import cryptography" 2>/dev/null || { echo "SKIP: python3-cryptography missing (set SF_TEST_PY)"; exit 0; }
 T="$(mktemp -d)"
-trap 'kill "${GW:-0}" "${FK:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
+trap 'kill "${GW:-0}" "${FK:-0}" "${SSHD:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
 fail=0
 ok()  { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
 port() { "$PY" -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
-GP="$(port)" FP="$(port)"
+GP="$(port)" FP="$(port)" SP="$(port)"
 
 # ---- fakes: setup.sh, medialib, Authelia
 mkdir -p "$T/forge" "$T/etc"
@@ -27,7 +27,7 @@ case "$*" in
 esac
 EOS
 chmod +x "$T/forge/setup.sh"
-printf 'MODULES="media"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret123"\n' >"$T/config.env"
+printf 'MODULES="media,demo"\nJELLYFIN_BIND="127.0.0.1"\nNOTIFY_NTFY_TOKEN="tk_secret123"\n' >"$T/config.env"
 printf 'admin_PASSWORD=ssopw-admin\n' >"$T/etc/sso.env"
 printf 'JF_USER=jfadmin\nJF_PASS=jfpw\nND_USER=ndadmin\nND_PASS=ndpw\nABS_USER=root\nABS_PASS=abspw\n' >"$T/etc/credentials.env"
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n' >"$T/etc/root.crt"
@@ -127,6 +127,7 @@ cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
  "plugins_cmd": "$T/fake-sfp", "docker_cmd": "$T/fake-docker", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
+ "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"],
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -298,7 +299,101 @@ ch="$(curl -s -H 'Content-Type: application/json' -H 'Transfer-Encoding: chunked
 [[ "$ch" -gt 20 ]] && ok "chunked request bodies read too" || bad "chunked body: $ch"
 [[ "$(cl POST /api/v1/media/titles "$A" '{"q":1}' 'text/plain' | jq .code)" == 400 ]] && ok "JSON only" || bad "non-JSON accepted"
 [[ "$(cl GET /api/v1/status "" | jq .code)" == 401 ]] && ok "no token: 401" || bad "no token"
+echo "== SSH from the app"
+mkdir -p "$T/home/.ssh" "$T/sshetc"
+echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB me@laptop" >"$T/home/.ssh/authorized_keys"
+"$PY" - "$T/sshetc/ssh_host_ed25519_key.pub" >"$T/hostfp" <<'EOS'
+import base64, hashlib, sys
+blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(range(32))
+open(sys.argv[1], "w").write("ssh-ed25519 " + base64.b64encode(blob).decode() + " root@box\n")
+print("SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("="))
+EOS
+cat >"$T/sshd.py" <<'EOS'
+import socket, sys, threading
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen()
+def serve(c):
+    c.sendall(b"SSH-2.0-fake\r\n")
+    while (b := c.recv(65536)):
+        c.sendall(b.upper())
+    c.close()
+while True:
+    threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()
+EOS
+"$PY" "$T/sshd.py" "$SP" & SSHD=$!
+cat >"$T/ws.py" <<'EOS'
+import base64, os, socket, struct, sys
+host, port, tok = "127.0.0.1", int(sys.argv[1]), sys.argv[2]
+s = socket.create_connection((host, port), timeout=10)
+key = base64.b64encode(os.urandom(16)).decode()
+s.sendall(f"GET /api/v1/ssh/connect HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {tok}\r\n\r\n".encode())
+head = b""
+while b"\r\n\r\n" not in head: head += s.recv(1)
+status = head.split(b" ")[1].decode()
+if status != "101": print(status); sys.exit(0)
+f = s.makefile("rb")
+def frame():
+    h = f.read(2); n = h[1] & 0x7F
+    if n == 126: n = struct.unpack(">H", f.read(2))[0]
+    elif n == 127: n = struct.unpack(">Q", f.read(8))[0]
+    return h[0] & 0x0F, f.read(n)
+def send(op, data):
+    m = os.urandom(4); n = len(data)
+    s.sendall(bytes([0x80 | op]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536 else bytes([0x80 | 127]) + struct.pack(">Q", n)) + m + bytes(b ^ m[i % 4] for i, b in enumerate(data)))
+out = []
+op, d = frame(); out.append(d)                      # the server's banner, as sshd sends it
+send(2, b"hello sshd"); op, d = frame(); out.append(d)
+send(2, b"x" * 70000); got = b""
+while len(got) < 70000: op, d = frame(); got += d
+out.append(b"big ok" if got == b"X" * 70000 else b"big bad")
+send(9, b"p"); op, d = frame(); out.append(b"pong" if op == 10 and d == b"p" else b"no pong")
+send(8, b""); print(status, b"|".join(out).decode().replace("\r\n", ""))
+EOS
+MA="$F"   # maria, still signed in on the device that changed her password
+r="$(cl GET /api/v1/ssh "$A")"
+jq -e --arg fp "$(cat "$T/hostfp")" '.code == 200 and .body.user == "admin" and .body.key_authorized == false and .body.host_keys[0].sha256 == $fp' <<<"$r" >/dev/null \
+  && ok "ssh: the account, and the host key fingerprints to check" || bad "ssh info: $r"
+[[ "$(cl GET /api/v1/ssh "$MA" | jq .code)" == 403 ]] && ok "ssh: admins only" || bad "family got ssh"
+PUB="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+[[ "$(XFF=10.9.9.9 cl POST /api/v1/ssh/key "$A" "{\"public_key\": \"$PUB\", \"password\": \"nope nope nope\"}" | jq .code)" == 403 ]] && ok "ssh key: the password again first" || bad "key without password"
+[[ "$(cl POST /api/v1/ssh/key "$A" '{"public_key": "ssh-rsa AAAAB3Nza", "password": "correct horse battery"}' | jq .code)" == 400 ]] && ok "ssh key: ed25519 only" || bad "rsa key accepted"
+[[ "$(cl POST /api/v1/ssh/key "$A" "{\"public_key\": \"$PUB phone\", \"password\": \"correct horse battery\"}" | jq .code)" == 200 ]] \
+  && grep -qx "from=\"127.0.0.1,::1\",no-agent-forwarding,no-X11-forwarding,no-port-forwarding $PUB serverforge-app:$(jq -r .device_id "$K")" "$T/home/.ssh/authorized_keys" \
+  && grep -q "me@laptop" "$T/home/.ssh/authorized_keys" && [[ "$(stat -c %a "$T/home/.ssh/authorized_keys")" == 600 ]] \
+  && ok "ssh key: added for this device, accepted only through the gateway, the other keys untouched" || bad "ssh key: $(cat "$T/home/.ssh/authorized_keys")"
+cl POST /api/v1/ssh/key "$A" "{\"public_key\": \"$PUB\", \"password\": \"correct horse battery\"}" >/dev/null
+[[ "$(grep -c serverforge-app "$T/home/.ssh/authorized_keys")" == 1 && "$(cl GET /api/v1/ssh "$A" | jq .body.key_authorized)" == true ]] && ok "ssh key: one line per device (replaced, not added twice)" || bad "duplicate key lines"
+r="$("$PY" "$T/ws.py" "$GP" "$A")"
+[[ "$r" == "101 SSH-2.0-fake|HELLO SSHD|big ok|pong" ]] && ok "ssh: the WebSocket carries the bytes both ways (64 KiB+ frames, ping)" || bad "ws: $r"
+[[ "$("$PY" "$T/ws.py" "$GP" "$MA")" == 403 && "$("$PY" "$T/ws.py" "$GP" "nope")" == 401 ]] && ok "ssh: no relay for family accounts or without a token" || bad "relay not guarded"
+sleep 0.3; grep -q "ssh closed.*10 bytes up" < <(gw audit 80) && ok "ssh: sessions in the audit log, with their size" || bad "ssh audit: $(gw audit 80 | grep ssh)"
+echo "== add-ons"
+mkdir -p "$T/shipped/demo/actions" "$T/own/other/actions" "$T/own/loose/actions" "$T/shipped/nojson"
+touch "$T/shipped/nojson/module.sh"
+for d in "$T/shipped/demo" "$T/own/other" "$T/own/loose"; do n="${d##*/}"; echo "# $n" >"$d/module.sh"
+  printf '{"name": "%s", "title": "%s", "icon": "bolt", "panel": {"status": "status", "logs": "logs", "actions": [{"id": "hello", "label": "Hello", "input": {"label": "Name", "pattern": "^[a-z]{1,10}$"}}, {"id": "boom", "label": "Boom"}, {"id": "../x", "label": "bad"}]}}\n' "$n" "${n^}" >"$d/addon.json"
+  printf '#!/bin/sh\necho "{\\"state\\": \\"running\\", \\"summary\\": \\"fine\\", \\"facts\\": [{\\"label\\": \\"Input\\", \\"value\\": \\"$SF_INPUT\\"}]}"\n' >"$d/actions/status"
+  printf '#!/bin/sh\necho "hello $SF_INPUT from $SF_ADDON"\n' >"$d/actions/hello"
+  printf '#!/bin/sh\necho "it went wrong" >&2; exit 3\n' >"$d/actions/boom"
+  printf '#!/bin/sh\necho secret\n' >"$d/actions/hidden"
+  printf '#!/bin/sh\necho log line\n' >"$d/actions/logs"
+  chmod 755 "$d/actions/"*; done
+chmod 755 "$T/own" "$T/own"/*; chmod 644 "$T/own"/*/addon.json "$T/own"/*/module.sh; chmod g+w "$T/own/loose/addon.json"
+r="$(cl GET /api/v1/addons "$A")"
+jq -e '.code == 200 and ([.body[].name] == ["demo", "other"]) and (.body[0].installed == true) and (.body[1].installed == false) and .body[0].icon == "bolt"' <<<"$r" >/dev/null \
+  && ok "add-ons: listed with whether this server runs them; one others could write to (and one without addon.json) left out" || bad "addons list: $r"
+r="$(cl GET /api/v1/addons/demo "$A")"
+jq -e '.code == 200 and .body.status.summary == "fine" and ([.body.panel.actions[].id] == ["hello", "boom"])' <<<"$r" >/dev/null \
+  && ok "add-on: its panel (only valid action ids) and its live status" || bad "addon: $r"
+[[ "$(cl POST /api/v1/addons/demo/actions/hello "$A" '{"input": "maria"}' | jq -r .body.output)" == "hello maria from demo" ]] && ok "action: runs with its input" || bad "hello"
+[[ "$(cl POST /api/v1/addons/demo/actions/hello "$A" '{"input": "Maria; rm"}' | jq .code)" == 400 ]] && ok "action: input outside its pattern refused" || bad "pattern"
+[[ "$(cl POST /api/v1/addons/demo/actions/boom "$A" '{}' | jq -r '"\(.code) \(.body.error)"')" == "409 it went wrong" ]] && ok "action: a failure comes back with its message" || bad "boom"
+[[ "$(cl POST /api/v1/addons/demo/actions/hidden "$A" '{}' | jq .code)" == 404 ]] && ok "action: only what addon.json lists runs" || bad "unlisted action ran"
+[[ "$(cl POST /api/v1/addons/demo/actions/logs "$A" '{}' | jq -r .body.output)" == "log line" ]] && ok "action: the panel's log" || bad "logs"
+[[ "$(cl POST /api/v1/addons/other/actions/hello "$A" '{"input": "x"}' | jq .code)" == 409 ]] && ok "action: not before the add-on is set up (in MODULES)" || bad "not installed"
+[[ "$(cl GET /api/v1/addons "$F" | jq .code)" == 403 && "$(cl GET /api/v1/addons/loose "$A" | jq .code)" == 404 ]] && ok "add-ons: admins only; untrusted ones do not exist" || bad "addon guards"
+grep -q "addon demo hello.*maria ok" < <(gw audit 80) && ok "actions in the audit log" || bad "addon audit"
 (cd "$T" && gw device revoke admin phone >/dev/null)
+! grep -q serverforge-app "$T/home/.ssh/authorized_keys" && grep -q "me@laptop" "$T/home/.ssh/authorized_keys" && ok "revoked device: its SSH key goes too" || bad "ssh key survived revoke"
 [[ "$(cl GET /api/v1/me "$A" | jq .code)" == 401 && "$(cl login "$K" 'correct horse battery' | jq .code)" == 401 ]] && ok "revoked device: its tokens die, it cannot sign in" || bad "revoked device still works"
 [[ "$(cl login "$T/admin-laptop.sfkey" 'correct horse battery' | jq .code)" == 200 ]] && ok "the user's other devices keep working" || bad "other device"
 gw audit 50 >"$T/audit.txt"; grep -q 'login failed' "$T/audit.txt" && grep -q ' apply ' "$T/audit.txt" && grep -q 'media titles' "$T/audit.txt" && ok "audit: logins, failures, changes, requests" || bad "audit: $(cat "$T/audit.txt")"

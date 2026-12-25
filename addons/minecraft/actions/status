@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# shellcheck source=addons/minecraft/actions/lib.sh
+. "$(dirname "$0")/lib.sh"
+# the panel's status: {state, summary, facts: [{label, value}]}
+state="$(mc_state)" players="" summary=""
+if [[ "$state" == running ]]; then
+  line="$(rcon list 2>/dev/null || true)"          # "There are 1 of a max of 10 players online: alice"
+  if [[ "$line" =~ ([0-9]+)\ of\ a\ max\ of\ ([0-9]+) ]]; then
+    summary="${BASH_REMATCH[1]} of ${BASH_REMATCH[2]} players online"
+    players="${line#*online:}"; players="$(echo "$players" | sed 's/^ *//; s/ *$//')"
+  else
+    summary="running"
+  fi
+elif [[ "$state" == starting ]]; then
+  summary="starting: the world is loading"
+else
+  summary="stopped"
+fi
+size="$(du -sh "$MINECRAFT_DIR/data" 2>/dev/null | cut -f1 || true)"
+last="$(find "$MINECRAFT_DIR/backups" -maxdepth 1 -name 'world-*.tar.gz' -printf '%TY-%Tm-%Td %TH:%TM\n' 2>/dev/null | sort | tail -1)"
+jq -n --arg state "$state" --arg summary "$summary" --arg players "$players" --arg addr "$MINECRAFT_ADDRESS" \
+  --arg game "$MINECRAFT_TYPE $MINECRAFT_VERSION" --arg size "${size:-?}" --arg last "${last:-never}" \
+  '{state: $state, summary: $summary, facts: ([{label: "Address", value: $addr}, {label: "Game", value: $game}]
+     + (if $players != "" then [{label: "Playing", value: $players}] else [] end)
+     + [{label: "World", value: $size}, {label: "Last backup", value: $last}])}'
