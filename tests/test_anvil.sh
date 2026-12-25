@@ -49,7 +49,7 @@ expect "restore puts the original link back" "$(readlink "$F")" "../usr/lib/os-r
 expect "restored name" "$(osval "$F" PRETTY_NAME)" "Debian GNU/Linux 13 (trixie)"
 
 echo "== the anvil drawing in the dashboard is the same as the source drawing"
-d() { python3 -c 'import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.search(r"<path fill=\"#[0-9a-f]+\" d=\"([^\"]+)\"", s).group(1).split()))' "$1"; }
+d() { python3 -c 'import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.search(r"<path fill=\"[^\"]+\" d=\"([^\"]+)\"", s).group(1).split()))' "$1"; }
 expect "dashboard/static/anvil.svg path = anvil/art/anvil.svg path" "$(d "$HERE/dashboard/static/anvil.svg")" "$(d "$HERE/anvil/art/anvil.svg")"
 expect "anvil --logo: the logo alone, no blank lines on top" "$("$HERE/anvil/anvil" --logo | head -n 1)" "              _______________________"
 

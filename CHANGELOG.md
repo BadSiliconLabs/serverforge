@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+- The dashboard and the app share one look: `design/tokens.json` holds the colours (light and dark), the
+  ember gradient, the chart colours, the corner radii, the heading font and a colour per app;
+  `tools/tokens.py` writes them into the dashboard's stylesheet and the app's `tokens.dart`, and checks
+  the contrast (4.5:1) in both themes. The dashboard now looks like the app: warm charcoal with the
+  ember accent, Space Grotesk headings (shipped with it, SIL OFL), a status card at the top of the
+  overview, ring gauges for CPU, memory and disk, the ember anvil, pill-shaped navigation, filled cards,
+  and a coloured initial for each app.
+
 ### Added
 - App updates with automatic rollback: `sf-app-update <container>` (installed by the docker module)
   recreates one of serverforge's apps on the newer image the weekly check already downloaded (only

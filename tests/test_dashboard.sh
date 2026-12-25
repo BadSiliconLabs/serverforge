@@ -53,6 +53,7 @@ expect "/ redirects to login when signed out"   "$(code "$U/")" 303
 expect "api is 401 when signed out"              "$(code "$U/api/live")" 401
 expect "app.js is NOT public"                    "$(code "$U/static/app.js")" 303
 expect "style.css is public (login page needs it)" "$(code "$U/static/style.css")" 200
+expect "the headings' font is public too (sign-in page)" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$U/static/space-grotesk.ttf")" "200 font/ttf"
 expect "login page renders"                      "$(code "$U/login")" 200
 grep -q 'Test &lt;b&gt;Box&lt;/b&gt;' <<<"$(curl -s "$U/login")" && ok "title is HTML-escaped on login page" || bad "title not escaped"
 

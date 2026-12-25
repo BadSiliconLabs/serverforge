@@ -10,6 +10,7 @@
 <link rel="icon" type="image/svg+xml" href="/static/anvil.svg">
 </head>
 <body>
+<svg class="defs" aria-hidden="true" focusable="false"><defs><linearGradient id="ember-ring" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="var(--ember-1)"/><stop offset=".55" stop-color="var(--ember-2)"/><stop offset="1" stop-color="var(--ember-3)"/></linearGradient></defs></svg>
 <svg class="sprite" aria-hidden="true" focusable="false">
   <symbol id="i-overview" viewBox="0 0 24 24"><path d="M3.5 14a8.5 8.5 0 0 1 17 0"/><path d="M12 14l4.2-4.2"/><path d="M3 19h18"/></symbol>
   <symbol id="i-media" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 4.5v15M16.5 4.5v15M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/></symbol>
@@ -46,11 +47,12 @@
     <main>
       <!-- Overview -->
       <section id="v-overview" class="view" aria-label="Overview">
+        <section id="hero" class="hero" aria-live="polite"><div class="hero-kicker" id="hero-kicker">HEALTHY</div><h2 id="hero-title">…</h2><p id="hero-line"></p></section>
         <div id="alerts" class="alerts" hidden></div>
         <div class="tiles">
-          <div class="tile"><div class="tile-head"><span>CPU</span></div><div class="tile-num" id="t-cpu">–</div><div class="tile-sub muted" id="t-cpu-sub"></div><canvas class="mini" id="g-cpu-mini"></canvas></div>
-          <div class="tile"><div class="tile-head"><span>Memory</span></div><div class="tile-num" id="t-mem">–</div><div class="tile-sub muted" id="t-mem-sub"></div><canvas class="mini" id="g-mem-mini"></canvas></div>
-          <div class="tile"><div class="tile-head"><span>Disk</span></div><div class="tile-num" id="t-disk">–</div><div class="tile-sub muted" id="t-disk-sub"></div><div class="meter"><i id="t-disk-bar"></i></div></div>
+          <div class="tile"><div class="tile-head"><span>CPU</span></div><div class="tile-ring"><svg class="ring" id="r-cpu" viewBox="0 0 100 100" aria-hidden="true"><path class="track" pathLength="100" d="M20.3 79.7A42 42 0 1 1 79.7 79.7"/><path class="val" pathLength="100" stroke-dasharray="0 100" d="M20.3 79.7A42 42 0 1 1 79.7 79.7"/><text x="50" y="50" id="t-cpu">–</text></svg><div class="tile-sub muted" id="t-cpu-sub"></div></div><canvas class="mini" id="g-cpu-mini"></canvas></div>
+          <div class="tile"><div class="tile-head"><span>Memory</span></div><div class="tile-ring"><svg class="ring" id="r-mem" viewBox="0 0 100 100" aria-hidden="true"><path class="track" pathLength="100" d="M20.3 79.7A42 42 0 1 1 79.7 79.7"/><path class="val" pathLength="100" stroke-dasharray="0 100" d="M20.3 79.7A42 42 0 1 1 79.7 79.7"/><text x="50" y="50" id="t-mem">–</text></svg><div class="tile-sub muted" id="t-mem-sub"></div></div><canvas class="mini" id="g-mem-mini"></canvas></div>
+          <div class="tile"><div class="tile-head"><span>Disk</span></div><div class="tile-ring"><svg class="ring" id="r-disk" viewBox="0 0 100 100" aria-hidden="true"><path class="track" pathLength="100" d="M20.3 79.7A42 42 0 1 1 79.7 79.7"/><path class="val" pathLength="100" stroke-dasharray="0 100" d="M20.3 79.7A42 42 0 1 1 79.7 79.7"/><text x="50" y="50" id="t-disk">–</text></svg><div class="tile-sub muted" id="t-disk-sub"></div></div></div>
           <div class="tile"><div class="tile-head"><span>Network</span></div><div class="tile-num tile-num-sm" id="t-net">–</div><div class="tile-sub muted" id="t-net-sub"></div><canvas class="mini" id="g-net-mini"></canvas></div>
         </div>
         <div class="cols">
@@ -99,7 +101,7 @@
           <section class="panel">
             <div class="panel-head"><h2>CPU</h2><span id="cpu-sum" class="muted"></span></div>
             <canvas class="graph" id="g-cpu"></canvas>
-            <p class="legend"><i class="k-accent"></i>CPU <i class="k-violet"></i>Memory <span class="muted" id="loadline"></span></p>
+            <p class="legend"><i class="k-cpu"></i>CPU <i class="k-mem"></i>Memory <span class="muted" id="loadline"></span></p>
             <details class="more"><summary>Each core</summary><div id="cores" class="cores"></div></details>
           </section>
           <section class="panel">
@@ -107,10 +109,10 @@
             <div id="mem-bars"></div>
             <div class="panel-head sub"><h2>Network</h2><span id="net-sum" class="muted"></span></div>
             <canvas class="graph graph-sm" id="g-net"></canvas>
-            <p class="legend"><i class="k-blue"></i>Down <i class="k-warn"></i>Up</p>
+            <p class="legend"><i class="k-in"></i>Down <i class="k-out"></i>Up</p>
             <div class="panel-head sub"><h2>Disk I/O</h2><span id="io-sum" class="muted"></span></div>
             <canvas class="graph graph-sm" id="g-io"></canvas>
-            <p class="legend"><i class="k-ok"></i>Read <i class="k-bad"></i>Write</p>
+            <p class="legend"><i class="k-read"></i>Read <i class="k-write"></i>Write</p>
           </section>
           <section class="panel"><h2>Disks</h2><div id="disks"></div><div id="raid"></div><div id="temps" class="temps"></div></section>
           <section class="panel"><div class="panel-head"><h2>Containers</h2><span id="docker-sum" class="muted"></span></div><div id="docker"></div></section>

@@ -62,25 +62,34 @@ function barRow(label, right, segs) {
   row.append(top, bar); return row;
 }
 
+// a ring gauge (as in the app): the open ring filled to pct, warn from 75%, bad from 90%
+function ring(id, pct) {
+  const p = Math.max(0, Math.min(100, pct || 0)), r = $("r-" + id);
+  r.querySelector(".val").setAttribute("stroke-dasharray", p.toFixed(1) + " 100");
+  r.setAttribute("class", "ring" + (p >= 90 ? " bad" : p >= 75 ? " warn" : ""));
+  $("t-" + id).textContent = p.toFixed(0) + "%";
+}
+
 // ---------------------------------------------------------------- live numbers (every 1.5 s)
 function renderLive(d) {
   if (!d.cpu) return;
   const m = d.mem, mp = m.total ? 100 * m.used / m.total : 0;
-  $("t-cpu").textContent = d.cpu.total.toFixed(0) + "%";
+  ring("cpu", d.cpu.total);
   $("t-cpu-sub").textContent = d.ncpu + " cores · load " + d.load[0].toFixed(2);
-  $("t-mem").textContent = mp.toFixed(0) + "%";
+  ring("mem", mp);
   $("t-mem-sub").textContent = bytes(m.used) + " of " + bytes(m.total);
   const tn = $("t-net"); clear(tn); tn.append(el("span", "", "↓ " + rate(d.net.rx)), el("span", "", "↑ " + rate(d.net.tx)));
   $("t-net-sub").textContent = "down · up, now";
   if (view === "overview") {
-    spark($("g-cpu-mini"), [{ data: d.history.cpu, color: "--accent" }], { max: 100, fill: true, thin: true });
-    spark($("g-mem-mini"), [{ data: d.history.mem, color: "--violet" }], { max: 100, fill: true, thin: true });
-    spark($("g-net-mini"), [{ data: d.history.rx, color: "--blue" }, { data: d.history.tx, color: "--warn" }], { fill: true, thin: true });
+    spark($("g-cpu-mini"), [{ data: d.history.cpu, color: "--chart-cpu" }], { max: 100, fill: true, thin: true });
+    spark($("g-mem-mini"), [{ data: d.history.mem, color: "--chart-mem" }], { max: 100, fill: true, thin: true });
+    spark($("g-net-mini"), [{ data: d.history.rx, color: "--chart-net-in" }, { data: d.history.tx, color: "--chart-net-out" }], { fill: true, thin: true });
   }
   $("health").title = "up " + uptime(d.uptime);
+  if (slow.info) $("hero-line").textContent = slow.info.os + " · up " + uptime(d.uptime);
   if (view !== "system") return;
   $("cpu-sum").textContent = d.cpu.total.toFixed(0) + "% of " + d.ncpu + " cores";
-  spark($("g-cpu"), [{ data: d.history.cpu, color: "--accent" }, { data: d.history.mem, color: "--violet" }], { max: 100, grid: true });
+  spark($("g-cpu"), [{ data: d.history.cpu, color: "--chart-cpu" }, { data: d.history.mem, color: "--chart-mem" }], { max: 100, grid: true });
   $("loadline").textContent = "load " + d.load.map((x) => x.toFixed(2)).join(" · ") + " · " + d.nprocs + " processes · up " + uptime(d.uptime);
   const cores = $("cores"); clear(cores);
   d.cpu.cores.forEach((p, i) => cores.append(barRow("cpu" + i, p.toFixed(0) + "%", [{ pct: p, cls: tone(p) }])));
@@ -89,9 +98,9 @@ function renderLive(d) {
   if (m.swap_total) mb.append(barRow("Swap", bytes(m.swap_used) + " / " + bytes(m.swap_total), [{ pct: 100 * m.swap_used / m.swap_total, cls: "c-blue" }]));
   $("mem-sum").textContent = bytes(m.available) + " free";
   $("net-sum").textContent = "↓ " + rate(d.net.rx) + " · ↑ " + rate(d.net.tx);
-  spark($("g-net"), [{ data: d.history.rx, color: "--blue" }, { data: d.history.tx, color: "--warn" }], { grid: true, label: (mx) => "peak " + rate(mx) });
+  spark($("g-net"), [{ data: d.history.rx, color: "--chart-net-in" }, { data: d.history.tx, color: "--chart-net-out" }], { grid: true, label: (mx) => "peak " + rate(mx) });
   $("io-sum").textContent = "read " + rate(d.diskio.read) + " · write " + rate(d.diskio.write);
-  spark($("g-io"), [{ data: d.history.dr, color: "--ok" }, { data: d.history.dw, color: "--bad" }], { grid: true, label: (mx) => "peak " + rate(mx) });
+  spark($("g-io"), [{ data: d.history.dr, color: "--chart-io-read" }, { data: d.history.dw, color: "--chart-io-write" }], { grid: true, label: (mx) => "peak " + rate(mx) });
   renderProcs(d);
 }
 
@@ -139,13 +148,20 @@ function appUrl(s) {
   const where = s.scope === "loopback" ? "127.0.0.1" : (s.scope === "addr" && /^\d+\.\d+\.\d+\.\d+$/.test(s.addr) ? s.addr : (viaProxy ? homeIp : host));
   return { url: "http://" + where + ":" + s.port + "/", where, reachable: s.scope !== "loopback" || viaLocal };
 }
+// a round tinted initial in the app's colour (design/tokens.json "app"), as the app's tiles have
+function bubble(name) {
+  const key = name.toLowerCase().replace(/[^a-z].*$/, ""), b = el("span", "bubble", (name.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase());
+  b.style.setProperty("--c", css("--app-" + key) || css("--ember-2"));
+  return b;
+}
 function serviceCard(s) {
   const { url, where, reachable } = appUrl(s);
   const node = reachable ? el("a", "card") : el("div", "card off");
   if (reachable) { node.href = url; node.target = "_blank"; node.rel = "noopener noreferrer"; }
-  const t = el("div", "title"); t.append(el("span", "dot" + (s.status && s.status >= 500 ? " bad" : "")), document.createTextNode(appName(s)));
+  const name = appName(s), t = el("div", "title");
+  t.append(bubble(name), document.createTextNode(name));
   const sub = el("div", "sub");
-  sub.append(el("span", "", ":" + s.port));
+  sub.append(el("span", "dot" + (s.status && s.status >= 500 ? " bad" : "")), el("span", "", ":" + s.port));
   if (s.scope === "loopback") sub.append(el("span", "tag local", "this server only"));
   else if (viaProxy) sub.append(el("span", "tag home", "at home"));
   else sub.append(el("span", "tag net", "network"));
@@ -179,6 +195,12 @@ function renderSlow(d) {
   const probs = problemsOf(d), pill = $("health");
   pill.className = "pill" + (probs.some(([k]) => k === "bad") ? " bad" : probs.length ? " warn" : "");
   pill.textContent = probs.length ? probs.length + (probs.length === 1 ? " problem" : " problems") : "All good";
+  // the hero (as in the app): the state at a glance
+  const hero = $("hero"), bad = probs.some(([k]) => k === "bad");
+  hero.className = "hero" + (bad ? " bad" : "");
+  $("hero-kicker").textContent = probs.length ? "NEEDS ATTENTION" : "HEALTHY";
+  $("hero-title").textContent = pill.textContent;
+  $("hero-line").textContent = d.info.os + (live.uptime ? " · up " + uptime(live.uptime) : "");
   const al = $("alerts"); clear(al); al.hidden = !probs.length;
   probs.forEach(([k, t]) => al.append(el("div", "alert " + k, t)));
 
@@ -186,9 +208,8 @@ function renderSlow(d) {
   const disks = d.disks || [], root = disks.find((k) => k.mount === "/") || disks.slice().sort((a, b) => b.used / b.total - a.used / a.total)[0];
   if (root) {
     const p = 100 * root.used / root.total;
-    $("t-disk").textContent = p.toFixed(0) + "%";
+    ring("disk", p);
     $("t-disk-sub").textContent = bytes(root.total - root.used) + " free";
-    const bar = $("t-disk-bar"); bar.style.width = p + "%"; bar.className = p >= 90 ? "bad" : p >= 75 ? "warn" : "";
   }
 
   // this server
@@ -228,7 +249,7 @@ function renderSlow(d) {
     const pr = $("ports"); clear(pr);
     other.forEach((s) => pr.append(el("span", "", ":" + s.port + (s.name ? " " + s.name : "") + " · " + s.owner)));
     const lw = $("links-wrap"), lk = $("links"); clear(lk); lw.hidden = !(d.links || []).length;
-    (d.links || []).forEach((l) => { const a = el("a", "card"); a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.append(el("div", "title", l.name || l.url), el("div", "sub", l.note || l.url)); lk.append(a); });
+    (d.links || []).forEach((l) => { const a = el("a", "card"); a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer"; const t = el("div", "title"); t.append(bubble(l.name || l.url), document.createTextNode(l.name || l.url)); a.append(t, el("div", "sub", l.note || l.url)); lk.append(a); });
   }
   if (view !== "system") return;
 

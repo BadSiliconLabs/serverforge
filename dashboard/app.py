@@ -19,6 +19,7 @@ import hmac
 import http.client
 import json
 import mimetypes
+mimetypes.add_type("font/ttf", ".ttf")
 import os
 import pwd
 import re
@@ -367,8 +368,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.login_page()
         if path == "/static/style.css":
             return self.static("style.css", public=True)
-        if path == "/static/anvil.svg":   # the logo on the sign-in page
-            return self.static("anvil.svg", public=True)
+        if path in ("/static/anvil.svg", "/static/space-grotesk.ttf"):   # the logo and the headings' font (sign-in page)
+            return self.static(path[len("/static/"):], public=True)
         if not self.session_user():
             if path.startswith("/api/"):
                 return self.send_json({"error": "unauthorized"}, 401)
