@@ -71,7 +71,7 @@ jqok "the NVIDIA card is listed as another GPU" '.other_gpus == ["NVIDIA Corpora
 jqok "HuC running: nothing to change" '.huc == "running" and (.reboot_pending | not)'
 [[ ! -e "$T/modprobe.d/serverforge-i915.conf" ]] && ok "no GuC option when the HuC already runs" || bad "GuC option written needlessly"
 grep -q "usermod -aG render" "$T/calls.log" || grep -qw render <<<"$(id -nG)" && ok "admin added to the render group" || bad "render group"
-grep -q "NVIDIA GPU found" "$T/run1.log" && ok "says the NVIDIA driver is not set up" || bad "no NVIDIA note"
+grep -q "NVIDIA GPU found.*not used (GPU_NVIDIA=auto, the Intel GPU transcodes)" "$T/run1.log" && ok "says the NVIDIA card is not used, and why" || bad "no NVIDIA note: $(grep NVIDIA "$T/run1.log")"
 [[ "$(stat -c %a "$J")" == 644 ]] && ok "gpu.json readable by everyone (no secrets; the anvil screen reads it)" || bad "gpu.json mode"
 
 echo "== Intel Gen9-11 with the HuC off: GuC/HuC on, one reboot"
@@ -103,11 +103,45 @@ echo "== failures and choices"
 set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" VAINFO_FAIL=1 >"$T/run4.log" 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && grep -q "vainfo could not use /dev/dri/renderD128" "$T/run4.log" && grep -q "vaInitialize failed" "$T/run4.log" && ok "a GPU vainfo cannot use fails the module, with vainfo's words" || bad "vainfo failure (rc=$rc)"
 fake_gpu renderD129 0x10de 0x2c59 nvidia 0000:02:00.0
-set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" GPU_DEVICE=renderD129 >"$T/run5.log" 2>&1; rc=$?; set -e
-[[ $rc -ne 0 ]] && grep -q "GPU_DEVICE 'renderD129' is not a render node of an Intel or AMD GPU" "$T/run5.log" && ok "GPU_DEVICE on the NVIDIA card is refused" || bad "GPU_DEVICE check"
+set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" GPU_DEVICE=renderD140 >"$T/run5.log" 2>&1; rc=$?; set -e
+[[ $rc -ne 0 ]] && grep -q "GPU_DEVICE 'renderD140' is not a render node of a GPU" "$T/run5.log" && ok "GPU_DEVICE that is no GPU here is refused" || bad "GPU_DEVICE check: $(tail -2 "$T/run5.log")"
 rm -rf "${T:?}/sys" "${T:?}/devices"
 set +e; run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" >"$T/run6.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "no-GPU run failed"
 [[ ! -e "$J" ]] && grep -q "no Intel or AMD GPU" "$T/run6.log" && ok "no GPU: says so, gpu.json removed" || bad "no-GPU case"
+
+echo "== NVIDIA"
+stub docker 'exit 0'
+stub nvidia-ctk "echo \"nvidia-ctk \$*\" >>'$T/calls.log'"
+stub systemctl "echo \"systemctl \$*\" >>'$T/calls.log'"
+stub curl 'echo KEY'
+stub gpg 'out=""; while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && out="$2"; shift; done; cat >"$out"'
+stub nvidia-smi '[[ -n "${NVSMI_FAIL:-}" ]] && { echo "NVIDIA-SMI has failed because it could not communicate with the NVIDIA driver"; exit 9; }
+echo "NVIDIA GeForce RTX 5080 Laptop GPU, 580.95.05, ${NV_CC:-12.0}"'
+nvrun() { run_gpu VAINFO_FIXTURE="$FX/vainfo-amd.txt" GPU_APT_DIR="$T/apt" OS_ID=debian "$@"; }
+rm -rf "${T:?}/sys" "${T:?}/devices" "${T:?}/etc"; : >"$T/calls.log"
+fake_gpu renderD128 0x10de 0x2c59 nvidia 0000:02:00.0
+nvrun >"$T/nv1.log" 2>&1 || { bad "nvidia run failed"; tail -5 "$T/nv1.log"; }
+jqok "NVIDIA alone (auto): set up, NVENC, AV1 encoding on Blackwell" '.vendor == "nvidia" and .method == "nvenc" and .driver_version == "580.95.05" and (.encode | index("av1")) and (.decode | index("hevc10")) and .device == "/dev/nvidia0"'
+grep -q "nvidia.github.io/libnvidia-container/stable/deb/\$(ARCH)" "$T/apt/sources.list.d/nvidia-container-toolkit.list" && grep -q "signed-by=$T/apt/keyrings/nvidia-container-toolkit.gpg" "$T/apt/sources.list.d/nvidia-container-toolkit.list" \
+  && grep -q "nvidia-ctk runtime configure --runtime=docker" "$T/calls.log" && ok "the container toolkit from NVIDIA's signed repository; Docker gets the nvidia runtime" || bad "toolkit: $(cat "$T/calls.log")"
+for c in "6.1:hevc10:av1" "7.5:vp9_10:av1" "8.6:av1:-" ; do
+  IFS=: read -r cc dec noenc <<<"$c"
+  NV_CC="$cc" nvrun >/dev/null 2>&1
+  jq -e --arg d "$dec" --arg n "$noenc" '(.decode | index($d)) and (if $n == "-" then ((.encode | index("av1")) | not) else ((.encode | index($n)) | not) end)' "$J" >/dev/null || bad "codecs for compute capability $cc: $(jq -c '[.decode, .encode]' "$J")"
+done; ok "codecs by generation (Pascal, Turing, Ampere: no AV1 encoding before Ada)"
+NVSMI_FAIL=1 nvrun >"$T/nv2.log" 2>&1 || bad "pending driver run failed"
+[[ ! -e "$J" && -s "$T/etc/gpu/nvidia-pending" && -e "$T/reboot-required" ]] && grep -q "reboot, then run serverforge again" "$T/nv2.log" \
+  && ok "driver installed but not running yet: a reboot asked for, nothing recorded" || bad "pending driver: $(tail -2 "$T/nv2.log")"
+fake_gpu renderD129 0x8086 0x9a49 i915 0000:00:03.0
+huc renderD129 "RUNNING"
+VAINFO_FIXTURE="$FX/vainfo-intel-irisxe.txt" GPU_APT_DIR="$T/apt" run_gpu >/dev/null 2>&1; jqok "Intel next to NVIDIA (auto): Intel transcodes" '.vendor == "intel"'
+nvrun GPU_NVIDIA=yes >/dev/null 2>&1; jqok "GPU_NVIDIA=yes: the NVIDIA card instead" '.vendor == "nvidia"'
+stub apt-cache 'echo "  Candidate: (none)"'
+set +e; nvrun GPU_NVIDIA=yes >"$T/nv3.log" 2>&1; rc=$?; set -e
+[[ $rc -ne 0 ]] && grep -q "add contrib non-free non-free-firmware" "$T/nv3.log" && ok "Debian without non-free: says what to add" || bad "no non-free: rc=$rc"
+stub apt-cache 'echo "  Candidate: 25.2.3+ds1-1"'
+set +e; nvrun GPU_NVIDIA=maybe >/dev/null 2>&1; rc=$?; set -e; [[ $rc -ne 0 ]] && ok "GPU_NVIDIA: auto, yes or no" || bad "GPU_NVIDIA accepted junk"
+rm -rf "${T:?}/sys" "${T:?}/devices" "${T:?}/etc"
 
 echo "== dry run"
 rm -rf "${T:?}/etc" "${T:?}/modprobe.d"; : >"$T/calls.log"

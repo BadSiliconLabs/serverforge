@@ -178,4 +178,17 @@ for r in "qbittorrent" "qbittorrent=Proton" "nosuchapp=proton" "radarr=proton"; 
   [[ $rc -ne 0 ]] && grep -q "MEDIA_ROUTES" "$T/bad.log" && ok "refused: $r" || bad "accepted: $r"
 done
 
+echo "== the GPU for Jellyfin"
+mkdir -p "$T/gpu" "$T/dri"
+echo '{"vendor":"nvidia","method":"nvenc","device":"/dev/nvidia0"}' >"$T/gpu/gpu.json"
+set +e; run_media GPU_ETC="$T/gpu" MEDIA_DRI="$T/dri" >"$T/gpu1.log" 2>&1; rc=$?; set -e
+j="$(svc jellyfin)"
+[[ $rc -eq 0 ]] && grep -q "driver: nvidia" <<<"$j" && grep -q "capabilities: \[gpu, compute, utility, video\]" <<<"$j" && ! grep -q "/dev/dri" <<<"$j" \
+  && ok "an NVIDIA card: Jellyfin gets it through Docker's GPU request, not /dev/dri" || bad "nvidia compose: $j"
+echo '{"vendor":"intel","method":"qsv","device":"/dev/dri/renderD128"}' >"$T/gpu/gpu.json"
+run_media GPU_ETC="$T/gpu" MEDIA_DRI="$T/dri" >/dev/null 2>&1; j="$(svc jellyfin)"
+grep -q -- "- /dev/dri:/dev/dri" <<<"$j" && ! grep -q "driver: nvidia" <<<"$j" && ok "Intel/AMD: the render nodes" || bad "dri compose: $j"
+rm -f "$T/gpu/gpu.json"; run_media GPU_ETC="$T/gpu" MEDIA_DRI="$T/no-dri" >/dev/null 2>&1; j="$(svc jellyfin)"
+! grep -qE "/dev/dri|nvidia" <<<"$j" && ok "no GPU: nothing mapped (the container would not start)" || bad "no-gpu compose: $j"
+
 [[ $fail -eq 0 ]] && echo "MEDIA TESTS PASSED" || { echo "MEDIA TESTS FAILED"; exit 1; }

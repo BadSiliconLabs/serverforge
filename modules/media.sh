@@ -211,8 +211,16 @@ $(_net jellyfin 8096 8096 "$( [[ -z "$JELLYFIN_DOMAIN" ]] && echo "$jf_ip")")$( 
       - $MEDIA_CONFIG_ROOT/jellyfin:/config
       - $MEDIA_ROOT:/data
 "; fi
-  # hardware transcoding device: only map it when the host has a GPU, otherwise the container will not start
-  if _svc_enabled jellyfin && [[ -e /dev/dri ]]; then compose+="    devices:
+  # hardware transcoding: an NVIDIA card through Docker's GPU request (the gpu module set up the container
+  # toolkit), else the render nodes when the host has them (otherwise the container would not start)
+  if _svc_enabled jellyfin && [[ "$(jq -r '.vendor // empty' "${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" 2>/dev/null)" == nvidia ]]; then compose+="    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility, video]
+"; elif _svc_enabled jellyfin && [[ -e "${MEDIA_DRI:-/dev/dri}" ]]; then compose+="    devices:
       - /dev/dri:/dev/dri
 "; fi
   if _svc_enabled sonarr; then compose+="  sonarr:

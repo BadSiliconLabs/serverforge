@@ -249,20 +249,34 @@ $( [[ -n "${POOL_PARITY:-}" ]] && echo "  - Parity is synced every night at ${PO
 }
 
 steps_gpu() {
-  local gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json" body=""
-  [[ -r "$gj" ]] && have jq || { _s_emit "GPU" ""; return 0; }
-  if jq -e '.reboot_pending' "$gj" >/dev/null; then
-    body+="  - Reboot once to load the GPU's GuC/HuC firmware (low-power encoding):  sudo reboot
+  local etc="${GPU_ETC:-/etc/serverforge/gpu}" gj body=""
+  gj="$etc/gpu.json"
+  if [[ -r "$etc/nvidia-pending" ]]; then
+    _s_emit "GPU" "  - Reboot once to load the NVIDIA driver ($(head -n1 "$etc/nvidia-pending")):  sudo reboot
+  - Then run serverforge again: it records what the card can do and Jellyfin starts using it.
 "
+    return 0
+  fi
+  [[ -r "$gj" ]] && have jq || { _s_emit "GPU" ""; return 0; }
+  local vendor
+  vendor="$(jq -r .vendor "$gj")"
+  if jq -e '.reboot_pending' "$gj" >/dev/null; then
+    if [[ "$vendor" == nvidia ]]; then body+="  - Reboot once so the new NVIDIA driver is the one running:  sudo reboot
+"
+    else body+="  - Reboot once to load the GPU's GuC/HuC firmware (low-power encoding):  sudo reboot
+"
+    fi
   fi
   if jq -e '.other_gpus' "$gj" >/dev/null; then
-    body+="  - $(jq -r '.other_gpus | join(", ")' "$gj"): not set up by serverforge (NVIDIA support is planned).
+    body+="  - $(jq -r '.other_gpus | join(", ")' "$gj"): not used for video (GPU_NVIDIA=yes sets it up and uses it instead).
 "
   fi
-  if [[ -n "$body" ]]; then
-    body+="  - In use for video: $(jq -r '.model + " (" + (.method | ascii_upcase) + ")"' "$gj"). Watch it work:  sudo intel_gpu_top
+  if [[ -n "$body" || "$vendor" == nvidia ]]; then
+    body+="  - In use for video: $(jq -r '.model + " (" + (.method | ascii_upcase) + ")"' "$gj"). Watch it work:  $(case "$vendor" in nvidia) echo "nvidia-smi dmon -s u" ;; intel) echo "sudo intel_gpu_top" ;; *) echo "sudo radeontop" ;; esac)
 "
   fi
+  [[ "$vendor" == nvidia ]] && body+="  - GeForce cards allow a limited number of simultaneous NVENC encodes (the driver's limit); Quadro/RTX A-series have none.
+"
   _s_emit "GPU" "$body"
 }
 

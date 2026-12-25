@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- NVIDIA GPUs (`GPU_NVIDIA`: auto when there is no Intel/AMD GPU, yes, no; or `GPU_DEVICE` naming the
+  card): the driver (Debian: `nvidia-driver` from contrib/non-free, with a clear message when those are
+  not enabled; Ubuntu: `ubuntu-drivers`), NVIDIA's container toolkit from its signed repository (Docker
+  gets the nvidia runtime), and what NVENC/NVDEC can do by the card's generation (AV1 encoding from Ada,
+  AV1 decoding from Ampere). Jellyfin gets the card through Docker's GPU request and NVENC with exactly
+  those codecs. A new driver asks for one reboot (manual step), then the next run records the card.
 - Signed releases and an installer that checks them: `tools/release.sh VERSION` builds the tarball,
   SHA256SUMS and an SSH signature of it (`ssh-keygen -Y`, namespace `serverforge-release`); `install.sh`
   (`curl ... | sudo bash`) carries the release key (`keys/release.allowed_signers`), refuses a tarball

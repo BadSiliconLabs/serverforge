@@ -42,7 +42,8 @@ them in; done items are ticked here and described in CHANGELOG.md.
       (`intel_gpu_top`) in the anvil screen and the dashboard.
 - [x] The GPU in the dashboard.
 - [ ] GPU load (intel_gpu_top needs root: a small root helper like the Docker snapshot).
-- [ ] NVIDIA GPUs (driver + container toolkit) for Jellyfin transcoding and Immich machine learning.
+- [x] NVIDIA GPUs (driver + container toolkit) for Jellyfin transcoding.
+- [ ] NVIDIA for Immich machine learning (the CUDA image of immich-machine-learning).
 - [x] AMD GPUs (Mesa VA-API) checked the same way.
 
 ## Notifications and monitoring
