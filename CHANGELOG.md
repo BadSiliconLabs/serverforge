@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.0: updates with rollback, one look for the app and the dashboard, Jellyfin themes, off-site backups from the app, Tailscale, Ubuntu 24.04 tested
 
 ### Changed
 - The dashboard and the app share one look: `design/tokens.json` holds the colours (light and dark), the
