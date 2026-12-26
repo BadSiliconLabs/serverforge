@@ -565,7 +565,7 @@
   },
   "/api/v1/status": {
    "get": {
-    "summary": "The server's state (setup.sh --status, plus live CPU, memory and disks) (admin accounts only)",
+    "summary": "The server's state (setup.sh --status, plus live CPU, memory and disks) (admin accounts only) With a GPU (gpu module): gpu, its model, how it is used (qsv, vaapi, nvenc), what it encodes and decodes, and how busy it is now (busy, video, temp_c; when the dashboard's sampler has a fresh sample).",
     "tags": [
      "server"
     ],

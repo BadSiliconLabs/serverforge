@@ -83,6 +83,8 @@ def load_config():
     c.setdefault("forge_dir", "/opt/serverforge")
     c.setdefault("config_path", "")
     c.setdefault("medialib_url", "http://127.0.0.1:8787")
+    c.setdefault("gpu_json", "/etc/serverforge/gpu/gpu.json")
+    c.setdefault("gpu_load", "/run/serverforge-gpu/load.json")
     c.setdefault("media_etc", "/etc/serverforge/media")
     c.setdefault("sso_passwords", "/etc/serverforge/sso/passwords.env")
     c.setdefault("sso_url", "")
@@ -273,7 +275,35 @@ def status():
                        "uptime": float(open("/proc/uptime").read().split()[0])}
     except (OSError, ValueError):
         pass
+    g = gpu_view()
+    if g:
+        doc["gpu"] = g
     return doc
+
+
+def gpu_view():
+    """the GPU the gpu module set up (model, how, what it encodes) and how busy it is now (the dashboard's sampler)"""
+    try:
+        with open(CFG["gpu_json"], encoding="utf-8") as f:
+            g = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(g, dict) or not g.get("model"):
+        return None
+    out = {k: g.get(k) for k in ("model", "vendor", "method", "encode", "decode", "reboot_pending")}
+    try:
+        with open(CFG["gpu_load"], encoding="utf-8") as f:
+            ld = json.load(f)
+        if isinstance(ld, dict) and ld.get("busy") is not None and time.time() - float(ld.get("time") or 0) < 60:
+            out["busy"] = ld["busy"]
+            for k in ("temp_c", "freq_mhz", "power_w"):
+                if ld.get(k) is not None:
+                    out[k] = ld[k]
+            if (ld.get("engines") or {}).get("video") is not None:
+                out["video"] = ld["engines"]["video"]
+    except (OSError, ValueError, TypeError):
+        pass
+    return out
 
 
 def config_view():

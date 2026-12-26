@@ -17,6 +17,7 @@
   file the dashboard reads (`intel_gpu_top` needs root for Intel; AMD's sysfs and `nvidia-smi` for the
   others); it is set up only when the gpu module recorded a GPU. `anvil` shows it too
   (`/run/serverforge-gpu/load.json`, readable by everyone: nothing secret in it).
+  The app's overview shows it too (`gpu` in `/api/v1/status`).
 - An encrypted config: `setup.sh -c config.env.age` (age; recognised by its header too) is decrypted in
   memory (`/dev/shm`, 0600) for the run and removed after, also when the run fails; the identity is
   `~/.config/serverforge/age-identity.txt` (root's) or `SF_AGE_IDENTITY`. So a config can live in git.
@@ -123,6 +124,10 @@
   and the keyfile for their phone, shown once (the app shows it as a QR code to scan), makes a keyfile for
   another device, gives a new password (signed out everywhere), revokes a device, removes someone. Not
   your own password or account from there. Audited.
+
+### Fixed
+- `setup.sh --status` stopped before answering whenever `sf-health` found a problem (or a link was down):
+  exactly when it is needed. The app's overview then showed no apps. It now answers with the problems.
 
 ## 1.10.0: the app's gateway, add-ons (Minecraft, Home Assistant), plugins, SSH from the app, NVIDIA, IPv6, signed releases
 

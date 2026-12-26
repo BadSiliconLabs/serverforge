@@ -139,7 +139,7 @@ cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
  "plugins_cmd": "$T/fake-sfp", "docker_cmd": "$T/fake-docker", "update_settle": 0, "app_update_cmd": "$HERE/docker/sf-app-update", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
- "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "proc": "$T/proc", "history_disk": "$T", "git_cmd": "$T/fake-git", "backup_state": "$T/bstate", "restic_env": "$T/restic.env", "systemctl_cmd": "$T/fake-systemctl", "restic_env_local": "$T/restic.env.local", "backup_ssh_dir": "$T/rootssh", "ssh_keyscan": "$T/fake-keyscan", "sftp_cmd": "$T/fake-sftp",
+ "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "proc": "$T/proc", "history_disk": "$T", "git_cmd": "$T/fake-git", "backup_state": "$T/bstate", "restic_env": "$T/restic.env", "systemctl_cmd": "$T/fake-systemctl", "restic_env_local": "$T/restic.env.local", "gpu_json": "$T/gpu.json", "gpu_load": "$T/gpuload.json", "backup_ssh_dir": "$T/rootssh", "ssh_keyscan": "$T/fake-keyscan", "sftp_cmd": "$T/fake-sftp",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -224,6 +224,14 @@ F="$(cl login "$T/maria-tablet.sfkey" 'family password 1' | jq -r .access)"
 [[ "$(cl GET /api/v1/media/titles "$F" | jq .code)" == 200 ]] && ok "family: the media catalog" || bad "family media"
 [[ "$(cl GET /api/v1/services "$F" | jq -r '[.body[].name] | join(",")')" == "Jellyfin" ]] && ok "family: only the apps meant for them" || bad "family services"
 [[ "$(cl GET /api/v1/status "$A" | jq -r '.body.host')" == box ]] && ok "admin: status" || bad "admin status"
+[[ "$(cl GET /api/v1/status "$A" | jq '.body | has("gpu")')" == false ]] && ok "no GPU set up: none in the status" || bad "gpu without one"
+echo '{"vendor":"intel","model":"Intel UHD 770","method":"qsv","encode":["h264","hevc"],"device":"/dev/dri/renderD128"}' >"$T/gpu.json"
+printf '{"time":%s,"busy":42.5,"engines":{"render":3,"video":42.5},"temp_c":55}' "$(date +%s)" >"$T/gpuload.json"
+[[ "$(cl GET /api/v1/status "$A" | jq -c '.body.gpu | [.model, .method, .busy, .video, .temp_c, has("device")]')" == '["Intel UHD 770","qsv",42.5,42.5,55,false]' ]] \
+  && ok "the GPU in the status: model, how, and how busy it is now" || bad "gpu: $(cl GET /api/v1/status "$A" | jq -c .body.gpu)"
+printf '{"time":1000,"busy":42.5}' >"$T/gpuload.json"
+[[ "$(cl GET /api/v1/status "$A" | jq -c '.body.gpu | has("busy")')" == false ]] && ok "an old load sample: left out" || bad "old gpu load"
+rm -f "$T/gpu.json" "$T/gpuload.json"
 
 echo "== media through the gateway"
 cl POST /api/v1/media/titles "$F" '{"query":"tmdb:438631","kind":"movie","evil":"x"}' >/dev/null
