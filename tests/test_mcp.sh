@@ -31,7 +31,7 @@ iserr() { jq -r "select(.id == $1) | .result.isError" <<<"$2"; }
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
 [[ "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$out")" == serverforge && "$(jq -r 'select(.id == 1) | .result.capabilities | has("tools")' <<<"$out")" == true ]] && ok "initialize: server info, tools capability" || bad "initialize: $out"
 [[ "$(wc -l <<<"$out")" -eq 2 ]] && ok "no answer to the notification" || bad "answered a notification"
-[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "addon_panel,addon_preview,addon_read,addon_run,addons_list,app_update,app_update_preview,app_updates,apply,audit,drift,dry_run,history,jellyfin_themes,list_modules,media_franchise,media_import,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,people,plugins_change,plugins_inspect,plugins_list,plugins_preview,status,templates" ]] && ok "seven setup tools (templates too), nine for the media catalog, five for plugins and themes, five for add-ons, three for updates, three from the gateway" || bad "tools: $out"
+[[ "$(jq -r 'select(.id == 2) | [.result.tools[].name] | sort | join(",")' <<<"$out")" == "addon_panel,addon_preview,addon_read,addon_run,addons_list,app_update,app_update_preview,app_updates,apply,audit,backups,drift,dry_run,history,jellyfin_themes,list_modules,media_franchise,media_import,media_know,media_related,media_search,media_set_status,media_titles,media_want,media_want_many,pending_steps,people,plugins_change,plugins_inspect,plugins_list,plugins_preview,status,templates" ]] && ok "seven setup tools (templates too), nine for the media catalog, five for plugins and themes, five for add-ons, three for updates, four from the gateway" || bad "tools: $out"
 
 C="$T/config.env"
 out="$(mcp "$(call 3 apply "{\"config\":\"$C\",\"approval_token\":\"made-up\"}")")"
@@ -254,10 +254,10 @@ EOS
 echo "== the gateway (read only)"
 cat >"$T/gw" <<'EOS'
 #!/bin/sh
-case "$1" in history) echo "{\"hours\":$2,\"points\":[]}" ;; user) echo '[{"name":"admin","role":"admin","devices":[]}]' ;; audit) echo '[{"action":"login"}]' ;; esac
+case "$1" in backups) echo '{"kind":"local","offsite":false}' ;; history) echo "{\"hours\":$2,\"points\":[]}" ;; user) echo '[{"name":"admin","role":"admin","devices":[]}]' ;; audit) echo '[{"action":"login"}]' ;; esac
 EOS
 chmod +x "$T/gw"
-out="$(SF_MCP_GATEWAY="$T/gw" mcp "$(call 95 history '{"hours":6}')" "$(call 96 people '{}')" "$(call 97 audit '{"n":5}')")"
-[[ "$(text 95 "$out" | jq -r .result.hours) $(text 96 "$out" | jq -r '.result[0].name') $(text 97 "$out" | jq -r '.result[0].action')" == "6 admin login" ]] && ok "history, people, audit: from sf-gateway" || bad "gateway tools: $out"
+out="$(SF_MCP_GATEWAY="$T/gw" mcp "$(call 95 history '{"hours":6}')" "$(call 96 people '{}')" "$(call 97 audit '{"n":5}')" "$(call 99 backups '{}')")"
+[[ "$(text 95 "$out" | jq -r .result.hours) $(text 96 "$out" | jq -r '.result[0].name') $(text 97 "$out" | jq -r '.result[0].action') $(text 99 "$out" | jq -r .result.offsite)" == "6 admin login false" ]] && ok "history, people, audit, backups: from sf-gateway" || bad "gateway tools: $out"
 out="$(SF_MCP_GATEWAY="$T/nope" mcp "$(call 98 people '{}')")"; [[ "$(iserr 98 "$out")" == true ]] && grep -q "not installed" < <(text 98 "$out") && ok "no gateway: said so" || bad "no gateway: $out"
 [[ $fail -eq 0 ]] && echo "MCP TESTS PASSED" || { echo "MCP TESTS FAILED"; exit 1; }

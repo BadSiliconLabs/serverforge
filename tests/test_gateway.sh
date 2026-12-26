@@ -420,6 +420,7 @@ r="$(cl GET /api/v1/backups "$A")"
 jq -e '.body | .configured and .kind == "rest" and .where == "nas.example.org" and .offsite and .result == "success" and .status.snapshots == 12 and (.next_run | startswith("Sun"))' <<<"$r" >/dev/null \
   && ! grep -q "s3cretpass" <<<"$r" && ok "backups: off-site (rest, its host only: no password), the last run, the next, what the repository holds" || bad "backups: $r"
 printf 'RESTIC_REPOSITORY=/var/backups/restic-repo\n' >"$T/restic.env"
+jq -e '.kind == "local"' < <(gw backups) >/dev/null && ok "sf-gateway backups: the same, as JSON (for the MCP server)" || bad "backups cli"
 [[ "$(cl GET /api/v1/backups "$A" | jq -c '.body | [.kind, .offsite]')" == '["local",false]' && "$(cl GET /api/v1/backups "$F" | jq .code)" == 403 ]] \
   && ok "backups: a local repository is not off-site; admins only" || bad "local backups"
 echo "== SSH from the app"

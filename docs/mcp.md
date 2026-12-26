@@ -70,6 +70,7 @@ for yes. See [Updates with rollback](updates.md).
 
 | Tool | What it does |
 |---|---|
+| `backups` | where the backups go (kind, host or path: never a password), off-site or not, the last run, the next, the size |
 | `history(hours?)` | CPU, memory, disk (%) and network (bytes/s) over time, sampled every 5 minutes |
 | `people` | the app's accounts (admins, family) and their devices, last seen; no keys or passwords |
 | `audit(n?)` | what was done through the app, newest first |

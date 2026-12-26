@@ -38,7 +38,7 @@ The apps' updates (the docker module's sf-app-update; the weekly check downloads
   app_update(name, approval_token)     recreate it on the new image; back to the old one by itself if it fails
 An update restarts the app (a minute without it): say which, and wait for yes.
 
-The app's gateway (read only): history(hours?) the CPU, memory, disk and network over time; people() the
+The app's gateway (read only): backups() where they go and how the last ran; history(hours?) the CPU, memory, disk and network over time; people() the
 accounts and their devices (no keys or passwords); audit(n?) what was done through the app.
 
 Add-ons (addons/<name>/ shipped, /etc/serverforge/addons/<name>/ your own), their panels:
@@ -738,6 +738,11 @@ OPS_TOOLS = {
         "description": "The server over time, from the app's gateway: CPU, memory and disk (%), network in/out (bytes/s), sampled every 5 minutes and averaged to at most 288 points.",
         "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"hours": {"type": "integer", "minimum": 1, "maximum": 720, "description": "default 24"}}},
         "run": lambda a: gateway_json(["history", str(int(a.get("hours") or 24))]),
+    },
+    "backups": {
+        "description": "The backups: where they go (the kind of repository and its host or path, never a password), whether that is off-site, the last run's result and time, the next one, and what the repository holds (snapshots, the latest, the size).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "run": lambda a: gateway_json(["backups"]),
     },
     "people": {
         "description": "The accounts of the app (admins and family) and their devices, with when each was last seen. No keys or passwords.",

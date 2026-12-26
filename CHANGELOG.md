@@ -28,7 +28,8 @@
 - Backups in the app: the backup script writes how each run went (`/var/lib/serverforge/backup/status.json`:
   snapshots, the latest, the size; no secrets); `/api/v1/backups` adds where they go (the kind of repository
   and its host or path, never a password or key), whether that is off-site, the last result and the next run.
-  The app's Backups screen shows it, and while the backups stay on this machine, what a copy elsewhere costs.
+  The app's Backups screen shows it, and while the backups stay on this machine, what a copy elsewhere costs;
+  `sf-gateway backups` and the MCP tool `backups` give the same.
 - `JELLYFIN_INTRO_SKIPPER="yes"`: the Intro Skipper plugin with its own catalog, in one setting ("Skip intro" in
   Jellyfin's players). Verified on the VM: 12.0.8.0, for Jellyfin 12.4, active.
 - `RECYCLARR="1080p"` / `"2160p"`: the TRaSH guides' quality profiles and custom formats in Sonarr and Radarr,
