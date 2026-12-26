@@ -21,6 +21,7 @@ showing it to the user and getting their yes is still the agent's job.
 | Tool | What it does |
 |---|---|
 | `list_modules` | every module, what it does, baseline or destructive, the settings it reads |
+| `templates(name?)` | ready configs for common setups: the list, or one config's text to start `config.env` from |
 | `status` | system summary, health problems, connections, containers (with `update_ready`), pending steps |
 | `pending_steps` | the manual steps still waiting (pass them on word for word) |
 | `drift` | managed files edited by hand or removed (the next run puts them back) |

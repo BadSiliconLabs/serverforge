@@ -13,7 +13,8 @@
 
 ### Added
 - Config templates: `./setup.sh --template NAME` prints a ready config for a common setup (`minimal`,
-  `docker-host`, `home-media`, `family-cloud`, `media-tv`); `--template list` (and `--json`) lists them. A
+  `docker-host`, `home-media`, `family-cloud`, `media-tv`); `--template list` (and `--json`) lists them; the
+  MCP server has them too (`templates`). A
   test keeps each one's modules and settings real (no typo silently ignored) and dry-runs it.
 - `POOL_SPINDOWN="20"`: the pool's spinning disks (data and parity; never an SSD or the system disk) spin
   down after that many idle minutes, with hd-idle; `no` turns it off again.

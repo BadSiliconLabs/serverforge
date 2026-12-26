@@ -3,6 +3,7 @@
 
 Tools:
   list_modules            every module, what it does, the settings it reads
+  templates(name?)        ready configs for common setups (the list, or one to start config.env from)
   status                  how the server is doing (setup.sh --status --json)
   pending_steps           manual steps still waiting (setup.sh --steps --json)
   drift                   managed files edited by hand or removed since the last run (setup.sh --drift --json)
@@ -59,6 +60,7 @@ SF_MCP_SETUP points at setup.sh (default: ../setup.sh next to this file). Part o
 """
 import hashlib
 import hmac
+import re as _re_t
 import json
 import os
 import secrets
@@ -69,6 +71,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETUP = os.environ.get("SF_MCP_SETUP", os.path.join(os.path.dirname(HERE), "setup.sh"))
 TOKEN_TTL = int(os.environ.get("SF_MCP_TOKEN_TTL", "1800"))
+_re_tpl = _re_t.compile(r"[a-z0-9-]+")
 KEY = secrets.token_bytes(32)          # tokens are only valid within this server process
 ISSUED = {}                            # token -> (fingerprint, issued_at)
 PROTOCOL = "2025-06-18"
@@ -157,6 +160,16 @@ def check_config(config):
         raise ValueError("config must be the absolute path of a config.env on the server")
     if not os.path.isfile(config):
         raise ValueError(f"no such config file: {config}")
+
+
+def tool_templates(a):
+    name = a.get("name")
+    tdir = os.path.join(os.path.dirname(SETUP), "templates")
+    if not name:
+        return run_setup(["--template", "list"])[0]
+    if not _re_tpl.fullmatch(str(name)) or not os.path.isfile(os.path.join(tdir, name + ".env")):
+        return {"ok": False, "error": f"no template {name!r} (templates without a name lists them)"}
+    return {"ok": True, "name": name, "config": open(os.path.join(tdir, name + ".env"), encoding="utf-8").read()}
 
 
 def tool_dry_run(a):
@@ -263,6 +276,11 @@ TOOLS = {
         "description": "How the server is doing: system summary, open health problems, connections, containers, pending manual steps.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "run": lambda a: run_setup(["--status"])[0],
+    },
+    "templates": {
+        "description": "Ready configs for common setups (minimal, docker-host, home-media, family-cloud, media-tv): without name, the list with a description each; with name, that config's text to start the user's config.env from (then edit it with them, and dry_run).",
+        "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"name": {"type": "string", "pattern": "^[a-z0-9-]+$"}}},
+        "run": lambda a: tool_templates(a),
     },
     "pending_steps": {
         "description": "The manual steps serverforge could not do, still waiting for the user (pass them on word for word).",
