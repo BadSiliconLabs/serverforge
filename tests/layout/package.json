@@ -1,0 +1,6 @@
+{
+  "name": "serverforge-layout-tests",
+  "private": true,
+  "description": "The dashboard's layout test (tests/test_dashboard_layout.sh): npm install && npx playwright install chromium",
+  "devDependencies": { "playwright": "1.49.1" }
+}

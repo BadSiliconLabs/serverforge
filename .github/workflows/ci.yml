@@ -12,6 +12,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck jq restic qrencode openssh-client caddy zsh age python3-cairosvg python3-cryptography python3-numpy python3-pil fonts-dejavu-core ffmpeg
+      # the dashboard's layout test (tests/test_dashboard_layout.sh): playwright and its chromium
+      - name: Playwright for the layout test
+        run: |
+          cd tests/layout && npm install --no-audit --no-fund && sudo npx playwright install --with-deps chromium
       # docker compose (preinstalled on the runner) and caddy check the generated compose files
       # and Caddy sites for real; the tests skip those checks where the tools are missing.
       # --system: the runner is a throwaway VM, so the tests that install real files may run too

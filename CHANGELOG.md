@@ -40,6 +40,9 @@
   something else is never overwritten; hostnames taken out are unpublished and the records serverforge
   made removed. The account and tunnel come from the tunnel token; the API token is kept root-only and
   sent from a 0600 file, never on a command line.
+- A layout test for the dashboard (`tests/test_dashboard_layout.sh`): every view at phone and desktop width,
+  light and dark, must fit the screen (no sideways scrolling, nothing sticking out), with a screenshot of each.
+  It needs playwright (`tests/layout/`); CI installs it, elsewhere the test is skipped.
 - Tests: a module run inside `&&`, `||` or `if` has errexit off (bash ignores `set -e` there, even when the
   helper sets it), so a failure halfway through passed unnoticed; 14 such calls rewritten, and
   `tools/lint-tests.py` (part of the lint step) keeps it so. Two tests no longer leave their servers running.

@@ -1,3 +1,5 @@
 config.env
 __pycache__/
 *.pyc
+tests/layout/node_modules
+tests/layout/package-lock.json
