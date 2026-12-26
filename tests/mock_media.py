@@ -428,6 +428,8 @@ class H(BaseHTTPRequestHandler):
                     bz["languages"] = vals
                 elif k == "languages-profiles":
                     bz["profiles"] = json.loads(vals[0])
+                elif k == "settings-general-enabled_providers":     # a list: the field repeated
+                    bz["settings"].setdefault("general", {})["enabled_providers"] = vals
                 elif k.startswith("settings-"):
                     _, sec, key = k.split("-", 2)
                     v = vals[0]

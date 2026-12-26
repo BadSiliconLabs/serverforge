@@ -126,6 +126,7 @@ check "jellyseerr initialized"               '.js.initialized == true and .js.lo
 check "jellyseerr told the server is Jellyfin (Seerr would take it for Emby)" '.js.server_type == 2'
 check "jellyseerr wired to radarr+sonarr"    '(.js.radarr.hostname=="radarr" and .js.radarr.apiKey=="radarrkey" and .js.radarr.activeProfileId==4) and (.js.sonarr.hostname=="sonarr" and .js.sonarr.activeDirectory=="/data/x")'
 check "bazarr connected to sonarr + radarr (container names, their keys)" '.bz.settings.general.use_sonarr and .bz.settings.general.use_radarr and .bz.settings.sonarr.ip == "sonarr" and .bz.settings.sonarr.port == 8989 and .bz.settings.sonarr.apikey == "sonarrkey" and .bz.settings.radarr.apikey == "radarrkey"'
+check "bazarr: the subtitle providers that need no account (none were chosen yet)" '.bz.settings.general.enabled_providers == ["embeddedsubtitles","yifysubtitles","tvsubtitles","subf2m"]'
 check "bazarr languages profile (en, it) default for series and movies" '.bz.languages == ["en","it"] and (.bz.profiles | length == 1 and .[0].name == "serverforge" and ([.[0].items[].language] == ["en","it"])) and .bz.settings.general.serie_default_profile == 1 and .bz.settings.general.movie_default_enabled'
 
 cp "$T/state.json" "$T/state1.json"
@@ -165,7 +166,8 @@ grep -q "Settings > Sonarr: enable" "$STEPS_T/medialink.txt" && echo "  ok   baz
 printf 'general:\n  use_radarr: true\n  use_sonarr: true\n' >>"$T/appdata/bazarr/config/config.yaml"
 run_steps medialink
 grep -q "Bazarr (http://127.0.0.1:6767) is connected to Sonarr/Radarr" "$STEPS_T/medialink.txt" && ! grep -q "Settings > Sonarr: enable" "$STEPS_T/medialink.txt" \
-  && echo "  ok   bazarr connected: only the providers are left" || { echo "  FAIL bazarr linked steps"; fail=1; }
+  && grep -q "Providers that need no account are on" "$STEPS_T/medialink.txt" \
+  && echo "  ok   bazarr connected: the free providers are on; an account provider suggested" || { echo "  FAIL bazarr linked steps"; fail=1; }
 grep -q "Jellyseerr" "$STEPS_T/medialink.txt" && { echo "  FAIL jellyseerr wizard shown although it is set up"; fail=1; } || echo "  ok   jellyseerr wizard hidden (automated)"
 grep -q "ARR_USER" "$STEPS_T/medialink.txt" && echo "  ok   arr login pointer present" || { echo "  FAIL arr login pointer"; fail=1; }
 grep -q "Authentication = Forms" "$STEPS_T/medialink.txt" && { echo "  FAIL arr login step shown although enabled"; fail=1; } || echo "  ok   arr login step hidden (automated)"

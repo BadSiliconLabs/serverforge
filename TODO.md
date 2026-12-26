@@ -153,7 +153,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [x] A notification when a wanted title arrives (sf-notify + the catalog).
 - [x] Import a watchlist into the catalog (Letterboxd, Trakt, IMDb lists).
 - [x] "Upcoming": wanted titles not released yet, with their dates (dashboard and app).
-- [ ] Subtitle providers set up where they need no account.
+- [x] Subtitle providers set up where they need no account (`BAZARR_PROVIDERS=auto`).
 
 ## Access from outside
 

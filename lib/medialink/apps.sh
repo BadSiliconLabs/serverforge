@@ -164,9 +164,10 @@ EOF
 }
 
 # Bazarr (subtitles): connected to Sonarr and Radarr, and, the first time (no languages profile yet), a
-# profile "serverforge" with BAZARR_LANGUAGES as the default for series and movies. The subtitle
-# providers stay yours to pick: most want an account of your own. Bazarr takes form fields named
-# settings-<section>-<key>, like its own web UI sends them.
+# profile "serverforge" with BAZARR_LANGUAGES as the default for series and movies. Subtitle providers:
+# BAZARR_PROVIDERS=auto turns on the ones that need no account while none are chosen (most others want an
+# account of your own); a list sets exactly those. Bazarr takes form fields named settings-<section>-<key>
+# (a list as the same field repeated), like its own web UI sends them.
 _ml_bazarr() {
   local base yaml="$MEDIA_CONFIG_ROOT/bazarr/config/config.yaml" key="" i hdr pairs profiles out
   base="http://$ML_HOST:$(_ml_port bazarr)"
@@ -184,6 +185,19 @@ _ml_bazarr() {
       '. + [["settings-general-use_\($a)", "true"], ["settings-\($a)-ip", $a], ["settings-\($a)-port", $p],
             ["settings-\($a)-base_url", "/"], ["settings-\($a)-ssl", "false"], ["settings-\($a)-apikey", $ENV.AK]]' <<<"$pairs")"
   done
+  # subtitle providers: "auto" = the ones that need no account, as long as you have not chosen any yourself;
+  # a list = exactly those (every run); "none" = left as they are
+  local cur want=""
+  cur="$(_ml_http GET "$base/api/system/settings" "X-API-KEY: $key" | jq -r '.general.enabled_providers // [] | join(" ")' 2>/dev/null || true)"
+  case "${BAZARR_PROVIDERS:-auto}" in
+    none) ;;
+    auto) [[ -n "$cur" ]] || want="$BAZARR_FREE_PROVIDERS" ;;
+    *) [[ "$cur" == "$BAZARR_PROVIDERS" ]] || want="$BAZARR_PROVIDERS" ;;
+  esac
+  if [[ -n "$want" ]]; then
+    pairs="$(jq -c --arg p "$want" '. + ($p | split(" ") | map(select(. != "")) | map(["settings-general-enabled_providers", .]))' <<<"$pairs")"
+    log "bazarr: subtitle providers: $want"
+  fi
   profiles="$(_ml_http GET "$base/api/system/languages/profiles" "X-API-KEY: $key")" || return 1
   if [[ "$(jq 'length' <<<"$profiles")" == 0 ]]; then
     # ISO 639-1 codes; the profile asks for each of them, normal subtitles (not forced, not hearing-impaired)

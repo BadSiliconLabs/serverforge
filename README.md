@@ -593,7 +593,11 @@ definition|SomePrivateSite|-||username=me;password=secret
 Re-run any time after editing the files: `sudo ./setup.sh -c config.env -m medialink -y`.
 Changed your mind about being prompted? Delete `usenet.skip` / `indexers.skip` in `ML_DIR`.
 
-Not automated: Bazarr and anything that needs an account you have not given it. If you finished
+Bazarr is connected to Sonarr and Radarr, gets a languages profile (`BAZARR_LANGUAGES`) and the subtitle
+providers that need no account (`BAZARR_PROVIDERS="auto"`: subtitles inside the files, YIFY, TVsubtitles,
+Subf2m); add one with an account of yours (OpenSubtitles.com) in Bazarr for better matches.
+
+Not automated: anything that needs an account you have not given it. If you finished
 Jellyfin's wizard by hand before running this, put an admin `JF_USER` / `JF_PASS` into
 `credentials.env` so it can manage plugins and libraries.
 

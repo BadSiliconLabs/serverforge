@@ -12,6 +12,9 @@
   and a coloured initial for each app.
 
 ### Added
+- Subtitles out of the box: Bazarr gets the providers that need no account (subtitles inside the files,
+  YIFY, TVsubtitles, Subf2m) while none are chosen (`BAZARR_PROVIDERS="auto"`); a list sets
+  exactly those; `none` leaves them to you. The manual steps suggest one with an account for better matches.
 - Cloudflare Tunnel hostnames from the config: `CFTUNNEL_HOSTS="jellyfin=watch.example.com seerr"` (with
   `CFTUNNEL_ZONE` and `CFTUNNEL_API_TOKEN`) sets the tunnel's public hostnames to exactly that list through
   Cloudflare's API and creates their DNS records (proxied CNAMEs to the tunnel); a record that exists for

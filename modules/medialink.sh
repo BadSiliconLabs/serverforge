@@ -79,6 +79,11 @@ module_medialink() {
   cfg JELLYFIN_METADATA_LANG "en"
   cfg BAZARR_LANGUAGES "$JELLYFIN_METADATA_LANG"
   [[ "$BAZARR_LANGUAGES" =~ ^[a-z]{2}( [a-z]{2})*$ ]] || die "BAZARR_LANGUAGES: two-letter language codes separated by spaces (e.g. \"en it\")"
+  cfg BAZARR_PROVIDERS "auto"
+  # the subtitle providers that need no account: subtitles inside the files, YIFY (films), TVsubtitles (series),
+  # Subf2m (AnimeTosho is not here: in Bazarr it needs an AniDB integration as well)
+  BAZARR_FREE_PROVIDERS="embeddedsubtitles yifysubtitles tvsubtitles subf2m"
+  [[ "$BAZARR_PROVIDERS" =~ ^(auto|none|[a-z0-9_]+( [a-z0-9_]+)*)$ ]] || die "BAZARR_PROVIDERS: auto, none, or Bazarr provider names separated by spaces (e.g. \"opensubtitlescom yifysubtitles\")"
 
   ML_FAILS=0
   ML_SKIPPED=()

@@ -603,7 +603,9 @@ steps_medialink() {
   fi
   if _s_has bazarr && _s_bazarr_linked; then
     n=$((n+1)); body+="  $n. Bazarr (http://127.0.0.1:6767) is connected to Sonarr/Radarr and looks for subtitles in: ${BAZARR_LANGUAGES:-${JELLYFIN_METADATA_LANG:-en}}.
-     One thing left: Settings > Providers > add at least one (most want your own free account, e.g. OpenSubtitles.com).
+$( [[ "${BAZARR_PROVIDERS:-auto}" == none ]] && echo "     One thing left: Settings > Providers > add at least one (most want your own free account, e.g. OpenSubtitles.com)." \
+   || echo "     Providers that need no account are on (subtitles inside the files, YIFY, TVsubtitles, Subf2m). For more
+     and better matches add one with a free account of yours: Settings > Providers > OpenSubtitles.com.")
 "
   elif _s_has bazarr; then
     n=$((n+1)); body+="  $n. Bazarr (http://127.0.0.1:6767) - subtitles:
