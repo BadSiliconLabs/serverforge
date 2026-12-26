@@ -184,7 +184,8 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 
 ## Operations (more)
 
-- [ ] An off-site backup wizard (Backblaze B2 / S3 / a friend's server over SFTP), with the cost estimate.
+- [ ] An off-site backup wizard (Backblaze B2 / S3 / a friend's server over SFTP), with the cost estimate. (The app's
+      Backups screen shows where they go and the estimate; setting the repository and its keys is still by hand.)
 - [x] Split the largest files (medialink ~950 lines, setup.sh ~650, dashboard app ~1150): medialink in `lib/medialink/`, the dashboard's collectors in `dashboard/`; setup.sh ~600.
 - [ ] Split `gateway/sf-gateway` (~1950 lines) into a package installed next to it (routes, add-ons, SSH relay, history).
 - [ ] A small documentation website with screenshots of the dashboard.

@@ -24,7 +24,7 @@ run_backup() { # ETC_DIR [VAR=value...] -> RC
     set -Eeuo pipefail
     export PATH="$T/bin:$PATH" DRY_RUN=0 ASSUME_YES=1 CURRENT_MODULE=backup
     export FORGE_DIR="$HERE" RESTIC_ETC="$etc" SF_SBIN_DIR="$T/sbin" SYSTEMD_UNIT_DIR="$T/units" BACKUP_DIR="$T/backups" SF_BACKUP_D="$T/no-registry"
-    export RESTIC_REPOSITORY="" RESTIC_PASSWORD="" BACKUP_PATHS="$T/data $T/missing" FSTAB="$T/no-fstab"
+    export RESTIC_REPOSITORY="" RESTIC_PASSWORD="" BACKUP_PATHS="$T/data $T/missing" FSTAB="$T/no-fstab" SF_BACKUP_STATE="$T/state"
     for kv in "$@"; do export "${kv?}"; done
     # shellcheck disable=SC1091
     . "$HERE/lib/common.sh"; detect_os; PKG="none"
@@ -48,6 +48,8 @@ grep -q 'RESTIC_PASSWORD=' "$T/etc/env" && bad "password still in the env file" 
 
 echo "== the generated backup script"
 if "$T/sbin/serverforge-backup" >"$T/run.log" 2>&1; then ok "backup ran"; else bad "backup failed"; cat "$T/run.log"; fi
+jq -e '.ok == true and .snapshots == 1 and (.last | test("^20")) and .size > 0 and (.at | type) == "number"' "$T/state/status.json" >/dev/null \
+  && ok "how it went, for the app: ok, snapshots, the latest, the size (no secrets)" || bad "status.json: $(cat "$T/state/status.json" 2>/dev/null)"
 [[ "$(snapshots "$T/etc")" == 1 ]] && ok "one snapshot" || bad "snapshot count $(snapshots "$T/etc")"
 grep -q "skipping missing path: $T/missing" "$T/run.log" && ok "missing path skipped, not fatal" || bad "missing path handling"
 [[ ! -e "$T/pwned" ]] && ok "still nothing executed" || bad "password executed by the script"

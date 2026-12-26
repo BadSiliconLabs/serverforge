@@ -108,8 +108,9 @@ EOF
     log "moved $(wc -l <<<"$legacy_extras") extra setting(s) from $etc/env to $etc/env.local"
   fi
 
-  local reg="${SF_BACKUP_D:-/etc/serverforge/backup.d}"
+  local reg="${SF_BACKUP_D:-/etc/serverforge/backup.d}" state="${SF_BACKUP_STATE:-/var/lib/serverforge/backup}"
   run install -d -m 0700 "$reg"
+  run install -d -m 0700 "$state"
   write_file "$sbin/serverforge-backup" 0750 <<EOF
 #!/usr/bin/env bash
 # managed by serverforge (module: backup)
@@ -146,6 +147,12 @@ restic backup --one-file-system --exclude-caches "\${excludes[@]}" "\${paths[@]}
 restic forget --prune --keep-daily $BACKUP_KEEP_DAILY --keep-weekly $BACKUP_KEEP_WEEKLY --keep-monthly $BACKUP_KEEP_MONTHLY
 # structure check daily; once a week also read back 5% of the data (costs download traffic on cloud storage)
 if [[ "\$(date +%u)" == "7" ]]; then restic check --read-data-subset=5%; else restic check; fi
+# how it went, for the app and the dashboard (what is in the repository, no secrets)
+snaps="\$(restic snapshots --json 2>/dev/null || echo '[]')"; stats="\$(restic stats --mode raw-data --json 2>/dev/null || echo '{}')"
+jq -n --argjson s "\$snaps" --argjson t "\$stats" --argjson rc "\$rc" \
+  '{at: (now | floor), ok: (\$rc == 0), snapshots: (\$s | length), last: ((\$s | map(.time) | max) // null),
+    size: (\$t.total_size // null), size_uncompressed: (\$t.total_uncompressed_size // null)}' >"$state/status.json.tmp" \
+  && mv "$state/status.json.tmp" "$state/status.json" || true
 exit "\$rc"
 EOF
 

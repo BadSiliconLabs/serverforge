@@ -105,6 +105,9 @@ def load_config():
     c.setdefault("nas_shares", [])          # its share names (NAS_SAMBA_SHARES)
     c.setdefault("proc", "/proc")
     c.setdefault("history_disk", "/")       # the filesystem whose fill the history follows
+    c.setdefault("backup_state", "/var/lib/serverforge/backup")   # what the backup script writes after each run
+    c.setdefault("restic_env", "/etc/restic/env")
+    c.setdefault("systemctl_cmd", "systemctl")
     c.setdefault("history_every", 300)      # seconds between samples; 30 days are kept
     c.setdefault("app_update_cmd", "/usr/local/sbin/sf-app-update")
     c.setdefault("update_wait", 90)         # seconds an updated container has to come up healthy
@@ -372,6 +375,42 @@ def run_update(name, user, devname, ip):
     with UPDATES_LOCK:
         UPDATES[name] = dict(doc, running=False, finished=time.time())
 
+
+
+# ---------------------------------------------------------------- backups (the backup module), as the app shows them
+
+def backups_info():
+    """Where the backups go (the kind of repository and its host or path: never a password or key), how the last
+    run went (systemd), what the repository holds (the backup script's status file), and when the next run is."""
+    repo = env_file(CFG["restic_env"]).get("RESTIC_REPOSITORY", "")
+    kind, where = None, None
+    if repo:
+        m = re.match(r"^(sftp|s3|b2|rest|rclone|azure|gs|swift):(.*)$", repo)
+        kind, rest = (m.group(1), m.group(2)) if m else ("local", repo)
+        if kind == "sftp":
+            where = re.sub(r"^(?:[^@/]+@)?([^:/]+).*$", r"\1", rest.replace("//", "", 1))
+        elif kind in ("rest", "s3"):
+            u = urllib.parse.urlparse(rest if "://" in rest else "https://" + rest)
+            where = u.hostname or rest.split("/")[0]
+        elif kind in ("b2", "gs", "azure", "swift", "rclone"):
+            where = rest.split(":")[0].split("/")[0]
+        else:
+            where = rest
+    try:
+        st = json.load(open(os.path.join(CFG["backup_state"], "status.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        st = None
+
+    def show(unit, prop):
+        try:
+            return subprocess.run([CFG["systemctl_cmd"], "show", "-p", prop, "--value", unit], capture_output=True, text=True, timeout=10).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+    nxt = show("serverforge-backup.timer", "NextElapseUSecRealtime")
+    return {"configured": bool(repo), "kind": kind, "where": where, "offsite": kind not in (None, "local"),
+            "result": show("serverforge-backup.service", "Result") or None,
+            "last_run": show("serverforge-backup.service", "ExecMainExitTimestamp") or None,
+            "next_run": nxt if nxt and nxt != "n/a" else None, "status": st}
 
 class Api(BaseHTTPRequestHandler):
     server_version = "sf-gateway"
@@ -962,6 +1001,8 @@ class Api(BaseHTTPRequestHandler):
             if hours not in (6, 24, 168, 720):
                 raise ValueError("hours: 6, 24, 168 or 720")
             return self.send(200, {"hours": hours, "every": int(CFG["history_every"]), "points": history_points(c, hours)})
+        if p == "/api/v1/backups" and m == "GET":
+            return self.send(200, backups_info())
         if p == "/api/v1/alerts" and m == "GET":
             r = subprocess.run(["sf-health", "--status"], capture_output=True, text=True, timeout=60) if os.path.exists("/usr/local/sbin/sf-health") else None
             lines = [l for l in (r.stdout.splitlines() if r else []) if l.strip() and l.strip() != "all good"]

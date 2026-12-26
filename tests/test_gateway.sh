@@ -139,7 +139,7 @@ cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
  "plugins_cmd": "$T/fake-sfp", "docker_cmd": "$T/fake-docker", "update_settle": 0, "app_update_cmd": "$HERE/docker/sf-app-update", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
- "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "proc": "$T/proc", "history_disk": "$T", "git_cmd": "$T/fake-git",
+ "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "proc": "$T/proc", "history_disk": "$T", "git_cmd": "$T/fake-git", "backup_state": "$T/bstate", "restic_env": "$T/restic.env", "systemctl_cmd": "$T/fake-systemctl",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -412,6 +412,16 @@ jq -e '.code == 200 and (.body.points | length) == 2 and .body.points[1].rx == 1
 jq -e '.hours == 24 and (.points | length) == 2 and .every_seconds > 0' < <(gw history 24) >/dev/null && ok "sf-gateway history: the same samples, as JSON (for the MCP server)" || bad "history cli: $(gw history 24 | head -5)"
 jq -e 'map(.name) | index("admin") != null' < <(gw user list --json) >/dev/null && ! grep -qiE '"(pw|pub|private_key|password)"' < <(gw user list --json) \
   && jq -e '.[0] | has("action") and has("at")' < <(gw audit 3 --json) >/dev/null && ok "sf-gateway user list / audit --json: people and devices (no keys, no passwords), the audit" || bad "cli json: $(gw user list --json | head -5)"
+echo "== backups (what the app shows)"
+mkdir -p "$T/bstate"; printf '{"at": 1798240000, "ok": true, "snapshots": 12, "last": "2026-12-26T03:00:12Z", "size": 5368709120}\n' >"$T/bstate/status.json"
+printf '#!/bin/sh\ncase "$5 $3" in\n  *"serverforge-backup.service Result") echo success ;;\n  *"serverforge-backup.service ExecMainExitTimestamp") echo "Sat 2026-12-26 03:04:10 CET" ;;\n  *"serverforge-backup.timer NextElapseUSecRealtime") echo "Sun 2026-12-27 03:00:00 CET" ;;\nesac\n' >"$T/fake-systemctl"; chmod +x "$T/fake-systemctl"
+printf 'RESTIC_REPOSITORY=rest:https://backup:s3cretpass@nas.example.org:8000/forge\nRESTIC_PASSWORD_FILE=/etc/restic/password\n' >"$T/restic.env"
+r="$(cl GET /api/v1/backups "$A")"
+jq -e '.body | .configured and .kind == "rest" and .where == "nas.example.org" and .offsite and .result == "success" and .status.snapshots == 12 and (.next_run | startswith("Sun"))' <<<"$r" >/dev/null \
+  && ! grep -q "s3cretpass" <<<"$r" && ok "backups: off-site (rest, its host only: no password), the last run, the next, what the repository holds" || bad "backups: $r"
+printf 'RESTIC_REPOSITORY=/var/backups/restic-repo\n' >"$T/restic.env"
+[[ "$(cl GET /api/v1/backups "$A" | jq -c '.body | [.kind, .offsite]')" == '["local",false]' && "$(cl GET /api/v1/backups "$F" | jq .code)" == 403 ]] \
+  && ok "backups: a local repository is not off-site; admins only" || bad "local backups"
 echo "== SSH from the app"
 mkdir -p "$T/home/.ssh" "$T/sshetc"
 echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB me@laptop" >"$T/home/.ssh/authorized_keys"

@@ -1938,6 +1938,26 @@
      }
     }
    }
+  },
+  "/api/v1/backups": {
+   "get": {
+    "summary": "The backups (backup module): where they go (kind: local, sftp, s3, b2, rest, ...; where: its host or path, never a password or key), whether that is off-site, the last run's result and time and the next one (systemd), and what the repository holds (the backup script's status after each run: snapshots, the latest, the size). Admin accounts only.",
+    "tags": [
+     "server"
+    ],
+    "responses": {
+     "200": {
+      "description": "configured, kind, where, offsite, result, last_run, next_run, status",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  }
 }
