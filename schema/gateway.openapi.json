@@ -603,7 +603,7 @@
   },
   "/api/v1/config": {
    "get": {
-    "summary": "The settings in config.env (secrets shown as \u2022\u2022\u2022) (admin accounts only)",
+    "summary": "The settings in config.env (secrets shown as •••) (admin accounts only)",
     "tags": [
      "server"
     ],
@@ -1955,6 +1955,64 @@
         }
        }
       }
+     }
+    }
+   }
+  },
+  "/api/v1/backups/target": {
+   "post": {
+    "summary": "An off-site target for the backups (the app's wizard). kind b2 (bucket, key_id, key), s3 (endpoint, bucket, access_key, secret_key, region?) or sftp (host, user, path, port?). The storage's keys go into a block of their own in /etc/restic/env.local (root-only; your own lines there stay); they are never answered or audited. SFTP is two steps: the first makes this server's own key (/root/.ssh/serverforge-backup) and answers its public half and the host's fingerprints; step=save with the fingerprint the user confirmed records that host key, writes an ssh alias and tests a login. The answer's set and modules go to /api/v1/plan: RESTIC_REPOSITORY changes only through plan, approve, apply. Admin accounts only; audited.",
+    "tags": [
+     "server"
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "kind"
+        ],
+        "properties": {
+         "kind": {
+          "type": "string",
+          "enum": [
+           "b2",
+           "s3",
+           "sftp"
+          ]
+         },
+         "step": {
+          "type": "string",
+          "enum": [
+           "prepare",
+           "save"
+          ]
+         },
+         "fingerprint": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "set ({RESTIC_REPOSITORY}) and modules (['backup']); or, SFTP's first step: public_key, fingerprints",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "a missing or bad value"
+     },
+     "409": {
+      "description": "SFTP: the fingerprint is not the host's, or the login failed (the key is not in authorized_keys there yet)"
      }
     }
    }

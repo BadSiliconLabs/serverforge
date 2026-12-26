@@ -30,6 +30,13 @@
   and its host or path, never a password or key), whether that is off-site, the last result and the next run.
   The app's Backups screen shows it, and while the backups stay on this machine, what a copy elsewhere costs;
   `sf-gateway backups` and the MCP tool `backups` give the same.
+- Off-site backups from the app: a short wizard (Backblaze B2, S3 storage, or a friend's server over SFTP).
+  The storage's keys go into a block of their own in `/etc/restic/env.local` (root-only; your own lines
+  stay) and are never answered or audited; `RESTIC_REPOSITORY` then changes through the usual plan,
+  approve, apply. For SFTP the server makes a key of its own (`/root/.ssh/serverforge-backup`), shows its
+  public half to add on the friend's server, records that server's host key only once you pick the
+  fingerprint they read out, writes an ssh alias (`serverforge-backup`, strict host key checking) and tests
+  a login before anything changes. `POST /api/v1/backups/target`, admins only, audited.
 - `JELLYFIN_INTRO_SKIPPER="yes"`: the Intro Skipper plugin with its own catalog, in one setting ("Skip intro" in
   Jellyfin's players). Verified on the VM: 12.0.8.0, for Jellyfin 12.4, active.
 - `RECYCLARR="1080p"` / `"2160p"`: the TRaSH guides' quality profiles and custom formats in Sonarr and Radarr,

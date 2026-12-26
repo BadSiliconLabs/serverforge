@@ -109,6 +109,11 @@ def load_config():
     c.setdefault("backup_state", "/var/lib/serverforge/backup")   # what the backup script writes after each run
     c.setdefault("restic_env", "/etc/restic/env")
     c.setdefault("systemctl_cmd", "systemctl")
+    c.setdefault("restic_env_local", "/etc/restic/env.local")   # the storage's keys, root-only (the backup module reads it)
+    c.setdefault("backup_ssh_dir", "/root/.ssh")                # the SFTP target's key, known host and alias
+    c.setdefault("ssh_keygen", "ssh-keygen")
+    c.setdefault("ssh_keyscan", "ssh-keyscan")
+    c.setdefault("sftp_cmd", "sftp")
     c.setdefault("history_every", 300)      # seconds between samples; 30 days are kept
     c.setdefault("app_update_cmd", "/usr/local/sbin/sf-app-update")
     c.setdefault("update_wait", 90)         # seconds an updated container has to come up healthy
@@ -412,6 +417,110 @@ def backups_info():
             "result": show("serverforge-backup.service", "Result") or None,
             "last_run": show("serverforge-backup.service", "ExecMainExitTimestamp") or None,
             "next_run": nxt if nxt and nxt != "n/a" else None, "status": st}
+
+
+# ---------------------------------------------------------------- an off-site target for the backups (the app's wizard)
+# The storage's keys go into /etc/restic/env.local (root-only, a block of ours; the rest of the file stays); the app
+# then changes RESTIC_REPOSITORY through a plan (dry run, the user's yes, apply), and the backup module creates the
+# repository there. SFTP (a friend's server): this server gets a key of its own, the user puts its public half on that
+# server and confirms the server's fingerprint (shown here); only then is it saved.
+ENV_BEGIN, ENV_END = "# >>> serverforge backup target (managed by the app: replaced when you set another)", "# <<< serverforge backup target"
+
+
+def _env_block(lines):
+    path = CFG["restic_env_local"]
+    try:
+        old = open(path, encoding="utf-8").read()
+    except OSError:
+        old = ""
+    old = re.sub(re.escape(ENV_BEGIN) + r".*?" + re.escape(ENV_END) + r"\n?", "", old, flags=re.S)
+    text = (old.rstrip("\n") + "\n" if old.strip() else "") + ENV_BEGIN + "\n" + "".join(f"{l}\n" for l in lines) + ENV_END + "\n"
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def _scan(host, port):
+    """the host's keys as ssh-keyscan sees them: [(line for known_hosts, 'SHA256:...')]"""
+    r = subprocess.run([CFG["ssh_keyscan"], "-T", "8", "-p", str(port), host], capture_output=True, text=True, timeout=20)
+    out = []
+    for line in r.stdout.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        fp = subprocess.run([CFG["ssh_keygen"], "-lf", "-"], input=line, capture_output=True, text=True, timeout=10).stdout.split()
+        if len(fp) > 1:
+            out.append((line.strip(), fp[1]))
+    return out
+
+
+def backup_target(d):
+    kind = d.get("kind")
+    hostname = re.sub(r"[^a-z0-9-]", "", socket.gethostname().split(".")[0].lower()) or "server"
+    if kind == "b2":
+        bucket, kid, key = str(d.get("bucket", "")), str(d.get("key_id", "")), str(d.get("key", ""))
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{4,48}[a-z0-9]", bucket) or not re.fullmatch(r"[A-Za-z0-9]{10,40}", kid) or not re.fullmatch(r"[A-Za-z0-9/+=]{20,80}", key):
+            raise ValueError("bucket (6 to 50 of a-z 0-9 -), key_id and key as Backblaze shows them")
+        _env_block([f"B2_ACCOUNT_ID={kid}", f"B2_ACCOUNT_KEY={key}"])
+        return 200, {"set": {"RESTIC_REPOSITORY": f"b2:{bucket}:{hostname}"}, "modules": ["backup"]}
+    if kind == "s3":
+        ep, bucket = str(d.get("endpoint", "")).strip().rstrip("/"), str(d.get("bucket", ""))
+        ak, sk, region = str(d.get("access_key", "")), str(d.get("secret_key", "")), str(d.get("region", ""))
+        if not re.fullmatch(r"(https?://)?[A-Za-z0-9.-]+(:\d+)?", ep) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket) \
+                or not re.fullmatch(r"[A-Za-z0-9]{8,128}", ak) or not re.fullmatch(r"[A-Za-z0-9/+=_-]{16,128}", sk) or not re.fullmatch(r"[a-z0-9-]{0,30}", region):
+            raise ValueError("endpoint (host[:port]), bucket, access_key and secret_key as your storage shows them (region optional)")
+        _env_block([f"AWS_ACCESS_KEY_ID={ak}", f"AWS_SECRET_ACCESS_KEY={sk}"] + ([f"AWS_DEFAULT_REGION={region}"] if region else []))
+        return 200, {"set": {"RESTIC_REPOSITORY": f"s3:{ep}/{bucket}/{hostname}"}, "modules": ["backup"]}
+    if kind == "sftp":
+        host, user, path = str(d.get("host", "")), str(d.get("user", "")), str(d.get("path", ""))
+        port = int(d.get("port") or 22)
+        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host) or not re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", user) \
+                or not re.fullmatch(r"/[A-Za-z0-9._/ -]{1,200}", path) or not 0 < port < 65536:
+            raise ValueError("host, user, an absolute path on that server, and its SSH port")
+        sdir = CFG["backup_ssh_dir"]
+        os.makedirs(sdir, mode=0o700, exist_ok=True)
+        key = os.path.join(sdir, "serverforge-backup")
+        if not os.path.exists(key):
+            subprocess.run([CFG["ssh_keygen"], "-q", "-t", "ed25519", "-N", "", "-C", f"serverforge-backup@{hostname}", "-f", key],
+                           capture_output=True, timeout=30, check=True)
+        pub = open(key + ".pub", encoding="utf-8").read().strip()
+        scanned = _scan(host, port)
+        if not scanned:
+            return 409, {"error": f"{host}:{port} does not answer SSH (is it the right address and port?)"}
+        fps = sorted({f for _, f in scanned})
+        if d.get("step") != "save":
+            return 200, {"public_key": pub, "fingerprints": fps,
+                         "next": f"Put the public key in {user}'s ~/.ssh/authorized_keys on {host}, check the fingerprint with them, then save."}
+        if d.get("fingerprint") not in fps:
+            return 409, {"error": "that fingerprint is not the one the server shows now: check it with them again", "fingerprints": fps}
+        kh = os.path.join(sdir, "known_hosts")
+        have = open(kh, encoding="utf-8").read() if os.path.exists(kh) else ""
+        with open(kh, "a", encoding="utf-8") as f:
+            for line, fp in scanned:
+                if fp == d["fingerprint"]:
+                    entry = line if port == 22 else re.sub(r"^\S+", f"[{host}]:{port}", line)
+                    if entry not in have:
+                        f.write(entry + "\n")
+        conf = os.path.join(sdir, "config")
+        try:
+            ctext = open(conf, encoding="utf-8").read()
+        except OSError:
+            ctext = ""
+        ctext = re.sub(r"# >>> serverforge backup target.*?# <<< serverforge backup target\n?", "", ctext, flags=re.S)
+        ctext = (ctext.rstrip("\n") + "\n\n" if ctext.strip() else "") + (
+            f"# >>> serverforge backup target (managed by the app)\nHost serverforge-backup\n    HostName {host}\n    Port {port}\n"
+            f"    User {user}\n    IdentityFile {key}\n    IdentitiesOnly yes\n    StrictHostKeyChecking yes\n# <<< serverforge backup target\n")
+        fd = os.open(conf + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(ctext)
+        os.replace(conf + ".tmp", conf)
+        r = subprocess.run([CFG["sftp_cmd"], "-F", conf, "-o", "BatchMode=yes", "-b", "-", "serverforge-backup"], input="pwd\n",
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            return 409, {"error": f"{host} does not let this server in yet: is the public key in {user}'s ~/.ssh/authorized_keys?",
+                         "detail": (r.stderr or "").strip()[-200:]}
+        return 200, {"set": {"RESTIC_REPOSITORY": f"sftp:serverforge-backup:{path}"}, "modules": ["backup"]}
+    raise ValueError("kind: b2, s3 or sftp")
 
 class Api(BaseHTTPRequestHandler):
     server_version = "sf-gateway"
@@ -1004,6 +1113,12 @@ class Api(BaseHTTPRequestHandler):
             return self.send(200, {"hours": hours, "every": int(CFG["history_every"]), "points": history_points(c, hours)})
         if p == "/api/v1/backups" and m == "GET":
             return self.send(200, backups_info())
+        if p == "/api/v1/backups/target" and m == "POST":
+            d = self.body()
+            code, doc = backup_target(d)
+            if code == 200 and doc.get("set"):
+                audit(c, me["user"], devname, self.ip(), "backup target", f"{d.get('kind')}: {doc['set']['RESTIC_REPOSITORY']}")
+            return self.send(code, doc)
         if p == "/api/v1/alerts" and m == "GET":
             r = subprocess.run(["sf-health", "--status"], capture_output=True, text=True, timeout=60) if os.path.exists("/usr/local/sbin/sf-health") else None
             lines = [l for l in (r.stdout.splitlines() if r else []) if l.strip() and l.strip() != "all good"]

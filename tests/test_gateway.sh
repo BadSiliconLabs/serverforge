@@ -139,7 +139,7 @@ cat >"$T/gw.json" <<EOS
 {"port": $GP, "db": "$T/gw.db", "server_url": "https://gateway.home.lan", "server_name": "box", "ca_sha256": "ab12", "ca_file": "$T/etc/root.crt",
  "forge_dir": "$T/forge", "config_path": "$T/config.env", "medialib_url": "http://127.0.0.1:$FP",
  "plugins_cmd": "$T/fake-sfp", "docker_cmd": "$T/fake-docker", "update_settle": 0, "app_update_cmd": "$HERE/docker/sf-app-update", "sso_passwords": "$T/etc/sso.env", "jellyfin_url": "http://127.0.0.1:$FP/jf", "seerr_url": "http://127.0.0.1:$FP/seerr", "navidrome_url": "http://127.0.0.1:$FP/nd", "audiobookshelf_url": "http://127.0.0.1:$FP/abs", "sso_url": "http://127.0.0.1:$FP/sso", "media_etc": "$T/etc",
- "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "proc": "$T/proc", "history_disk": "$T", "git_cmd": "$T/fake-git", "backup_state": "$T/bstate", "restic_env": "$T/restic.env", "systemctl_cmd": "$T/fake-systemctl",
+ "ssh_port": $SP, "ssh_user": "admin", "ssh_keys_file": "$T/home/.ssh/authorized_keys", "ssh_etc": "$T/sshetc", "addon_dirs": ["$T/shipped", "$T/own"], "addon_backups": "$T/addon-backups", "nas_root": "$T/nas", "nas_shares": ["public", "gone"], "proc": "$T/proc", "history_disk": "$T", "git_cmd": "$T/fake-git", "backup_state": "$T/bstate", "restic_env": "$T/restic.env", "systemctl_cmd": "$T/fake-systemctl", "restic_env_local": "$T/restic.env.local", "backup_ssh_dir": "$T/rootssh", "ssh_keyscan": "$T/fake-keyscan", "sftp_cmd": "$T/fake-sftp",
  "services": [{"name": "Radarr", "url": "https://radarr.home.lan", "auth": "authelia"}, {"name": "Jellyfin", "url": "https://jellyfin.home.lan", "family": true}]}
 EOS
 export SF_GATEWAY_CONFIG="$T/gw.json"
@@ -423,6 +423,32 @@ printf 'RESTIC_REPOSITORY=/var/backups/restic-repo\n' >"$T/restic.env"
 jq -e '.kind == "local"' < <(gw backups) >/dev/null && ok "sf-gateway backups: the same, as JSON (for the MCP server)" || bad "backups cli"
 [[ "$(cl GET /api/v1/backups "$A" | jq -c '.body | [.kind, .offsite]')" == '["local",false]' && "$(cl GET /api/v1/backups "$F" | jq .code)" == 403 ]] \
   && ok "backups: a local repository is not off-site; admins only" || bad "local backups"
+echo "== an off-site target for the backups (the app's wizard)"
+printf '# my own line\nFOO=bar\n' >"$T/restic.env.local"
+r="$(cl POST /api/v1/backups/target "$A" '{"kind":"b2","bucket":"my-backups","key_id":"0012345abcdef0000000001","key":"K001abcdefghijklmnopqrstuvwxyz0123"}')"
+[[ "$(jq -r '.body.set.RESTIC_REPOSITORY' <<<"$r")" == b2:my-backups:* && "$(jq -r '.body.modules[0]' <<<"$r")" == backup ]] && grep -qx "B2_ACCOUNT_KEY=K001abcdefghijklmnopqrstuvwxyz0123" "$T/restic.env.local" \
+  && grep -qx "FOO=bar" "$T/restic.env.local" && [[ "$(stat -c %a "$T/restic.env.local")" == 600 ]] && ! grep -q "K001abc" < <(gw audit 5) \
+  && ok "B2: its keys in env.local (0600, your own lines kept, never in the audit); the repository for a plan" || bad "b2 target: $r"
+cl POST /api/v1/backups/target "$A" '{"kind":"s3","endpoint":"s3.eu-central-1.example.com","bucket":"forge","access_key":"AKIAEXAMPLE123","secret_key":"secretsecretsecret123"}' >/dev/null
+! grep -q B2_ACCOUNT "$T/restic.env.local" && grep -qx "AWS_ACCESS_KEY_ID=AKIAEXAMPLE123" "$T/restic.env.local" && [[ "$(grep -c '>>> serverforge backup target' "$T/restic.env.local")" == 1 ]] \
+  && ok "S3: replaces the earlier target's keys (one block of ours)" || bad "s3 target: $(cat "$T/restic.env.local")"
+ssh-keygen -q -t ed25519 -N "" -f "$T/friendkey"; printf '#!/bin/sh\nprintf "friend.example.org %%s\\n" "$(cut -d" " -f1,2 %s)"\n' "$T/friendkey.pub" >"$T/fake-keyscan"
+printf '#!/bin/sh\n[ -e "%s/authorized" ] || { echo "Permission denied (publickey)." >&2; exit 1; }\nexit 0\n' "$T" >"$T/fake-sftp"; chmod +x "$T/fake-keyscan" "$T/fake-sftp"
+FP="$(ssh-keygen -lf "$T/friendkey.pub" | awk '{print $2}')"
+r="$(cl POST /api/v1/backups/target "$A" '{"kind":"sftp","host":"friend.example.org","user":"backup","path":"/srv/backups/forge"}')"
+[[ "$(jq -r '.body.public_key' <<<"$r")" == ssh-ed25519* && "$(jq -r '.body.fingerprints[0]' <<<"$r")" == "$FP" && "$(stat -c %a "$T/rootssh/serverforge-backup")" == 600 ]] \
+  && ok "SFTP, step 1: a key of this server's own (its public half shown), the friend's server fingerprint" || bad "sftp prepare: $r"
+[[ "$(cl POST /api/v1/backups/target "$A" '{"kind":"sftp","host":"friend.example.org","user":"backup","path":"/srv/backups/forge","step":"save","fingerprint":"SHA256:wrong"}' | jq .code)" == 409 ]] \
+  && ok "a fingerprint that is not the server's: refused" || bad "wrong fingerprint accepted"
+r="$(cl POST /api/v1/backups/target "$A" "{\"kind\":\"sftp\",\"host\":\"friend.example.org\",\"user\":\"backup\",\"path\":\"/srv/backups/forge\",\"step\":\"save\",\"fingerprint\":\"$FP\"}")"
+[[ "$(jq .code <<<"$r")" == 409 && "$(jq -r .body.error <<<"$r")" == *"authorized_keys"* ]] && ok "the key not on their server yet: says so" || bad "sftp unauthorized: $r"
+touch "$T/authorized"
+r="$(cl POST /api/v1/backups/target "$A" "{\"kind\":\"sftp\",\"host\":\"friend.example.org\",\"user\":\"backup\",\"path\":\"/srv/backups/forge\",\"step\":\"save\",\"fingerprint\":\"$FP\"}")"
+[[ "$(jq -r .body.set.RESTIC_REPOSITORY <<<"$r")" == "sftp:serverforge-backup:/srv/backups/forge" ]] && grep -q "^friend.example.org ssh-ed25519" "$T/rootssh/known_hosts" \
+  && grep -q "HostName friend.example.org" "$T/rootssh/config" && grep -q "StrictHostKeyChecking yes" "$T/rootssh/config" \
+  && ok "SFTP, saved: its host key known (the confirmed one), an alias with this server's key, the repository for a plan" || bad "sftp save: $r $(cat "$T/rootssh/config" 2>/dev/null)"
+[[ "$(cl POST /api/v1/backups/target "$A" '{"kind":"b2","bucket":"x","key_id":"k","key":"k"}' | jq .code)" == 400 && "$(cl POST /api/v1/backups/target "$F" '{"kind":"b2"}' | jq .code)" == 403 ]] \
+  && ok "bad values refused; admins only" || bad "target validation"
 echo "== SSH from the app"
 mkdir -p "$T/home/.ssh" "$T/sshetc"
 echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB me@laptop" >"$T/home/.ssh/authorized_keys"

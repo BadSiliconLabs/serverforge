@@ -752,7 +752,8 @@ indexers, Usenet); with `-y` it generates credentials, stores them root-only, an
   (`WG_ALLOWED_IPS` / `WG_FULL_TUNNEL` to change that). Behind NAT the public address is looked up
   for the endpoint; set `WG_ENDPOINT` to a DNS name if yours changes.
 - Backups: with no repository configured, a local one and a generated password are used (and flagged:
-  off-site is better). Cloud credentials go in `/etc/restic/env.local`. The repository is created by
+  off-site is better). Cloud credentials go in `/etc/restic/env.local`; the app's Backups screen
+  sets up B2, S3 or a friend's server over SFTP for you (keys there, the repository through a plan). The repository is created by
   setup.sh only, so an unmounted backup disk makes the backup fail instead of silently starting a new
   repository on the system disk.
 - Media stack: see above. Router port forwarding, DNS records, and provider firewalls cannot be automated; the live steps say exactly what to do.
