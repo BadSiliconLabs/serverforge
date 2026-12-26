@@ -36,7 +36,7 @@ module_gateway() {
     [[ "$d" =~ ^[a-z][a-z0-9._-]{0,31}:[a-z][a-z0-9._-]{0,31}$ ]] || die "GATEWAY_DEVICES: '$d' is not user:device (e.g. admin:phone)"
     [[ " $GATEWAY_USERS " == *" ${d%%:*}:"* ]] || die "GATEWAY_DEVICES: '${d%%:*}' is not in GATEWAY_USERS"
   done
-  [[ -n "$R" ]] || pkg_install python3-cryptography qrencode git || die "python3-cryptography is needed"
+  [[ -n "$R" ]] || pkg_install python3-cryptography qrencode git jq || die "python3-cryptography is needed"
 
   # where the app finds it, and which certificate to trust
   local url="$GATEWAY_URL" ca=""
@@ -58,7 +58,8 @@ module_gateway() {
 
   # the web apps the app can open: local names at home (signed in through Authelia where it guards them)
   local services="[]" name port fam auth protect=""
-  if [[ -n "${DNS_DOMAIN:-}" && "${LOCAL_HTTPS:-no}" == yes ]]; then
+  # (no jq yet only in a dry run on a fresh machine, where nothing is written anyway: the lists stay empty)
+  if [[ -n "${DNS_DOMAIN:-}" && "${LOCAL_HTTPS:-no}" == yes ]] && have jq; then
     # shellcheck disable=SC1091
     . "$FORGE_DIR/modules/dns.sh"
     protect=" $(_dns_sso_protect) "
@@ -70,7 +71,7 @@ module_gateway() {
       done < <(_dns_apps) | jq -sc '.')"
   fi
   local nas_root="" nas_shares="[]"
-  if [[ ",${SF_CONFIG_MODULES:-${MODULES:-}}," == *",nas,"* ]]; then   # the app browses the shares (read-only)
+  if [[ ",${SF_CONFIG_MODULES:-${MODULES:-}}," == *",nas,"* ]] && have jq; then   # the app browses the shares (read-only)
     nas_root="${NAS_SHARE_ROOT:-/srv/storage}"
     nas_shares="$(tr ',' '\n' <<<"${NAS_SAMBA_SHARES:-public}" | sed 's/^ *//; s/ *$//' | { grep -E '^[A-Za-z0-9._-]{1,64}$' || true; } | jq -Rsc 'split("\n") | map(select(. != ""))')"
   fi

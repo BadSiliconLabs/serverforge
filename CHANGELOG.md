@@ -132,6 +132,8 @@
   your own password or account from there. Audited.
 
 ### Fixed
+- A dry run with the gateway module failed on a machine without `jq` yet (Debian's cloud image): the
+  gateway module now installs it like the others, and its dry run does not need it.
 - The user module could not create the admin on Ubuntu: Ubuntu ships an `admin` group, and `useradd admin`
   refuses to make it again. The admin now gets that group as its own. Found by the new Ubuntu 24.04 VM run.
 - `setup.sh --status` stopped before answering whenever `sf-health` found a problem (or a link was down):
