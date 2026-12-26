@@ -411,6 +411,9 @@ The usual media-server storage, instead of RAID: disks of any size, added one at
 - **Safety**: a disk that has a filesystem is used as it is, and its data stays. A blank disk is
   formatted only with `POOL_FORMAT=yes`. The system disk and disks mounted elsewhere are refused.
   fstab names disks by UUID, with `nofail`, so a missing disk does not stop the boot.
+- **Quiet and cooler**: `POOL_SPINDOWN="20"` spins the pool's disks down after 20 idle minutes (data and
+  parity; never an SSD or the system disk). The nightly sync, a library scan or someone watching wakes
+  them. Name the disks `/dev/disk/by-id/...` in `POOL_DISKS`, as sdX names can change at boot.
 - Tested on a VM with three disks: 120 files spread over two disks, synced; one disk "died" (60 files
   gone); the nightly run refused to sync and said why; `snapraid fix` brought all 120 back, checksums
   identical.

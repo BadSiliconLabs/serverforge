@@ -194,7 +194,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [ ] ZFS / btrfs snapshots (roll back a bad change or a deleted folder).
 - [ ] An SSD cache for downloads, moved to the big disks on import.
 - [x] UPS support (NUT) with a clean shutdown.
-- [ ] Disk spindown when idle (hd-idle / hdparm), aware of the pool and SnapRAID.
+- [x] Disk spindown when idle (hd-idle / hdparm), aware of the pool and SnapRAID: `POOL_SPINDOWN`.
 
 ## Security
 

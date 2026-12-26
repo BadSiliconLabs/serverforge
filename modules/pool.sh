@@ -11,10 +11,48 @@
 #     into the parity;
 #   - safety: a disk with a filesystem is used as it is (its data stays); a blank disk is formatted
 #     only with POOL_FORMAT=yes; the system disk and disks mounted elsewhere are refused. Disks are
-#     named by filesystem UUID in fstab, with nofail, so a missing disk does not stop the boot.
-# POOL_FSTAB / POOL_ETC (tests) move fstab and the settings.
+#     named by filesystem UUID in fstab, with nofail, so a missing disk does not stop the boot;
+#   - POOL_SPINDOWN="20": the pool's spinning disks (data and parity, never the system disk, never an SSD)
+#     spin down after 20 idle minutes (hd-idle); SnapRAID's nightly sync, a library scan or a file being
+#     read wakes them. Name them as /dev/disk/by-id/... in POOL_DISKS: sdX names can change at boot.
+# POOL_FSTAB / POOL_ETC / POOL_SYS (tests) move fstab, the settings and /sys.
 
 _pool_dev() { readlink -f "$1" 2>/dev/null; }
+
+# _pool_spindown : hd-idle for the pool's spinning disks (POOL_SPINDOWN minutes), or off again
+_pool_spindown() {
+  local f="${POOL_ETC:-/etc}/default/hd-idle" opts="-i 0" d dev secs list=""
+  if [[ "$POOL_SPINDOWN" == no || "$POOL_SPINDOWN" == 0 ]]; then
+    if [[ -f "$f" ]] && grep -q "managed by serverforge" "$f"; then
+      write_file "$f" 0644 <<'EOF'
+# managed by serverforge (pool): POOL_SPINDOWN is off
+START_HD_IDLE=false
+EOF
+      [[ -z "${POOL_UNITS:-}" ]] && have systemctl && { run systemctl disable --now --quiet hd-idle 2>/dev/null || true; }
+    fi
+    return 0
+  fi
+  secs=$((POOL_SPINDOWN * 60))
+  for d in $POOL_DISKS $POOL_PARITY; do
+    dev="$(_pool_dev "$d")"; dev="${dev##*/}"
+    if [[ "$(cat "${POOL_SYS:-/sys}/block/$dev/queue/rotational" 2>/dev/null)" == 0 ]]; then
+      log "spindown: $d is an SSD: left alone"; continue
+    fi
+    [[ "$d" == /dev/disk/by-* ]] || warn "spindown: $d is an sdX name, which can change at boot: name it /dev/disk/by-id/... in the config"
+    opts+=" -a $d -i $secs"; list+=" ${d##*/}"
+  done
+  [[ -n "$list" ]] || { log "spindown: no spinning disks in the pool"; return 0; }
+  pkg_install hd-idle || { warn "hd-idle is not available here: no spindown"; return 0; }
+  write_file "$f" 0644 <<EOF
+# managed by serverforge (pool): the pool's spinning disks spin down after $POOL_SPINDOWN idle minutes
+START_HD_IDLE=true
+HD_IDLE_OPTS="$opts"
+EOF
+  if [[ -z "${POOL_UNITS:-}" ]] && have systemctl; then
+    if [[ "$FILE_CHANGED" -eq 1 ]]; then run systemctl enable --quiet hd-idle; run systemctl restart hd-idle; fi
+  fi
+  log "spindown after $POOL_SPINDOWN idle minutes:$list"
+}
 _pool_isblock() { [[ -b "$1" ]]; }
 
 module_pool() {
@@ -26,11 +64,13 @@ module_pool() {
   cfg POOL_SYNC_TIME "03:30"
   cfg POOL_DELETE_LIMIT "50"
   cfg POOL_MINFREE "20G"
+  cfg POOL_SPINDOWN "no"        # minutes idle before the pool's spinning disks spin down; no = never
   local fstab="${POOL_FSTAB:-/etc/fstab}" etc="${POOL_ETC:-/etc}" sd="${POOL_UNITS:-/etc/systemd/system}"
   [[ -n "$POOL_DISKS" ]] || die "POOL_DISKS is empty: list the data disks, e.g. POOL_DISKS=\"/dev/disk/by-id/ata-WDC_1 /dev/disk/by-id/ata-WDC_2\""
   [[ "$POOL_FS" =~ ^(ext4|xfs)$ ]] || die "POOL_FS must be ext4 or xfs"
   [[ "$POOL_SYNC_TIME" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || die "POOL_SYNC_TIME must look like 03:30"
   [[ "$POOL_DELETE_LIMIT" =~ ^[0-9]+$ ]] || die "POOL_DELETE_LIMIT must be a number of files"
+  [[ "$POOL_SPINDOWN" =~ ^(no|0|[1-9][0-9]{0,3})$ ]] || die "POOL_SPINDOWN must be a number of minutes (e.g. 20) or no"
 
   pkg_install mergerfs || die "mergerfs is not available on this system"
   if [[ -n "$POOL_PARITY" ]]; then pkg_install snapraid || die "snapraid is not available (Debian/Ubuntu: main/universe)"; fi
@@ -158,6 +198,7 @@ EOF
       run systemctl enable --now --quiet sf-snapraid.timer
     fi
   fi
+  _pool_spindown
   ok "pool: ${#data[@]} data disk(s) at $POOL_MOUNT${parity:+, ${#parity[@]} parity disk(s) (SnapRAID at $POOL_SYNC_TIME)}"
   return 0
 }

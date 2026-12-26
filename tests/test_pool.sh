@@ -77,6 +77,18 @@ cp "$T/fstab" "$T/fstab.1"; run_pool POOL_DISKS="$T/dev/sdb $T/dev/sdc" POOL_PAR
 cmp -s "$T/fstab" "$T/fstab.1" && [[ "$(grep -c '>>> serverforge pool' "$T/fstab")" == 1 ]] && ok "second run: fstab block unchanged, not repeated" || bad "fstab changed on rerun"
 [[ "$(grep -c mkfs "$T/calls.log")" == 2 ]] && ok "second run: nothing formatted again" || bad "formatted again"
 
+echo "== spindown (POOL_SPINDOWN)"
+for d in sdb sdc sdd; do mkdir -p "$T/sys/block/$d/queue"; done
+echo 1 >"$T/sys/block/sdb/queue/rotational"; echo 0 >"$T/sys/block/sdc/queue/rotational"; echo 1 >"$T/sys/block/sdd/queue/rotational"
+set +e; run_pool POOL_DISKS="$T/dev/sdb $T/dev/sdc" POOL_PARITY="$T/dev/sdd" POOL_FORMAT=yes POOL_SPINDOWN=20 POOL_SYS="$T/sys" >"$T/r5.log" 2>&1; rc=$?; set -e
+H="$T/etc/default/hd-idle"
+[[ $rc -eq 0 ]] && grep -qx "HD_IDLE_OPTS=\"-i 0 -a $T/dev/sdb -i 1200 -a $T/dev/sdd -i 1200\"" "$H" && grep -qx "START_HD_IDLE=true" "$H" \
+  && ok "hd-idle: the spinning data and parity disks after 20 minutes; nothing else (-i 0)" || bad "hd-idle: rc=$rc $(cat "$H" 2>/dev/null) $(tail -3 "$T/r5.log")"
+grep -q "sdc is an SSD: left alone" "$T/r5.log" && grep -q "is an sdX name, which can change at boot" "$T/r5.log" && ok "an SSD left alone; sdX names warned about (use /dev/disk/by-id)" || bad "spindown notes: $(grep spindown "$T/r5.log")"
+set +e; run_pool POOL_DISKS="$T/dev/sdb $T/dev/sdc" POOL_PARITY="$T/dev/sdd" POOL_FORMAT=yes POOL_SPINDOWN=no POOL_SYS="$T/sys" >/dev/null 2>&1; set -e
+grep -qx "START_HD_IDLE=false" "$H" && ! grep -q HD_IDLE_OPTS "$H" && ok "POOL_SPINDOWN=no again: hd-idle off" || bad "spindown off: $(cat "$H")"
+set +e; run_pool POOL_DISKS="$T/dev/sdb" POOL_SPINDOWN=soon >/dev/null 2>&1; rc=$?; set -e; [[ $rc -ne 0 ]] && ok "POOL_SPINDOWN: minutes or no" || bad "bad POOL_SPINDOWN accepted"
+
 echo "== sf-snapraid"
 cat >"$T/bin/snapraid" <<EOS
 #!/usr/bin/env bash

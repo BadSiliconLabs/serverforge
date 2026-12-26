@@ -12,6 +12,8 @@
   and a coloured initial for each app.
 
 ### Added
+- `POOL_SPINDOWN="20"`: the pool's spinning disks (data and parity; never an SSD or the system disk) spin
+  down after that many idle minutes, with hd-idle; `no` turns it off again.
 - Uptime Kuma in the apps module (`APPS="... uptime"`): is every app up, since when, how fast, with alerts.
   Host networking on port 3002, so its monitors reach the apps at `http://127.0.0.1:<port>` (the manual
   steps list each one); behind the single sign-on at home and on localhost by default, because its first
