@@ -157,7 +157,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 
 ## Access from outside
 
-- [ ] Cloudflare Tunnel with hostnames from the config (`CFTUNNEL_HOSTS="jellyfin seerr"`), set through
+- [x] Cloudflare Tunnel with hostnames from the config (`CFTUNNEL_HOSTS="jellyfin seerr"`), set through
       Cloudflare's API instead of its dashboard.
 - [x] Tailscale as a one-setting option for private remote access (`VPN_TYPE=tailscale`: routes, apps served on the tailnet's HTTPS name, split DNS for the home names).
 - [x] Sharing with family: People in the app adds them (account, password, a keyfile as a QR code); their Jellyfin/Seerr/Navidrome accounts come on first use.

@@ -12,6 +12,12 @@
   and a coloured initial for each app.
 
 ### Added
+- Cloudflare Tunnel hostnames from the config: `CFTUNNEL_HOSTS="jellyfin=watch.example.com seerr"` (with
+  `CFTUNNEL_ZONE` and `CFTUNNEL_API_TOKEN`) sets the tunnel's public hostnames to exactly that list through
+  Cloudflare's API and creates their DNS records (proxied CNAMEs to the tunnel); a record that exists for
+  something else is never overwritten; hostnames taken out are unpublished and the records serverforge
+  made removed. The account and tunnel come from the tunnel token; the API token is kept root-only and
+  sent from a 0600 file, never on a command line.
 - Tests: a module run inside `&&`, `||` or `if` has errexit off (bash ignores `set -e` there, even when the
   helper sets it), so a failure halfway through passed unnoticed; 14 such calls rewritten, and
   `tools/lint-tests.py` (part of the lint step) keeps it so. Two tests no longer leave their servers running.

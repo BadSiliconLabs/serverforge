@@ -190,6 +190,18 @@ steps_links() {
 }
 
 steps_cftunnel() {
+  local etc="${CFTUNNEL_ETC:-/etc/serverforge/cftunnel}" h
+  if [[ -n "${CFTUNNEL_HOSTS:-}" ]]; then   # serverforge sets the hostnames itself (Cloudflare's API)
+    local pub=""
+    while read -r h _; do [[ -n "$h" ]] && pub+="      https://$h
+"; done <"$etc/hosts" 2>/dev/null
+    _s_emit "Cloudflare Tunnel" "  - Published (CFTUNNEL_HOSTS; serverforge keeps Cloudflare's public hostnames and DNS records to this list):
+${pub:-      (none yet: see the log of the last run)
+}  - Only Jellyfin, Jellyseerr, Immich and Nextcloud are made for the open internet (their own logins). Put
+    Cloudflare Access (Zero Trust > Access > Applications) in front of anything else.
+"
+    return 0
+  fi
   local b="  - In Cloudflare Zero Trust > Networks > Tunnels > your tunnel > Public hostnames, add a name per app
     you want on the internet, with the service type HTTP and these addresses (cloudflared runs on this server):
 " pair

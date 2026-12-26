@@ -100,7 +100,7 @@ Details:
 | `gpu`      | hardware video transcoding: Intel (Iris Xe, UHD, Arc) or AMD GPU, drivers and firmware, checked with `vainfo`; Jellyfin, live TV and Immich then use it, see below |
 | `notify`   | alerts on your phone or by e-mail (ntfy, Telegram, SMTP), system mail delivered, health checks every 15 minutes, see below |
 | `crowdsec` | CrowdSec instead of (or next to) fail2ban: SSH attacks banned, plus the community blocklist; guards Docker's ports too |
-| `cftunnel` | Cloudflare Tunnel: apps reachable from the internet without opening a port (works behind CGNAT); you choose what in Cloudflare |
+| `cftunnel` | Cloudflare Tunnel: apps reachable from the internet without opening a port (works behind CGNAT); you choose what in Cloudflare, or with `CFTUNNEL_HOSTS` (serverforge sets the hostnames and DNS records through Cloudflare's API) |
 | `plugins`  | the services' plugins in one place (Jellyfin, Navidrome, Nextcloud apps, CrowdSec hub, qBittorrent search): from the config, your files, or the app, with each plugin's settings |
 | `gateway`  | one login for the serverforge app: username + password + a keyfile per device; status, media, the web apps signed in, approved server changes |
 | `ddns`     | dynamic DNS: a DuckDNS or Cloudflare name that follows your home's public address (every 5 minutes; CGNAT detected) |
