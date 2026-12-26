@@ -41,7 +41,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
       in Tunarr/ErsatzTV and Immich, check it with `vainfo`, and show the GPU and its load
       (`intel_gpu_top`) in the anvil screen and the dashboard.
 - [x] The GPU in the dashboard.
-- [x] GPU load in the dashboard (`serverforge-dash-gpu`: intel_gpu_top, amdgpu sysfs, nvidia-smi). Not yet in anvil.
+- [x] GPU load in the dashboard (`serverforge-dash-gpu`: intel_gpu_top, amdgpu sysfs, nvidia-smi) and in anvil.
 - [x] NVIDIA GPUs (driver + container toolkit) for Jellyfin transcoding.
 - [x] NVIDIA for Immich: NVENC for video, machine learning on the card (the CUDA image).
 - [x] AMD GPUs (Mesa VA-API) checked the same way.

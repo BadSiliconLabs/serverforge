@@ -140,7 +140,7 @@ UNIT
   #     needs root (the GPU's performance counters); AMD's sysfs and nvidia-smi go the same way, so it is one file
   local gsnap="" gsvc="serverforge-dash-gpu" gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json"
   if [[ -f "$gj" ]]; then
-    gsnap="/run/$svc/gpu.json"
+    gsnap="/run/serverforge-gpu/load.json"   # readable by everyone: anvil shows it too (nothing secret in it)
     write_file "/etc/systemd/system/$gsvc.service" 0644 <<UNIT
 # managed by serverforge (dashboard)
 [Unit]
@@ -148,11 +148,9 @@ Description=serverforge dashboard: GPU load (intel_gpu_top, amdgpu sysfs or nvid
 
 [Service]
 User=root
-Group=$svc
-UMask=0027
-RuntimeDirectory=$svc
-RuntimeDirectoryMode=0750
-RuntimeDirectoryPreserve=yes
+UMask=0022
+RuntimeDirectory=serverforge-gpu
+RuntimeDirectoryMode=0755
 ExecStart=/usr/bin/python3 $app/app.py --gpu-snapshot --gpu-json $gj --out $gsnap --interval 5
 Restart=always
 RestartSec=30

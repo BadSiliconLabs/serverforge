@@ -15,7 +15,8 @@
 - The dashboard shows how busy the GPU is (the busiest engine, the video engine that transcodes, its
   temperature) next to its model. A small root service, `serverforge-dash-gpu`, samples it every 5 s into a
   file the dashboard reads (`intel_gpu_top` needs root for Intel; AMD's sysfs and `nvidia-smi` for the
-  others); it is set up only when the gpu module recorded a GPU.
+  others); it is set up only when the gpu module recorded a GPU. `anvil` shows it too
+  (`/run/serverforge-gpu/load.json`, readable by everyone: nothing secret in it).
 - An encrypted config: `setup.sh -c config.env.age` (age; recognised by its header too) is decrypted in
   memory (`/dev/shm`, 0600) for the run and removed after, also when the run fails; the identity is
   `~/.config/serverforge/age-identity.txt` (root's) or `SF_AGE_IDENTITY`. So a config can live in git.

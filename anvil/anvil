@@ -84,11 +84,18 @@ f_cpu() {
 f_gpu() {
   local gj="$R/etc/serverforge/gpu/gpu.json"
   [[ -r "$gj" ]] && have jq || return 0
-  jq -r '
+  jq -j '
     ({h264: "H.264", hevc: "HEVC", av1: "AV1", vp9: "VP9"}) as $n
     | (.model | sub("Corporation "; "") | sub("Advanced Micro Devices, Inc. "; "")) + ", "
       + (.method | ascii_upcase) + ": " + ([.encode[]? | $n[.] // empty] | join(" "))
       + (if .reboot_pending then " (reboot to finish)" else "" end)' "$gj" 2>/dev/null
+  # how busy it is now (the dashboard's GPU service), when its sample is fresh
+  local ld="$R/run/serverforge-gpu/load.json"
+  [[ -r "$ld" ]] && jq -j --argjson now "${ANVIL_NOW:-$(date +%s)}" '
+    select(.busy != null and ($now - (.time // 0)) < 60)
+    | ", " + (.busy | round | tostring) + "% busy"
+      + (if .engines.video != null then " (video " + (.engines.video | round | tostring) + "%)" else "" end)' "$ld" 2>/dev/null
+  return 0
 }
 
 # gib KIB : "1.4G"

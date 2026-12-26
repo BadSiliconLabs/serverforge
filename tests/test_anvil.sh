@@ -132,6 +132,11 @@ mkdir -p "$S/etc/serverforge/gpu"
 printf '%s' '{"vendor":"intel","model":"Intel Corporation Arrow Lake-S [Intel Graphics]","method":"qsv","encode":["h264","hevc","hevc10","av1"],"reboot_pending":false}' >"$S/etc/serverforge/gpu/gpu.json"
 if command -v jq >/dev/null; then
   grep -q '^GPU: *Intel Arrow Lake-S \[Intel Graphics\], QSV: H.264 HEVC AV1$' <<<"$(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain)" && ok "report: the GPU and what it encodes" || bad "GPU line"
+mkdir -p "$S/run/serverforge-gpu"; printf '{"time":%s,"busy":61.4,"engines":{"render":3,"video":61.4}}' "$(date +%s)" >"$S/run/serverforge-gpu/load.json"
+grep -q '^GPU: *Intel Arrow Lake-S \[Intel Graphics\], QSV: H.264 HEVC AV1, 61% busy (video 61%)$' <<<"$(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain)" && ok "report: how busy the GPU is now" || bad "GPU load: $(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain | grep GPU)"
+printf '{"time":1000,"busy":61.4}' >"$S/run/serverforge-gpu/load.json"
+grep -q '^GPU: .*AV1$' <<<"$(ANVIL_ROOT="$S" "$HERE/anvil/anvil" --plain)" && ok "report: an old sample left out" || bad "old GPU load shown"
+rm -rf "$S/run/serverforge-gpu"
 fi
 LANG=C.UTF-8 ANVIL_ROOT="$S" "$HERE/anvil/anvil" --no-color >"$T/blocks.txt"
 grep -qF "|_______,-/'''\-,_______|" "$T/blocks.txt" && grep -q 'Anvil Debian' "$T/blocks.txt" && ok "screen: anvil logo + name" || bad "screen"
