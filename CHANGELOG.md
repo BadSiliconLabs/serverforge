@@ -12,6 +12,9 @@
   and a coloured initial for each app.
 
 ### Added
+- Tests: a module run inside `&&`, `||` or `if` has errexit off (bash ignores `set -e` there, even when the
+  helper sets it), so a failure halfway through passed unnoticed; 14 such calls rewritten, and
+  `tools/lint-tests.py` (part of the lint step) keeps it so. Two tests no longer leave their servers running.
 - Tailscale, much more than a login (`VPN_TYPE="tailscale"`): installed from Tailscale's signed repository
   (instead of its install script, on Debian and Ubuntu); `TAILSCALE_ROUTES="lan"` (your home network from
   anywhere), `TAILSCALE_SERVE="jellyfin seerr"` (the apps on the tailnet's HTTPS name, each on its port),

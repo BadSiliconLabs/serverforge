@@ -128,9 +128,9 @@ grep -q 'Unattended-Upgrade::Mail "root";' "$R/etc/apt/apt.conf.d/53serverforge-
 grep -q 'OnUnitActiveSec=15min' "$R/etc/systemd/system/sf-health.timer" && grep -q 'OnCalendar=\*-\*-\* 08:30' "$R/etc/systemd/system/sf-health-digest.timer" \
   && grep -q "enable --now --quiet sf-health.timer sf-health-digest.timer" "$T/calls.log" && ok "health timer (15 min) and digest timer enabled" || bad "timers"
 grep -q 'header = "Title: notifications are on"' "$T/curl.log" && grep -q "test message sent" "$T/m1.log" && ok "test message sent through the new channels" || bad "no test message"
-: >"$T/curl.log"; run_notify >"$T/m2.log" 2>&1 || bad "second run failed"
+: >"$T/curl.log"; set +e; run_notify >"$T/m2.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "second run failed"
 [[ ! -s "$T/curl.log" ]] && ok "second run: no second test message" || bad "test message repeated"
-run_notify NOTIFY_SMTP_PORT=465 >/dev/null 2>&1 && grep -qx 'tls_starttls off' "$R/etc/msmtprc" && ok "port 465: TLS from the start" || bad "port 465"
+set +e; run_notify NOTIFY_SMTP_PORT=465 >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] && grep -qx 'tls_starttls off' "$R/etc/msmtprc" && ok "port 465: TLS from the start" || bad "port 465"
 set +e; CURL_FAIL=1 MAIL_FAIL=1 run_notify NOTIFY_NTFY_URL="https://ntfy.example/other-topic" >"$T/m3.log" 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && grep -q "test message did not go through" "$T/m3.log" && ok "channels that do not work fail the module" || bad "broken channel accepted (rc=$rc)"
 run_notify NOTIFY_SMTP_HOST="" >/dev/null 2>&1

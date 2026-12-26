@@ -52,6 +52,8 @@ for f in modules/*.sh; do
     echo "    $f: installs a long-running service but never restarts it after an update"; lint_ok=0
   fi
 done
+# a module run inside && / || / if has errexit off: a failure in the middle of it would pass unnoticed
+python3 tools/lint-tests.py . || lint_ok=0
 if command -v node >/dev/null; then node --check dashboard/static/app.js || lint_ok=0; fi
 if [[ $lint_ok -eq 1 ]]; then record lint ok $((SECONDS - start)); else record lint FAIL $((SECONDS - start)); fi
 

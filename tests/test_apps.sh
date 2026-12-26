@@ -43,7 +43,7 @@ grep -q 'ports: \["127.0.0.1:8010:8000"\]' <<<"$p" && grep -q "env_file: \[\"$T/
 grep -q '^PAPERLESS_ADMIN_PASSWORD=' "$T/etc/paperless.env" && [[ "$(stat -c %a "$T/etc/paperless.env")" == 600 ]] && ! grep -q "$(sed -n 's/^PAPERLESS_ADMIN_PASSWORD=//p' "$T/etc/paperless.env")" "$C" && ok "paperless admin password generated, root-only" || bad "paperless secrets"
 pw1="$(cat "$T/etc/paperless-admin-password")"; run_apps APPS="vaultwarden syncthing paperless" >/dev/null 2>&1
 [[ "$(cat "$T/etc/paperless-admin-password")" == "$pw1" && "$(cat "$T/etc/vaultwarden-admin-token")" == "$tok" ]] && ok "second run: secrets kept" || bad "secrets changed"
-run_apps APPS="syncthing" APPS_BIND=lan >/dev/null 2>&1 && grep -q '"127.0.0.1:8384:8384", "192.168.1.20:8384:8384"' <<<"$(svc syncthing)" && ! grep -q vaultwarden "$C" && ok "APPS_BIND=lan adds the LAN address; removed apps leave the file" || bad "lan bind / removal"
+set +e; run_apps APPS="syncthing" APPS_BIND=lan >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] && grep -q '"127.0.0.1:8384:8384", "192.168.1.20:8384:8384"' <<<"$(svc syncthing)" && ! grep -q vaultwarden "$C" && ok "APPS_BIND=lan adds the LAN address; removed apps leave the file" || bad "lan bind / removal"
 if [[ -n "$REAL_DOCKER" ]] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
   run_apps APPS="vaultwarden syncthing paperless" >/dev/null 2>&1
   "$REAL_DOCKER" compose -f "$C" config -q && ok "docker compose accepts it" || bad "docker compose rejects it"

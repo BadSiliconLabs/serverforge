@@ -32,7 +32,7 @@ run_fw() (
 
 echo "== ufw"
 printf 'IPV6=no\nDEFAULT_INPUT_POLICY="DROP"\n' >"$T/ufw-default"
-run_fw FW_ALLOW_FROM_LAN=auto SSH_PORT=2222 >"$T/run1.log" 2>&1 || { bad "run failed"; tail -5 "$T/run1.log"; }
+set +e; run_fw FW_ALLOW_FROM_LAN=auto SSH_PORT=2222 >"$T/run1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "run failed"; tail -5 "$T/run1.log"; }
 grep -qx "IPV6=yes" "$T/ufw-default" && grep -q 'DEFAULT_INPUT_POLICY="DROP"' "$T/ufw-default" && ok "IPV6=no turned to yes (IPv6 filtered too), the rest kept" || bad "ufw defaults: $(cat "$T/ufw-default")"
 grep -qx "ufw allow 2222/tcp comment ssh" "$T/calls.log" && grep -qx "ufw default deny incoming" "$T/calls.log" && ok "SSH first, then deny incoming" || bad "ssh/deny: $(cat "$T/calls.log")"
 grep -qx "ufw allow from 192.168.1.0/24 comment lan" "$T/calls.log" && grep -qx "ufw allow from fd00:1:2:3::/64 comment lan" "$T/calls.log" \
@@ -41,7 +41,7 @@ cp "$T/ufw-default" "$T/before"; run_fw >/dev/null 2>&1; cmp -s "$T/before" "$T/
 
 echo "== firewalld"
 : >"$T/calls.log"
-run_fw FAMILY=rhel FW_ALLOW_FROM_LAN="192.168.1.0/24 fd00:1:2:3::/64" >"$T/run2.log" 2>&1 || { bad "firewalld run failed"; tail -5 "$T/run2.log"; }
+set +e; run_fw FAMILY=rhel FW_ALLOW_FROM_LAN="192.168.1.0/24 fd00:1:2:3::/64" >"$T/run2.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "firewalld run failed"; tail -5 "$T/run2.log"; }
 grep -q 'rule family=ipv4 source address=192.168.1.0/24 accept' "$T/calls.log" && grep -q 'rule family=ipv6 source address=fd00:1:2:3::/64 accept' "$T/calls.log" \
   && ok "firewalld: each LAN prefix in its own family" || bad "firewalld: $(cat "$T/calls.log")"
 

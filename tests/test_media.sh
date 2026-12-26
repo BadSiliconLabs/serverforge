@@ -61,7 +61,7 @@ cat >"$T/bin/ip" <<'EOS'
 case "$*" in *"route show"*) echo "192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.20" ;; esac
 EOS
 printf '#!/bin/sh\necho "ufw $*" >>"%s/docker.log"\n' "$T" >"$T/bin/ufw"; chmod +x "$T/bin/ip" "$T/bin/ufw"
-: >"$T/docker.log"; run_media JELLYFIN_BIND=192.168.1.20 MEDIA_SYSROOT="$T/sys" >"$T/rd.log" 2>&1 || { bad "discovery run failed"; tail "$T/rd.log"; }
+: >"$T/docker.log"; set +e; run_media JELLYFIN_BIND=192.168.1.20 MEDIA_SYSROOT="$T/sys" >"$T/rd.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "discovery run failed"; tail "$T/rd.log"; }
 grep -qx 'JF_ADDRESS=http://192.168.1.20:8096' "$T/sys/etc/serverforge/media/discovery.env" && [[ -x "$T/sys/usr/local/sbin/sf-jellyfin-discovery" ]] \
   && grep -q '^DynamicUser=yes' "$T/sys/etc/systemd/system/sf-jellyfin-discovery.service" && ok "discovery: responder, settings and a locked-down unit" || bad "discovery files"
 grep -qx 'ufw allow from 192.168.1.0/24 to any port 7359 proto udp comment jellyfin discovery' "$T/docker.log" && ok "discovery: udp/7359 open to the LAN only" || bad "ufw: $(grep ufw "$T/docker.log")"
@@ -82,7 +82,7 @@ js="$(svc jellyseerr)"
 echo "== JELLYFIN_DOMAIN: HTTPS through Caddy"
 set +e; run_media JELLYFIN_DOMAIN=watch.example.com >"$T/run4.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "domain run failed"; tail "$T/run4.log"; }
 grep -q 'reverse_proxy 127.0.0.1:8096' "$T/caddy/conf.d/jellyfin.caddy" 2>/dev/null && grep -q '^watch.example.com {' "$T/caddy/conf.d/jellyfin.caddy" && ok "Caddy site for the domain" || bad "no Caddy site"
-run_media >"$T/run5.log" 2>&1 || true
+set +e; run_media >"$T/run5.log" 2>&1; set -e
 [[ ! -e "$T/caddy/conf.d/jellyfin.caddy" ]] && ok "site removed again when the domain is unset" || bad "stale Caddy site"
 
 echo "== routes: a tunnel that is not configured stops the module (fail closed)"

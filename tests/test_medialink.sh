@@ -212,7 +212,7 @@ cat >"$T/gpu/gpu.json" <<'EOS'
  "compute_capability":"8.9","method":"nvenc","huc":"n/a","reboot_pending":false,
  "decode":["h264","hevc","hevc10","vp9","vp9_10","av1","mpeg2","vc1"],"encode":["h264","hevc","av1"],"lowpower":[]}
 EOS
-run_module >"$T/run-nv.log" 2>&1 || { echo "  FAIL medialink with an NVIDIA gpu.json"; tail -5 "$T/run-nv.log"; fail=1; }
+set +e; run_module >"$T/run-nv.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { echo "  FAIL medialink with an NVIDIA gpu.json"; tail -5 "$T/run-nv.log"; fail=1; }
 check "NVENC, with AV1 encoding (Ada)"           '.jf.encoding.HardwareAccelerationType == "nvenc" and .jf.encoding.AllowAv1Encoding and .jf.encoding.AllowHevcEncoding'
 check "no Intel low-power encoders on NVIDIA"    '(.jf.encoding.EnableIntelLowPowerH264HwEncoder | not) and (.jf.encoding.EnableIntelLowPowerHevcHwEncoder | not)'
 check "decodes what the card decodes"            '.jf.encoding.HardwareDecodingCodecs == ["av1","h264","hevc","mpeg2video","vc1","vp9"]'

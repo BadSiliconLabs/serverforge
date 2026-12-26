@@ -39,7 +39,7 @@ run_vpn() (
 )
 
 echo "== joining"
-run_vpn TAILSCALE_AUTHKEY="tskey-auth-kTEST1234567890-secret" TAILSCALE_ROUTES=lan TAILSCALE_SERVE="jellyfin seerr" >"$T/r1.log" 2>&1 || { bad "run failed"; tail -5 "$T/r1.log"; }
+set +e; run_vpn TAILSCALE_AUTHKEY="tskey-auth-kTEST1234567890-secret" TAILSCALE_ROUTES=lan TAILSCALE_SERVE="jellyfin seerr" >"$T/r1.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "run failed"; tail -5 "$T/r1.log"; }
 grep -qx "up --auth-key=file:$T/etc/authkey --hostname=box --advertise-routes=192.168.1.0/24 --ssh=false --advertise-exit-node=false" "$T/calls.log" \
   && ok "up with the key's file, the LAN as a route, no SSH, no exit node" || bad "up: $(cat "$T/calls.log")"
 ! grep -q "kTEST1234567890" "$T/calls.log" && [[ "$(cat "$T/etc/authkey")" == "tskey-auth-kTEST1234567890-secret" && "$(stat -c %a "$T/etc/authkey")" == 600 ]] \
@@ -50,7 +50,7 @@ grep -q "net.ipv4.ip_forward = 1" "$T/sysctl/99-serverforge-tailscale.conf" && o
 
 echo "== joined already"
 : >"$T/calls.log"
-run_vpn TAILSCALE_ROUTES=lan TAILSCALE_SERVE="jellyfin seerr" TAILSCALE_SSH=yes >"$T/r2.log" 2>&1 || { bad "second run failed"; tail -5 "$T/r2.log"; }
+set +e; run_vpn TAILSCALE_ROUTES=lan TAILSCALE_SERVE="jellyfin seerr" TAILSCALE_SSH=yes >"$T/r2.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "second run failed"; tail -5 "$T/r2.log"; }
 grep -qx "set --hostname=box --advertise-routes=192.168.1.0/24 --ssh=true --advertise-exit-node=false" "$T/calls.log" && ! grep -q "^up" "$T/calls.log" \
   && ok "joined: only the settings (tailscale set), Tailscale SSH on" || bad "set: $(cat "$T/calls.log")"
 ! grep -q "^serve" "$T/calls.log" && ok "the same apps: served as they were (nothing reset)" || bad "served again: $(grep serve "$T/calls.log")"
@@ -63,7 +63,7 @@ grep -qx "serve reset" "$T/calls.log" && grep -qx "serve --bg --https=8880 http:
 echo "== refused up front"
 rm -f "$T/joined"; : >"$T/calls.log"
 for bad_cfg in "TAILSCALE_AUTHKEY=hunter2" "TAILSCALE_ARGS=--auth-key=tskey-auth-x" "TAILSCALE_SERVE=nosuchapp" "TAILSCALE_ROUTES=10.0.0.0" "TAILSCALE_HOSTNAME=bad_name!"; do
-  if run_vpn "$bad_cfg" >"$T/bad.log" 2>&1; then bad "accepted $bad_cfg"; fi
+  set +e; run_vpn "$bad_cfg" >"$T/bad.log" 2>&1; rc=$?; set -e; [[ $rc -ne 0 ]] || { bad "accepted $bad_cfg"; }
 done
 [[ ! -s "$T/calls.log" ]] && ok "a bad key, a key in TAILSCALE_ARGS, an unknown app, a bad route or name: refused before anything runs" || bad "ran: $(cat "$T/calls.log")"
 rm -f "$T/etc/authkey"
