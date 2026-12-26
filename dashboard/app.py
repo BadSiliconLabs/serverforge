@@ -306,7 +306,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        # form-action also covers where a form is redirected: Sign out may end at the single sign-on's sign-out page
+        sso_out = re.match(r"https://[^/\s]+", State.cfg.get("sso_logout") or "")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; "
+                         "form-action 'self'" + (" " + sso_out.group(0) if sso_out else ""))
         for k, v in (extra or []):
             self.send_header(k, v)
         self.end_headers()
@@ -319,7 +322,21 @@ class Handler(BaseHTTPRequestHandler):
     def redirect(self, where, extra=None):
         self.send_bytes(303, b"", "text/plain", [("Location", where)] + (extra or []))
 
+    def sso_user(self):
+        """DASH_AUTH=sso: the user Authelia signed in, as Caddy's guarded home site hands it on (Remote-User), believed
+        only with that site's own secret: the public site, an SSH tunnel or a local process cannot know it"""
+        secret = State.cfg.get("sso_secret") or ""
+        if not secret or self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return None
+        if not hmac.compare_digest((self.headers.get("X-Serverforge-SSO") or "").encode(), secret.encode()):
+            return None
+        user = (self.headers.get("Remote-User") or "").strip()
+        return user if re.fullmatch(r"[A-Za-z0-9._@-]{1,64}", user) else None
+
     def session_user(self):
+        sso = self.sso_user()
+        if sso:
+            return sso
         c = SimpleCookie(self.headers.get("Cookie", ""))
         tok = c.get("sfd_session")
         if not tok:
@@ -391,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/audit":     # what was done from here, newest first
             return self.send_json({"entries": audit_read(), "enabled": bool(State.cfg.get("audit_file"))})
         if path == "/api/me":
-            return self.send_json({"user": State.auth.get("user"), "title": State.cfg.get("title", "Server")})
+            return self.send_json({"user": self.session_user(), "title": State.cfg.get("title", "Server"), "sso": bool(self.sso_user())})
         if path == "/api/library":   # your files (medialib's /api/items), by kind
             q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             kind = {"movie": "movie", "show": "episode", "album": "track"}.get(q.get("kind", ""), "")
@@ -427,6 +444,8 @@ class Handler(BaseHTTPRequestHandler):
             if "sfd_session" in c:
                 with State.lock:
                     State.sessions.pop(c["sfd_session"].value, None)
+            if self.sso_user() and State.cfg.get("sso_logout"):   # the single sign-on's own sign-out (all its apps)
+                return self.redirect(State.cfg["sso_logout"], [self.cookie("", 0)])
             return self.redirect("/login", [self.cookie("", 0)])
         if ML_POST.fullmatch(path):
             # signed in, and JSON only: a page on another site can neither send the session cookie

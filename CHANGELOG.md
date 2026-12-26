@@ -12,6 +12,10 @@
   and a coloured initial for each app.
 
 ### Added
+- `DASH_AUTH="sso"`: the dashboard at home (`https://dashboard.<DNS_DOMAIN>`) signs in with the single
+  sign-on (Authelia, with its second factor if `SSO_2FA="yes"`) instead of its own password; Sign out is
+  Authelia's. The user is believed only from Caddy's guarded home site, which proves itself with a second
+  secret of its own (the public `DASH_DOMAIN` site and the SSH tunnel cannot); those keep the password.
 - The dashboard keeps a log of what was done from it: sign-ins (and failed ones, with the address),
   sign-outs, and every request to the media catalog with its title and result; System > What was done
   here, or `/api/audit`. It lives in the service's own state directory (`/var/lib/serverforge-dash/`,

@@ -64,6 +64,7 @@ H2="$(md5sum /etc/serverforge/dashboard/auth.json | cut -d' ' -f1)"
 echo "== bad settings are refused before anything changes"
 run_module DASH_PORT=notaport >"$T/bad.log" 2>&1 && bad "accepted DASH_PORT=notaport" || ok "invalid DASH_PORT refused"
 run_module DASH_DOMAIN='x.example.com { evil }' >"$T/bad.log" 2>&1 && bad "accepted a broken DASH_DOMAIN" || ok "invalid DASH_DOMAIN refused"
+run_module DASH_AUTH=sso MODULES=base,dashboard >"$T/bad.log" 2>&1 && bad "accepted DASH_AUTH=sso without the single sign-on" || { grep -q "needs the sso and dns modules" "$T/bad.log" && ok "DASH_AUTH=sso without sso/dns (LOCAL_HTTPS): refused, with why" || bad "sso refusal: $(tail -2 "$T/bad.log")"; }
 
 echo "== run 3 (explicit new password and user)"
 run_module DASH_PASSWORD="a-much-better-pass-9" DASH_USER=boss >/dev/null 2>&1

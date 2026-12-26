@@ -268,6 +268,11 @@ root-only), `SSO_2FA="yes"` for a TOTP second factor. Browsers refuse a shared l
 `home.arpa` (it is a public suffix), so single sign-on needs `DNS_DOMAIN="home.lan"` or
 `"<name>.home.arpa"`; the modules say so if it is not.
 
+`DASH_AUTH="sso"` puts the dashboard behind the same login: `https://dashboard.<domain>` asks Authelia
+(and its second factor, with `SSO_2FA="yes"`), and the dashboard believes the user Authelia signed in only
+from that site, by a secret only Caddy's home site carries. Its public site (`DASH_DOMAIN`) and the SSH
+tunnel keep the dashboard's own password.
+
 ### Plugins, for every service that has them (`plugins`)
 
 Jellyfin plugins, Navidrome plugins, Nextcloud apps, CrowdSec's hub (collections, parsers, scenarios) and

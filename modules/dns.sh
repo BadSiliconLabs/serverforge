@@ -50,8 +50,14 @@ _dns_cookie_ok() {
 _dns_sso_protect() {
   local cm="${SF_CONFIG_MODULES:-}" mm="${MODULES:-}" a out="" apps=" "
   [[ ",${cm// /},${mm// /}," == *",sso,"* ]] || return 0
-  if [[ -n "${SSO_PROTECT:-}" ]]; then printf '%s' "$SSO_PROTECT"; return 0; fi
   while read -r a _; do apps+="$a "; done < <(_dns_apps)
+  # DASH_AUTH=sso: the dashboard's home site always asks Authelia first (its secret is believed only from there)
+  local dash=""; [[ "${DASH_AUTH:-password}" == sso && "$apps" == *" dashboard "* ]] && dash="dashboard"
+  if [[ -n "${SSO_PROTECT:-}" ]]; then
+    [[ -n "$dash" && " $SSO_PROTECT " != *" dashboard "* ]] && { printf '%s dashboard' "$SSO_PROTECT"; return 0; }
+    printf '%s' "$SSO_PROTECT"; return 0
+  fi
+  [[ -n "$dash" ]] && out="dashboard"
   for a in sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd dns portainer syncthing; do
     if [[ "$apps" == *" $a "* ]]; then out+="${out:+ }$a"; fi
   done
@@ -174,11 +180,19 @@ EOF
         # the dashboard believes the client address only from a proxy that knows its secret
         local dsec="${DNS_DASH_SECRET:-/etc/serverforge/dashboard/proxy_secret}"
         [[ -s "$dsec" ]] || { install -d -m 0750 "${dsec%/*}"; ( umask 077; gen_secret 24 >"$dsec" ); }
+        # DASH_AUTH=sso: after Authelia, the user's name (Remote-User, set by forward_auth over anything the
+        # client sent) with a second secret only this site knows (not the public DASH_DOMAIN site)
+        local ssec="${DNS_DASH_SSO_SECRET:-${dsec%/*}/sso_secret}" ssohdr=""
+        if [[ "${DASH_AUTH:-password}" == sso && -n "$auth" ]]; then
+          [[ -s "$ssec" ]] || ( umask 077; gen_secret 24 >"$ssec" )
+          ssohdr="
+		header_up X-Serverforge-SSO \"$(cat "$ssec")\""
+        fi
         sites+="
 $name.$DNS_DOMAIN {
 	tls internal$auth
 	reverse_proxy 127.0.0.1:$port {
-		header_up X-Serverforge-Proxy \"$(cat "$dsec")\"
+		header_up X-Serverforge-Proxy \"$(cat "$dsec")\"$ssohdr
 	}
 }
 "

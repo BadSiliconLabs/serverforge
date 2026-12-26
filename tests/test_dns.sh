@@ -112,6 +112,14 @@ grep -q 'forward_auth 127.0.0.1:9091' <<<"$sonarr_site" && grep -q 'uri /api/aut
 ! grep -q forward_auth <<<"$jf_site" && ok "jellyfin does not (its apps)" || bad "jellyfin behind sso"
 grep -q '^auth.home.lan {' "$f" && [[ "$(st '[.rewrites[] | select(.domain == "auth.home.lan")] | length')" == 1 ]] && ok "login portal auth.home.lan, with its name" || bad "auth site/name"
 [[ "$(st '[.rewrites[] | select(.domain | endswith(".home"))] | length')" == 0 ]] && ok "names under the old domain removed (DNS_DOMAIN changed)" || bad "stale names: $(st '[.rewrites[].domain]')"
+set +e; run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home.lan DASH_AUTH=sso SF_CONFIG_MODULES="base,media,dashboard,sso,dns" DNS_DASH_SECRET="$T/dash/proxy_secret" >"$T/r5d.log" 2>&1; rc=$?; set -e
+[[ $rc -eq 0 ]] || { bad "dashboard sso run failed"; tail "$T/r5d.log"; }
+dsite="$(sed -n '/^dashboard.home.lan {/,/^}/p' "$f")"
+grep -q 'forward_auth 127.0.0.1:9091' <<<"$dsite" && grep -q 'copy_headers Remote-User' <<<"$dsite" && grep -q "header_up X-Serverforge-SSO \"$(cat "$T/dash/sso_secret")\"" <<<"$dsite" \
+  && [[ "$(stat -c %a "$T/dash/sso_secret")" == 600 ]] && ok "DASH_AUTH=sso: the dashboard's home site asks Authelia first, then hands on the user with its own secret" || bad "dashboard sso site: $dsite"
+set +e; run_dns LOCAL_HTTPS=yes DNS_DOMAIN=home.lan SF_CONFIG_MODULES="base,media,dashboard,sso,dns" DNS_DASH_SECRET="$T/dash/proxy_secret" >/dev/null 2>&1; set -e
+dsite="$(sed -n '/^dashboard.home.lan {/,/^}/p' "$f")"
+! grep -q 'X-Serverforge-SSO' <<<"$dsite" && ! grep -q forward_auth <<<"$dsite" && ok "DASH_AUTH=password: no Authelia, no user handed on" || bad "password dashboard site: $dsite"
 set +e; run_dns LOCAL_HTTPS=yes SF_CONFIG_MODULES="media,sso,dns" >"$T/r6.log" 2>&1; rc=$?; set -e
 [[ $rc -ne 0 ]] && grep -q "browsers accept cookies for" "$T/r6.log" && ok "sso with home.arpa refused up front" || bad "home.arpa + sso accepted"
 

@@ -40,7 +40,7 @@ http.server.HTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' "$MLPO
 cat >"$T/config.json" <<JSON
 {"bind":"127.0.0.1","port":$PORT,"gpu_json":"$T/gpu.json","links_env":"$T/links.env","health_dir":"$T/health","medialib_url":"http://127.0.0.1:$MLPORT/api/stats","title":"Test <b>Box</b>","auth_file":"$T/auth.json","ssh_user":"boss","ssh_port":2222,"public_host":"203.0.113.9",
  "names":{"$PORT":"Dashboard"},"links":[{"name":"Router","url":"http://192.168.1.1","note":"gateway"}],"docker_socket":"/nonexistent.sock",
- "allowed_hosts":["localhost","127.0.0.1","::1"], "audit_file":"$T/audit.jsonl"}
+ "allowed_hosts":["localhost","127.0.0.1","::1"], "audit_file":"$T/audit.jsonl", "sso_secret":"sso-s3cret-xyz", "sso_logout":"https://auth.home.lan/logout"}
 JSON
 python3 "$HERE/dashboard/app.py" --config "$T/config.json" >"$T/log" 2>&1 &
 PID=$!
@@ -131,6 +131,15 @@ jq -e '.enabled and (.entries | map(.action) | index("signed in") != null) and (
        and (.entries[] | select(.action == "requested") | .detail) == "Dune movie 2021" and .entries[0].at >= .entries[-1].at' <<<"$a" >/dev/null \
   && ok "audit: sign-ins (and failed ones), the request with its title, newest first" || bad "audit: $a"
 expect "audit: signed out -> 401" "$(code "$U/api/audit")" 401
+echo "== behind the single sign-on (DASH_AUTH=sso)"
+SSO=(-H 'X-Serverforge-SSO: sso-s3cret-xyz' -H 'Remote-User: alice')
+[[ "$(curl -s "${SSO[@]}" "$U/api/me" | jq -r '.user + " " + (.sso|tostring)')" == "alice true" && "$(code "${SSO[@]}" "$U/api/live")" == 200 && "$(code "${SSO[@]}" "$U/login")" == 303 ]] \
+  && ok "sso: Authelia's user, with the guarded site's secret: signed in, no second password" || bad "sso user: $(curl -s "${SSO[@]}" "$U/api/me")"
+expect "sso: a wrong secret -> 401" "$(code -H 'X-Serverforge-SSO: nope' -H 'Remote-User: alice' "$U/api/live")" 401
+expect "sso: Remote-User without the secret (the public site, a tunnel) -> 401" "$(code -H 'X-Serverforge-Proxy: whatever' -H 'Remote-User: admin' "$U/api/live")" 401
+expect "sso: a name with odd characters -> 401" "$(code -H 'X-Serverforge-SSO: sso-s3cret-xyz' -H 'Remote-User: a b<' "$U/api/live")" 401
+h="$(curl -s -D - -o /dev/null "${SSO[@]}" -X POST "$U/logout")"
+grep -qi '^location: https://auth.home.lan/logout' <<<"$h" && grep -qi "form-action 'self' https://auth.home.lan" <<<"$h" && ok "sso: Sign out goes to the single sign-on's sign-out (and the page allows that)" || bad "sso logout: $h"
 expect "logout works"                            "$(code -b "$JAR" -c "$JAR" -X POST "$U/logout")" 303
 grep -q '"signed out"' "$T/audit.jsonl" && [[ "$(stat -c %a "$T/audit.jsonl")" == 600 ]] && ok "audit: the sign-out too; the file is 0600" || bad "audit file: $(stat -c %a "$T/audit.jsonl")"
 expect "session is dead after logout"            "$(code -b "$JAR" "$U/api/live")" 401

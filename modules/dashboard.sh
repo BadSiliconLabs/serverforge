@@ -20,12 +20,17 @@ module_dashboard() {
   cfg DASH_LINKS ""             # extra cards: "Name|https://url|note;Name2|https://url2|note2"
   cfg DASH_PASSWORD ""          # empty = use the saved one or generate one
   cfg DASH_ALLOWED_HOSTS ""     # extra host names the page may be opened under (space separated)
+  cfg DASH_AUTH "password"      # password | sso: at home (https://dashboard.<DNS_DOMAIN>) the single sign-on's login
 
   [[ "$DASH_PORT" =~ ^[0-9]+$ && "$DASH_PORT" -ge 1 && "$DASH_PORT" -le 65535 ]] || die "DASH_PORT must be a port number"
   [[ "$DASH_BIND" == "localhost" || "$DASH_BIND" =~ ^[0-9.]+$|^[0-9a-fA-F:]+$ ]] || die "DASH_BIND must be an IP address (e.g. 127.0.0.1 or 0.0.0.0)"
   [[ "$DASH_USER" =~ ^[A-Za-z0-9._@-]{1,64}$ ]] || die "DASH_USER may only contain letters, digits and . _ @ -"
   [[ -z "$DASH_DOMAIN" ]] || valid_hostname "$DASH_DOMAIN" || die "DASH_DOMAIN '$DASH_DOMAIN' is not a valid domain name"
   [[ "$DASH_BIND" == "localhost" ]] && DASH_BIND="127.0.0.1"
+  [[ "$DASH_AUTH" =~ ^(password|sso)$ ]] || die "DASH_AUTH must be password or sso"
+  if [[ "$DASH_AUTH" == sso ]] && [[ ",${SF_CONFIG_MODULES:-${MODULES:-}}," != *",sso,"* || "${LOCAL_HTTPS:-no}" != yes ]]; then
+    die "DASH_AUTH=sso needs the sso and dns modules with LOCAL_HTTPS=\"yes\" (the login is Authelia's, at https://dashboard.<DNS_DOMAIN>)"
+  fi
 
   local app=/opt/serverforge-dashboard conf=/etc/serverforge/dashboard svc=serverforge-dash
   local pwfile="$conf/password" changed=0
@@ -154,6 +159,14 @@ UNIT
         jq -nc --arg n "$n" --arg u "$u" --arg d "$d" '{name:$n,url:$u,note:$d}'
       done < <(tr ';' '\n' <<<"$DASH_LINKS") | jq -sc '.')"
   fi
+  # DASH_AUTH=sso: Caddy's home site for the dashboard asks Authelia first and then adds this secret with the
+  # user's name (Remote-User); only a request carrying it is believed (the dns module writes that site)
+  local sso_secret="" sso_logout=""
+  if [[ "$DASH_AUTH" == sso && "$DRY_RUN" != "1" ]]; then
+    install -d -m 0750 -o root -g "$svc" "$conf" 2>/dev/null || true
+    [[ -s "$conf/sso_secret" ]] || ( umask 077; gen_secret 24 >"$conf/sso_secret" )
+    sso_secret="$(cat "$conf/sso_secret")"; sso_logout="https://auth.${DNS_DOMAIN:-home.arpa}/logout"
+  fi
   local trust=false proxy_secret=""
   if [[ -n "$DASH_DOMAIN" || -n "$local_name" ]]; then
     trust=true
@@ -166,9 +179,10 @@ UNIT
     --arg bind "$DASH_BIND" --argjson port "$DASH_PORT" --arg title "$DASH_TITLE" --arg auth "$conf/auth.json" \
     --arg sshu "${ADMIN_USER:-admin}" --argjson sshp "${SSH_PORT:-22}" --arg host "$(server_ip)" \
     --arg snap "$snap" --argjson links "${links:-[]}" --argjson trust "$trust" --arg ps "$proxy_secret" --arg svc "$svc" \
+    --arg ss "$sso_secret" --arg sl "$sso_logout" \
     --args '{bind:$bind, port:$port, title:$title, auth_file:$auth, ssh_user:$sshu, ssh_port:$sshp, public_host:$host,
              docker_snapshot:$snap, links:$links, names:{}, trust_proxy:$trust, proxy_secret:$ps, allowed_hosts:$ARGS.positional,
-             audit_file:("/var/lib/" + $svc + "/audit.jsonl")}' "${hosts[@]}")
+             audit_file:("/var/lib/" + $svc + "/audit.jsonl"), sso_secret:$ss, sso_logout:$sl}' "${hosts[@]}")
   [[ "$DRY_RUN" == "1" ]] || { chown root:"$svc" "$conf/config.json"; [[ "$FILE_CHANGED" -eq 1 ]] && changed=1; }
 
   # --- systemd unit (sandboxed: no capabilities, read-only filesystem, own tmp, syscall filter)
