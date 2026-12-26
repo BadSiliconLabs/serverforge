@@ -243,4 +243,10 @@ grep -q "<AuthenticationMethod>External</AuthenticationMethod>" "$T/appdata/sona
 ! grep -q "External" "$T/appdata/lidarr/config.xml" && grep -q "lidarr: ARR_AUTH=sso, but the single sign-on does not guard it" "$T/run-sso.log" \
   && echo "  ok   Lidarr not guarded: keeps its own login" || { echo "  FAIL lidarr kept"; fail=1; }
 
+echo "== Intro Skipper (JELLYFIN_INTRO_SKIPPER)"
+plan="$( set +e; DRY_RUN=1 ML_DIR="$T/etc" FORGE_DIR="$HERE" MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_SERVICES="jellyfin" JELLYFIN_INTRO_SKIPPER=yes JELLYFIN_PLUGIN_REPOS="" \
+  bash -c '. "$1/lib/common.sh"; detect_os; . "$1/modules/medialink.sh"; module_medialink; printf "\nREPOS=%s\n" "$JELLYFIN_PLUGIN_REPOS"' _ "$HERE" 2>&1 )"
+grep -q "plugins (Open Subtitles,Playback Reporting,Intro Skipper)" <<<"$plan" && grep -qx "REPOS=Intro Skipper|https://intro-skipper.org/manifest.json" <<<"$plan" \
+  && echo "  ok   JELLYFIN_INTRO_SKIPPER=yes: its catalog and the plugin, next to the others" || { echo "  FAIL intro skipper: $(tail -4 <<<"$plan")"; fail=1; }
+
 if [[ $fail -eq 0 ]]; then echo "ALL PASSED"; else echo "SOME CHECKS FAILED"; exit 1; fi

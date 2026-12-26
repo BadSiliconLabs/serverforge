@@ -25,6 +25,8 @@
   Host networking on port 3002, so its monitors reach the apps at `http://127.0.0.1:<port>` (the manual
   steps list each one); behind the single sign-on at home and on localhost by default, because its first
   visitor creates the admin.
+- `JELLYFIN_INTRO_SKIPPER="yes"`: the Intro Skipper plugin with its own catalog, in one setting ("Skip intro" in
+  Jellyfin's players). Verified on the VM: 12.0.8.0, for Jellyfin 12.4, active.
 - `RECYCLARR="1080p"` / `"2160p"`: the TRaSH guides' quality profiles and custom formats in Sonarr and Radarr,
   through Recyclarr (its own templates, the API keys from a 0600 env file, never in its YAML), synced at once
   and every day; Jellyseerr's requests use those profiles. Verified on the VM: Sonarr got "WEB-1080p" with 37

@@ -302,6 +302,9 @@ rebuilt server comes back with its plugins. Navidrome plugins are `.ndp` files f
 are installed only with their SHA-256: `sf-plugins inspect navidrome URL` downloads one and shows its
 author, the permissions it asks for and the SHA-256, before anything is installed.
 
+**Skip intro.** `JELLYFIN_INTRO_SKIPPER="yes"` adds the Intro Skipper plugin (from its own catalog,
+intro-skipper.org): it finds the intros and credits of your episodes, and the players offer to skip them.
+
 **Jellyfin themes.** `JELLYFIN_THEME="forge"` dresses Jellyfin's web pages in serverforge's own look (the
 app's and the dashboard's: warm charcoal, an ember glow, frosted glass, cards that lift and glow; nothing
 loaded from outside). ElegantFin and Finimalism are there too, each pinned to a release and its SHA-256,

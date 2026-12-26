@@ -73,6 +73,12 @@ module_medialink() {
   cfg MEDIA_SERVICES "jellyfin,sonarr,radarr,prowlarr,qbittorrent,sabnzbd"
   cfg JELLYFIN_PLUGINS "Open Subtitles,Playback Reporting"
   cfg JELLYFIN_PLUGIN_REPOS ""
+  cfg JELLYFIN_INTRO_SKIPPER "no"   # yes: the Intro Skipper plugin (its own catalog): "Skip intro" in Jellyfin's players
+  [[ "$JELLYFIN_INTRO_SKIPPER" =~ ^(yes|no)$ ]] || die "JELLYFIN_INTRO_SKIPPER must be yes or no"
+  if [[ "$JELLYFIN_INTRO_SKIPPER" == yes ]]; then
+    [[ "$JELLYFIN_PLUGIN_REPOS" == *intro-skipper.org* ]] || JELLYFIN_PLUGIN_REPOS="${JELLYFIN_PLUGIN_REPOS:+$JELLYFIN_PLUGIN_REPOS;}Intro Skipper|https://intro-skipper.org/manifest.json"
+    [[ ",$JELLYFIN_PLUGINS," == *",Intro Skipper,"* ]] || JELLYFIN_PLUGINS="${JELLYFIN_PLUGINS:+$JELLYFIN_PLUGINS,}Intro Skipper"
+  fi
   cfg JELLYFIN_LIBRARIES "Movies:movies:/data/movies;Shows:tvshows:/data/tv;Music:music:/data/music"
   cfg JELLYFIN_UI_CULTURE "en-US"
   cfg JELLYFIN_COUNTRY "US"
