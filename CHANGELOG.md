@@ -12,6 +12,9 @@
   and a coloured initial for each app.
 
 ### Added
+- An encrypted config: `setup.sh -c config.env.age` (age; recognised by its header too) is decrypted in
+  memory (`/dev/shm`, 0600) for the run and removed after, also when the run fails; the identity is
+  `~/.config/serverforge/age-identity.txt` (root's) or `SF_AGE_IDENTITY`. So a config can live in git.
 - Config templates: `./setup.sh --template NAME` prints a ready config for a common setup (`minimal`,
   `docker-host`, `home-media`, `family-cloud`, `media-tv`); `--template list` (and `--json`) lists them; the
   MCP server has them too (`templates`). A

@@ -155,7 +155,9 @@ asking.
 
 ### Secrets
 
-- `config.env` can hold keys and hashes: keep it `chmod 600`, and never commit or upload it.
+- `config.env` can hold keys and hashes: keep it `chmod 600`, and never commit or upload it. Encrypted with
+  age (`config.env.age`) it may live in git: `setup.sh -c config.env.age` decrypts it in memory for the run.
+  Do not decrypt it to a file or print it; to change a setting, ask the user to decrypt, edit and re-encrypt it.
 - Don't put a password in a command line (it shows in `ps` and in your transcript). For the admin's
   password use `ADMIN_PASSWORD_HASH` (`openssl passwd -6`, run by the user) or let the user set it
   with `sudo passwd`.

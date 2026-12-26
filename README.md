@@ -157,6 +157,12 @@ FAILED in the summary. The other modules still run; the run exits non-zero.
   it is not). Generated credentials live in root-only files under `/etc/serverforge`, the restic
   password in `/etc/restic/password`. Secrets never go on a command line (visible in `ps`) or in
   the log; `/var/log/serverforge.log` is root-only. WireGuard QR codes are shown on the terminal only.
+- **A config you can keep in git**: encrypt it with [age](https://age-encryption.org) and run it as it is:
+  `age-keygen -o /root/.config/serverforge/age-identity.txt`, then
+  `age -R recipients.txt -o config.env.age config.env` (recipients: your key, and root's on the server),
+  then `sudo ./setup.sh -c config.env.age -n`. It is decrypted in memory (`/dev/shm`, 0600) for the run
+  only and removed after; `SF_AGE_IDENTITY` points at another key. The copy serverforge keeps for the app
+  and `--rebuild` (`/etc/serverforge/config.env`) stays root-only.
 - **Your edits survive.** Files you are expected to change are never rewritten: an unmanaged
   Caddyfile, `daemon.json` keys you set, `smb.local.conf`, `/etc/restic/env.local`, existing
   media folders (never re-owned).

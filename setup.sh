@@ -265,7 +265,7 @@ if [[ $JSON -eq 1 ]]; then
   C_RED="" C_GRN="" C_YEL="" C_BLU="" C_DIM="" C_BOLD="" C_RST=""
   JSON_DONE=0
   # a run that stops early (bad config, unknown module, a refusal) still answers in JSON
-  trap 'rc=$?; if [[ $JSON_DONE -eq 0 ]]; then printf "{\"serverforge\":%s,\"ok\":false,\"exit_code\":%d,\"error\":%s}\n" "$(json_str "$SERVERFORGE_VERSION")" "$rc" "$(json_str "${SF_ERROR:-exited before the run started (see stderr)}")" >&3; fi' EXIT
+  trap 'rc=$?; rm -f "${SF_PLAIN_CONFIG:-}"; if [[ $JSON_DONE -eq 0 ]]; then printf "{\"serverforge\":%s,\"ok\":false,\"exit_code\":%d,\"error\":%s}\n" "$(json_str "$SERVERFORGE_VERSION")" "$rc" "$(json_str "${SF_ERROR:-exited before the run started (see stderr)}")" >&3; fi' EXIT
   json_out() { JSON_DONE=1; printf '%s\n' "$1" >&3; }
 fi
 
@@ -474,6 +474,11 @@ fi
 
 # ---------- config ----------
 if [[ -z "$CONFIG_FILE" && -r "$FORGE_DIR/config.env" ]]; then CONFIG_FILE="$FORGE_DIR/config.env"; fi
+# an encrypted config (age): decrypted into memory (/dev/shm, 0600) for this run only, removed at the end
+CONFIG_SHOWN="$CONFIG_FILE"
+if [[ -n "$CONFIG_FILE" ]] && { [[ "$CONFIG_FILE" == *.age ]] || grep -q '^age-encryption.org/v1' < <(head -c 21 "$CONFIG_FILE" 2>/dev/null); }; then
+  decrypt_config "$CONFIG_FILE"
+fi
 if [[ -n "$CONFIG_FILE" ]]; then
   [[ -r "$CONFIG_FILE" ]] || die "cannot read config: $CONFIG_FILE"
   # it can hold passwords and keys: it should not be readable by other users
@@ -602,7 +607,7 @@ if [[ $JSON -eq 1 ]]; then
   rc=0; [[ ${#FAILED[@]} -gt 0 ]] && rc=1
   steps="[]"; [[ "$DRY_RUN" == 1 ]] || steps="$(json_steps "${REQUESTED[@]}")"
   json_out "{\"serverforge\":$(json_str "$SERVERFORGE_VERSION"),\"ok\":$(json_bool "$((1 - rc))"),\"exit_code\":$rc,\
-\"dry_run\":$(json_bool "$DRY_RUN"),\"config\":$(json_str "$CONFIG_FILE"),\
+\"dry_run\":$(json_bool "$DRY_RUN"),\"config\":$(json_str "${CONFIG_SHOWN:-$CONFIG_FILE}"),\
 \"os\":{\"id\":$(json_str "$OS_ID"),\"version\":$(json_str "$OS_VERSION"),\"package_manager\":$(json_str "$PKG")},\
 \"plan\":$(json_list "${REQUESTED[@]}"),\"modules\":[$MOD_JSON],\"failed\":$(json_list "${FAILED[@]}"),\
 \"manual_steps\":$steps,\"reboot_required\":$(json_bool "$reboot"),\

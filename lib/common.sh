@@ -157,6 +157,21 @@ write_file() {
 # The folder is created only when missing: "install -d -m" on an existing folder changes its mode, and
 # 1.8.0 locked /etc/serverforge to 0700 that way (the dashboard could not read its config any more).
 # Its contents keep their own 0700/0600 modes; the folder is 0755 again.
+# decrypt_config FILE.age : the config, encrypted with age (so it can live in git), decrypted for this run into
+# memory (/dev/shm, 0600; removed when the run ends); CONFIG_FILE then points at that copy. The identity (the
+# secret key): SF_AGE_IDENTITY, else ~/.config/serverforge/age-identity.txt of the user running (root's).
+decrypt_config() {
+  local enc="$1" id="${SF_AGE_IDENTITY:-$HOME/.config/serverforge/age-identity.txt}" plain
+  have age || die "$enc is encrypted (age): install age first (Debian/Ubuntu: apt install age)"
+  [[ -r "$id" ]] || die "$enc is encrypted, and there is no age identity to open it: $id (or SF_AGE_IDENTITY)"
+  plain="$(mktemp -p /dev/shm sf-config.XXXXXX 2>/dev/null || mktemp)" && chmod 600 "$plain"
+  SF_PLAIN_CONFIG="$plain"
+  [[ $JSON -eq 1 ]] || trap 'rm -f "${SF_PLAIN_CONFIG:-}"' EXIT
+  age -d -i "$id" -o "$plain" "$enc" 2>/dev/null || { rm -f "$plain"; die "could not decrypt $enc with $id (another key?)"; }
+  CONFIG_SHOWN="$enc"; CONFIG_FILE="$plain"
+  log "config: $enc (decrypted in memory for this run)"
+}
+
 keep_config_copy() {
   local cfg="$1" dest="$2" dir="${2%/*}"
   [[ -d "$dir" ]] || install -d -m 0755 "$dir"

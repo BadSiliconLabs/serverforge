@@ -213,7 +213,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [x] Periodic restore test of the backups (restore a sample, compare checksums).
 - [x] Config templates for common setups (`setup.sh --template NAME`).
 - [ ] Several servers from one config (an inventory).
-- [ ] Encrypted `config.env` (sops / age), so it can be committed to git.
+- [x] Encrypted `config.env` (sops / age), so it can be committed to git: `setup.sh -c config.env.age`.
 - [x] Disaster recovery: rebuild a dead server from its backups + `config.env` (`--rebuild`); also the way to move to new hardware.
 - [ ] A web version of the wizard inside the dashboard.
 
