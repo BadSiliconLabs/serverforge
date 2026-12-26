@@ -334,6 +334,25 @@ to a month, sampled every 5 minutes: `sudo sf-gateway history 24` gives the same
 terminal**; the **add-ons'** panels; the **plugins** and **Jellyfin themes**; and **app updates with
 rollback** ([docs/updates.md](docs/updates.md)).
 
+## From anywhere, privately: Tailscale (`vpn`)
+
+`VPN_TYPE="tailscale"` instead of WireGuard: no port to open (it works behind CGNAT), and only your own
+devices (your tailnet) get in.
+
+```
+VPN_TYPE="tailscale"
+TAILSCALE_AUTHKEY="tskey-auth-..."      # or join once by hand: sudo tailscale up
+TAILSCALE_ROUTES="lan"                  # your home network too (the TV, the printer, the home names)
+TAILSCALE_SERVE="jellyfin seerr"        # https://<server>.<tailnet>.ts.net:8096 and :5055, with a real certificate
+```
+
+Tailscale is installed from its own signed repository; the key is kept root-only and handed to it as a
+file (never on a command line); a server already in the tailnet only gets its settings changed
+(`tailscale set`); the firewall opens only on `tailscale0`. `TAILSCALE_SSH="yes"` and
+`TAILSCALE_EXIT_NODE="yes"` turn those on. The manual steps say what only the admin console can do: approve
+the routes, turn on MagicDNS and HTTPS, and split DNS so `dashboard.<DNS_DOMAIN>` and the other home names
+work from anywhere.
+
 ## Several connections (`links`)
 
 For a server with more than one way in (Wi-Fi at home and a wired public line, two ISPs, a LAN and a

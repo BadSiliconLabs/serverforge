@@ -12,6 +12,13 @@
   and a coloured initial for each app.
 
 ### Added
+- Tailscale, much more than a login (`VPN_TYPE="tailscale"`): installed from Tailscale's signed repository
+  (instead of its install script, on Debian and Ubuntu); `TAILSCALE_ROUTES="lan"` (your home network from
+  anywhere), `TAILSCALE_SERVE="jellyfin seerr"` (the apps on the tailnet's HTTPS name, each on its port),
+  `TAILSCALE_SSH`, `TAILSCALE_EXIT_NODE`, `TAILSCALE_HOSTNAME`; a server already in the tailnet only gets
+  its settings changed; the key is kept root-only (`/etc/serverforge/tailscale/authkey`) and given as a
+  file; the firewall opens on `tailscale0`; the manual steps say what the admin console must do (approve
+  routes, MagicDNS and HTTPS, split DNS for the home names) and give the apps' addresses.
 - `DASH_AUTH="sso"`: the dashboard at home (`https://dashboard.<DNS_DOMAIN>`) signs in with the single
   sign-on (Authelia, with its second factor if `SSO_2FA="yes"`) instead of its own password; Sign out is
   Authelia's. The user is believed only from Caddy's guarded home site, which proves itself with a second

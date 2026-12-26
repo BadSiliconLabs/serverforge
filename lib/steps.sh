@@ -357,13 +357,33 @@ steps_vpn() {
   local ip body="" pub addr base last peer_ip
   ip="$(server_ip)"
   if [[ "${VPN_TYPE:-wireguard}" == "tailscale" ]]; then
-    if ! tailscale status >/dev/null 2>&1; then
-      body+="  - Log this server in to your tailnet:  sudo tailscale up ${TAILSCALE_ARGS:-}
-    Open the URL it prints in a browser and approve the machine.
+    local ts="${TAILSCALE_BIN:-tailscale}" st="" dnsname="" tsip=""
+    st="$("$ts" status --json 2>/dev/null || true)"
+    dnsname="$(jq -r '.Self.DNSName // empty' <<<"$st" 2>/dev/null | sed 's/\.$//' || true)"
+    tsip="$("$ts" ip -4 2>/dev/null | head -1 || true)"
+    if [[ "$(jq -r '.BackendState // empty' <<<"$st" 2>/dev/null || true)" != Running ]]; then
+      body+="  - Log this server in to your tailnet:  sudo tailscale up --hostname=${TAILSCALE_HOSTNAME:-$(hostname -s 2>/dev/null)}
+    Open the URL it prints in a browser and approve the machine (or set TAILSCALE_AUTHKEY and run again).
 "
     fi
-    body+="  - In the Tailscale admin console (login.tailscale.com > Machines): consider 'Disable key expiry' for this server,
-    and approve any advertised exit node / subnet routes.
+    body+="  - In the Tailscale admin console (login.tailscale.com > Machines > this server): 'Disable key expiry', so it
+    does not drop out of the tailnet in 180 days.
+"
+    [[ -n "${TAILSCALE_ROUTES:-}" || "${TAILSCALE_EXIT_NODE:-no}" == yes ]] && body+="  - Same place, Edit route settings: approve the subnet routes (${TAILSCALE_ROUTES:-}) and/or the exit node.
+    Then on each device: use them (tailscale up --accept-routes on Linux; the apps have a switch).
+"
+    if [[ -n "${TAILSCALE_SERVE:-}" ]]; then
+      body+="  - Admin console > DNS: turn on MagicDNS and HTTPS Certificates (once per tailnet). Then, from your devices:
+"
+      local a
+      for a in ${TAILSCALE_SERVE}; do
+        local pt; pt="$(declare -F _dns_apps >/dev/null && _dns_apps | awk -v n="$a" '$1 == n {print $2; exit}')"
+        body+="      $a   https://${dnsname:-<this server>.<your tailnet>.ts.net}:${pt:-<port>}
+"
+      done
+    fi
+    _s_mod dns && [[ -n "$tsip" ]] && body+="  - The home names (dashboard.${DNS_DOMAIN:-home.arpa} ...) from anywhere: admin console > DNS > Nameservers > Add
+    nameserver > Custom: $tsip, 'Restrict to domain' ${DNS_DOMAIN:-home.arpa} (split DNS; the AdGuard here answers).
 "
     _s_emit "VPN (Tailscale)" "$body"; return 0
   fi

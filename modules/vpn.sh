@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vpn: WireGuard server (keys, wg0, forwarding, ready-made client configs) or Tailscale.
+# vpn: WireGuard server (keys, wg0, forwarding, ready-made client configs) or Tailscale (your LAN and apps on your tailnet).
 # shellcheck shell=bash
 
 module_vpn() {
@@ -8,7 +8,12 @@ module_vpn() {
   cfg WG_ADDRESS "10.8.0.1/24"
   cfg WG_PORT "51820"
   cfg TAILSCALE_AUTHKEY ""
-  cfg TAILSCALE_ARGS ""
+  cfg TAILSCALE_ARGS ""         # more flags for tailscale up/set, e.g. "--accept-dns=false"
+  cfg TAILSCALE_HOSTNAME ""     # the server's name in the tailnet (default: this host's name)
+  cfg TAILSCALE_ROUTES ""       # "lan": your home network through it too (or CIDRs)
+  cfg TAILSCALE_SERVE ""        # apps on https://<name>.<tailnet>.ts.net:<port>, tailnet only, e.g. "jellyfin seerr"
+  cfg TAILSCALE_SSH "no"        # yes: Tailscale SSH (the tailnet's rules decide who logs in)
+  cfg TAILSCALE_EXIT_NODE "no"  # yes: offer this server as an exit node
   cfg WG_CLIENTS ""             # space/comma separated device names, e.g. "phone laptop": configs + QR codes are generated
   cfg WG_ENDPOINT ""            # public host[:port] clients connect to (default: this network's public IP)
   cfg WG_CLIENT_DNS "1.1.1.1"
@@ -266,28 +271,111 @@ EOF
   fi
 }
 
+# _vpn_tailscale : Tailscale from its signed repository; joins with TAILSCALE_AUTHKEY (through a root-only file,
+# never a command line); TAILSCALE_ROUTES / _SERVE / _SSH / _EXIT_NODE as settings (tailscale set, when it is
+# joined already); the firewall open on tailscale0 only. TAILSCALE_BIN / TAILSCALE_ETC / TAILSCALE_SYSCTL_DIR (tests).
 _vpn_tailscale() {
-  if ! have tailscale; then
-    if [[ "$DRY_RUN" == "1" ]]; then
+  local ts="${TAILSCALE_BIN:-tailscale}" etc="${TAILSCALE_ETC:-/etc/serverforge/tailscale}" sysctl_dir="${TAILSCALE_SYSCTL_DIR:-/etc/sysctl.d}"
+  local host="${TAILSCALE_HOSTNAME:-$(hostname -s 2>/dev/null || hostname)}"
+  [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] || die "TAILSCALE_HOSTNAME '$host' is not a host name (letters, digits, -)"
+  [[ -z "$TAILSCALE_AUTHKEY" || "$TAILSCALE_AUTHKEY" =~ ^tskey-[A-Za-z0-9-]{10,}$ ]] || die "TAILSCALE_AUTHKEY does not look like a Tailscale key (tskey-auth-...)"
+  [[ "$TAILSCALE_SSH" =~ ^(yes|no)$ && "$TAILSCALE_EXIT_NODE" =~ ^(yes|no)$ ]] || die "TAILSCALE_SSH and TAILSCALE_EXIT_NODE are yes or no"
+  [[ "$TAILSCALE_ARGS" != *auth-key* ]] || die "TAILSCALE_ARGS: put the key in TAILSCALE_AUTHKEY (it goes through a root-only file, never a command line)"
+
+  # the routes ("lan": this server's LAN subnets) and the apps to serve (from the apps this config runs)
+  local routes="" r x serve="" name port apps
+  for r in $TAILSCALE_ROUTES; do
+    if [[ "$r" == lan ]]; then r="$(lan_cidr 2>/dev/null || true)"; [[ -n "$r" ]] || { warn "TAILSCALE_ROUTES=lan: no private LAN found here"; continue; }; fi
+    for x in $r; do
+      [[ "$x" =~ ^[0-9.]+/[0-9]{1,2}$|^[0-9a-fA-F:]+/[0-9]{1,3}$ ]] || die "TAILSCALE_ROUTES: '$x' is not a subnet (CIDR) or lan"
+      routes+="${routes:+,}$x"
+    done
+  done
+  if [[ -n "$TAILSCALE_SERVE" ]]; then
+    # shellcheck disable=SC1091
+    declare -F _dns_apps >/dev/null || . "$FORGE_DIR/modules/dns.sh"
+    apps="$(_dns_apps)"
+    for name in $TAILSCALE_SERVE; do
+      port="$(awk -v n="$name" '$1 == n {print $2; exit}' <<<"$apps")"
+      [[ -n "$port" ]] || die "TAILSCALE_SERVE: '$name' is not an app this config runs (these are: $(awk '{printf "%s ", $1}' <<<"$apps"))"
+      serve+="${serve:+ }$name:$port"
+    done
+  fi
+
+  # install from Tailscale's own signed repository (Debian, Ubuntu); elsewhere its install script
+  if ! have tailscale && [[ -z "${TAILSCALE_BIN:-}" ]]; then
+    local distro codename
+    distro="$(. /etc/os-release 2>/dev/null && echo "${ID:-}")"; codename="$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-}")"
+    if is_debian_family && [[ "$distro" =~ ^(debian|ubuntu|raspbian)$ && -n "$codename" ]]; then
+      run install -m 0755 -d /usr/share/keyrings
+      [[ -s /usr/share/keyrings/tailscale-archive-keyring.gpg ]] || run curl -fsSL "https://pkgs.tailscale.com/stable/$distro/$codename.noarmor.gpg" -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+      write_file /etc/apt/sources.list.d/tailscale.list 0644 <<EOF
+# managed by serverforge (vpn: tailscale)
+deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/$distro $codename main
+EOF
+      run apt-get update -qq
+      pkg_install tailscale
+    elif [[ "$DRY_RUN" == "1" ]]; then
       log "[dry-run] would install tailscale via its official install script"
     else
       curl -fsSL https://tailscale.com/install.sh | sh
     fi
   fi
-  svc_enable_now tailscaled
+  [[ -n "${TAILSCALE_BIN:-}" ]] || svc_enable_now tailscaled
 
-  if [[ "$DRY_RUN" != "1" ]] && ! tailscale status >/dev/null 2>&1; then
-    if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
-      # the key goes through a root-only file, never the command line (visible in ps)
-      local kf
-      kf="$(mktemp)"; chmod 600 "$kf"
-      printf '%s' "$TAILSCALE_AUTHKEY" >"$kf"
-      # shellcheck disable=SC2086
-      tailscale up --auth-key="file:$kf" $TAILSCALE_ARGS || { rm -f "$kf"; die "tailscale up failed"; }
-      rm -f "$kf"
-    else
-      warn "no TAILSCALE_AUTHKEY set. Finish login manually: sudo tailscale up $TAILSCALE_ARGS"
-    fi
+  # forwarding, only when it routes the LAN or is an exit node
+  if [[ -n "$routes" || "$TAILSCALE_EXIT_NODE" == yes ]]; then
+    write_file "$sysctl_dir/99-serverforge-tailscale.conf" 0644 <<'EOF'
+# managed by serverforge (vpn: tailscale): it routes the LAN (TAILSCALE_ROUTES) or is an exit node
+net.ipv4.ip_forward = 1
+net.ipv6.conf.all.forwarding = 1
+EOF
+    [[ "$FILE_CHANGED" -eq 1 && -z "${TAILSCALE_SYSCTL_DIR:-}" ]] && run sysctl -q -p "$sysctl_dir/99-serverforge-tailscale.conf"
+  elif [[ -e "$sysctl_dir/99-serverforge-tailscale.conf" ]]; then
+    run rm -f "$sysctl_dir/99-serverforge-tailscale.conf"
   fi
+
+  run install -d -m 0700 "$etc"
+  if [[ -n "$TAILSCALE_AUTHKEY" && "$DRY_RUN" != "1" ]]; then
+    ( umask 077; write_file "$etc/authkey" 0600 <<<"$TAILSCALE_AUTHKEY" >/dev/null )
+  fi
+  # shellcheck disable=SC2206
+  local flags=(--hostname="$host" --advertise-routes="$routes" --ssh="$([[ $TAILSCALE_SSH == yes ]] && echo true || echo false)"
+               --advertise-exit-node="$([[ $TAILSCALE_EXIT_NODE == yes ]] && echo true || echo false)" $TAILSCALE_ARGS)
+  if [[ "$DRY_RUN" == "1" ]]; then
+    log "[dry-run] would join the tailnet as $host${routes:+, routing $routes}${serve:+, serving $serve}"
+    return 0
+  fi
+
+  # joined already: only the settings; else join with the key file (or leave it to you)
+  local state
+  state="$("$ts" status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null || true)"
+  if [[ "$state" == Running ]]; then
+    run "$ts" set "${flags[@]}"
+  elif [[ -s "$etc/authkey" ]]; then
+    run "$ts" up --auth-key="file:$etc/authkey" "${flags[@]}" || { warn "tailscale up failed (an expired or used-up key? make a new one in the admin console)"; return 1; }
+  else
+    warn "not in a tailnet yet: run  sudo tailscale up --hostname=$host  and open the address it prints (or set TAILSCALE_AUTHKEY)"
+    return 0
+  fi
+
+  # the apps on the tailnet's HTTPS name, each on its own port; when the list changed, served anew
+  local want have="" p
+  want="$(tr ' ' '\n' <<<"$serve" | sed '/^$/d' | sort)"
+  [[ -r "$etc/serve.list" ]] && have="$(cat "$etc/serve.list")"
+  if [[ "$want" != "$have" ]]; then
+    [[ -n "$have" ]] && run "$ts" serve reset
+    for p in $serve; do
+      run "$ts" serve --bg --https="${p##*:}" "http://127.0.0.1:${p##*:}" \
+        || warn "could not serve ${p%%:*} (is HTTPS on for the tailnet? admin console > DNS > HTTPS Certificates)"
+    done
+    printf '%s\n' "$want" >"$etc/serve.list"
+  fi
+
+  # the firewall: what comes in on the tailnet's interface (the tailnet's own rules decide who gets there)
+  if have ufw && ufw_active && ! ufw status | grep -q "on tailscale0"; then
+    run ufw allow in on tailscale0 comment tailscale
+  fi
+  ok "in the tailnet as $host ($("$ts" ip -4 2>/dev/null | head -1 || true))"
   return 0
 }
