@@ -94,6 +94,7 @@ run_test "medialink + steps"    tests/test_medialink.sh
 run_test "wizard"               tests/test_wizard.sh
 run_test "anvil identity"       tests/test_anvil.sh
 run_test "design tokens"        tests/test_design.sh
+run_test "config templates"     tests/test_templates.sh
 run_test "iptv (tunarr)"        tests/test_iptv.sh
 run_test "cloud (nextcloud)"    tests/test_cloud.sh
 run_test "photos (immich)"      tests/test_photos.sh

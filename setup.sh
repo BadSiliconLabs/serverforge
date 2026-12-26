@@ -106,6 +106,7 @@ run_module() {
 CONFIG_FILE=""
 MODULES_ARG=""
 LIST_ONLY=0
+TEMPLATE=""
 SHOW_STEPS=0
 WIZARD=0
 JSON=0
@@ -197,6 +198,7 @@ Options:
   -n, --dry-run         print what would happen, change nothing
   -y, --yes             don't prompt (generate what would be asked, list it at the end)
   -l, --list            list available modules
+  -t, --template NAME   print a ready config for a common setup, to start from (list: the templates)
   -s, --steps           show the manual steps still pending from earlier runs
   -S, --status          how the server is doing: system, health problems, connections, containers, steps
   -D, --drift           managed files changed or removed since serverforge wrote them (exit 1 if any)
@@ -228,6 +230,7 @@ while [[ $# -gt 0 ]]; do
     -n|--dry-run) DRY_RUN=1; shift ;;
     -y|--yes)     ASSUME_YES=1; shift ;;
     -l|--list)    LIST_ONLY=1; shift ;;
+    -t|--template) TEMPLATE="${2:-list}"; shift; [[ $# -gt 0 ]] && shift ;;
     -s|--steps)   SHOW_STEPS=1; shift ;;
     -S|--status)  SHOW_STATUS=1; shift ;;
     -D|--drift)   SHOW_DRIFT=1; shift ;;
@@ -241,6 +244,20 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 export DRY_RUN ASSUME_YES
+
+# --template NAME: a ready config to start from (templates/NAME.env); list (or a name that is not one): them all
+if [[ -n "${TEMPLATE:-}" ]]; then
+  tdir="$FORGE_DIR/templates"
+  if [[ "$TEMPLATE" =~ ^[a-z0-9-]+$ && -f "$tdir/$TEMPLATE.env" ]]; then cat "$tdir/$TEMPLATE.env"; exit 0; fi
+  if [[ $JSON -eq 1 ]]; then
+    printf '{"serverforge":"%s","templates":[%s]}\n' "$SERVERFORGE_VERSION" "$(for f in "$tdir"/*.env; do
+      printf '{"name":%s,"description":%s},' "$(json_str "$(basename "$f" .env)")" "$(json_str "$(sed -n '2s/^# //p' "$f")")"; done | sed 's/,$//')"
+  else
+    echo "Templates (./setup.sh --template NAME > config.env):"
+    for f in "$tdir"/*.env; do printf '  %-13s %s\n' "$(basename "$f" .env)" "$(sed -n '2s/^# //p' "$f")"; done
+  fi
+  [[ "$TEMPLATE" == list ]] && exit 0 || exit 2
+fi
 
 if [[ $JSON -eq 1 ]]; then
   # fd 3 = the real stdout, for the JSON document only; everything people read goes to stderr

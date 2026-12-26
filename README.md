@@ -24,7 +24,8 @@ sudo ./setup.sh --wizard
 By hand:
 
 ```bash
-cp config.example.env config.env && chmod 600 config.env   # edit it
+./setup.sh --template list                                   # ready configs: minimal, docker-host, home-media, family-cloud, media-tv
+./setup.sh --template home-media > config.env && chmod 600 config.env   # edit it (or start from config.example.env: every option)
 sudo ./setup.sh -c config.env -n      # dry run: shows exactly what would happen
 sudo ./setup.sh -c config.env         # do it
 ```
@@ -748,31 +749,16 @@ address when a note or the WireGuard endpoint needs it (set `WG_ENDPOINT` to avo
 
 ## Typical profiles
 
-Docker / web host:
+`./setup.sh --template NAME` prints a ready config for each (in `templates/`; every setting in them is
+explained in `config.example.env`):
 
-```
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,caddy"
-```
-
-Home NAS + media + VPN:
-
-```
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,raid,docker,dockerui,vpn,nas,caddy,media,medialink,dashboard,backup"
-```
-
-Family cloud (drive, office, calendar, photos) with HTTPS:
-
-```
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,caddy,cloud,photos,dashboard,backup"
-CLOUD_DOMAIN="cloud.example.com"   PHOTOS_DOMAIN="photos.example.com"
-CLOUD_USERS="alice bob"            PHOTOS_USERS="alice@example.com bob@example.com"
-```
-
-Media server with live TV channels:
-
-```
-MODULES="base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,docker,vpn,media,medialink,iptv,backup"
-```
+| Template | What |
+|---|---|
+| `minimal` | a hardened base for any server: SSH by key only, firewall, fail2ban, security updates |
+| `docker-host` | a VPS for your containers behind HTTPS (Caddy), alerts, encrypted backups |
+| `home-media` | Jellyfin and the *arr apps wired together, library catalog, names and HTTPS at home, single sign-on, dashboard, the app, Tailscale |
+| `family-cloud` | Nextcloud (files, office, calendars) and Immich (photos) on your domain, with backups |
+| `media-tv` | a media server with live TV channels from your own library, WireGuard from outside |
 
 ## Running it with an AI agent
 

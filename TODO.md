@@ -211,7 +211,8 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [x] Drift detection: `setup.sh --drift`, an sf-health alert and an MCP tool.
 - [x] Removing a module cleanly (`--remove media`), for the app-like modules.
 - [x] Periodic restore test of the backups (restore a sample, compare checksums).
-- [ ] Several servers from one config (an inventory), and config templates for common setups.
+- [x] Config templates for common setups (`setup.sh --template NAME`).
+- [ ] Several servers from one config (an inventory).
 - [ ] Encrypted `config.env` (sops / age), so it can be committed to git.
 - [x] Disaster recovery: rebuild a dead server from its backups + `config.env` (`--rebuild`); also the way to move to new hardware.
 - [ ] A web version of the wizard inside the dashboard.

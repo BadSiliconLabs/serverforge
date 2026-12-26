@@ -39,6 +39,7 @@ sudo ./setup.sh --list --json              # what each module does, and the sett
 
 # 1. write the config the user described (start from config.example.env; every option is documented)
 cp config.example.env config.env && chmod 600 config.env    # then edit it
+#    or start from a template close to what the user wants: ./setup.sh --template list
 
 # 2. dry run: changes nothing, tells you everything that would change
 sudo ./setup.sh -c config.env -n --json > plan.json
