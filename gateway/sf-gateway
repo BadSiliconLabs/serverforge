@@ -509,13 +509,16 @@ def backup_target(d):
         ctext = re.sub(r"# >>> serverforge backup target.*?# <<< serverforge backup target\n?", "", ctext, flags=re.S)
         ctext = (ctext.rstrip("\n") + "\n\n" if ctext.strip() else "") + (
             f"# >>> serverforge backup target (managed by the app)\nHost serverforge-backup\n    HostName {host}\n    Port {port}\n"
-            f"    User {user}\n    IdentityFile {key}\n    IdentitiesOnly yes\n    StrictHostKeyChecking yes\n# <<< serverforge backup target\n")
+            f"    User {user}\n    IdentityFile {key}\n    IdentitiesOnly yes\n    StrictHostKeyChecking yes\n    UserKnownHostsFile {kh}\n# <<< serverforge backup target\n")
         fd = os.open(conf + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(ctext)
         os.replace(conf + ".tmp", conf)
         r = subprocess.run([CFG["sftp_cmd"], "-F", conf, "-o", "BatchMode=yes", "-b", "-", "serverforge-backup"], input="pwd\n",
                            capture_output=True, text=True, timeout=30)
+        if r.returncode != 0 and "host key" in (r.stderr or "").lower():
+            return 409, {"error": f"{host} showed a host key other than the one confirmed: check the fingerprint with them again",
+                         "detail": (r.stderr or "").strip()[-200:]}
         if r.returncode != 0:
             return 409, {"error": f"{host} does not let this server in yet: is the public key in {user}'s ~/.ssh/authorized_keys?",
                          "detail": (r.stderr or "").strip()[-200:]}

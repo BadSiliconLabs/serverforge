@@ -445,7 +445,7 @@ r="$(cl POST /api/v1/backups/target "$A" "{\"kind\":\"sftp\",\"host\":\"friend.e
 touch "$T/authorized"
 r="$(cl POST /api/v1/backups/target "$A" "{\"kind\":\"sftp\",\"host\":\"friend.example.org\",\"user\":\"backup\",\"path\":\"/srv/backups/forge\",\"step\":\"save\",\"fingerprint\":\"$FP\"}")"
 [[ "$(jq -r .body.set.RESTIC_REPOSITORY <<<"$r")" == "sftp:serverforge-backup:/srv/backups/forge" ]] && grep -q "^friend.example.org ssh-ed25519" "$T/rootssh/known_hosts" \
-  && grep -q "HostName friend.example.org" "$T/rootssh/config" && grep -q "StrictHostKeyChecking yes" "$T/rootssh/config" \
+  && grep -q "HostName friend.example.org" "$T/rootssh/config" && grep -q "StrictHostKeyChecking yes" "$T/rootssh/config" && grep -qx "    UserKnownHostsFile $T/rootssh/known_hosts" "$T/rootssh/config" \
   && ok "SFTP, saved: its host key known (the confirmed one), an alias with this server's key, the repository for a plan" || bad "sftp save: $r $(cat "$T/rootssh/config" 2>/dev/null)"
 [[ "$(cl POST /api/v1/backups/target "$A" '{"kind":"b2","bucket":"x","key_id":"k","key":"k"}' | jq .code)" == 400 && "$(cl POST /api/v1/backups/target "$F" '{"kind":"b2"}' | jq .code)" == 403 ]] \
   && ok "bad values refused; admins only" || bad "target validation"
