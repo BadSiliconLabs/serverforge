@@ -42,6 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # its parts, ne
 from common import *  # noqa: E402,F401,F403  (constants)
 from sysinfo import *  # noqa: E402,F401,F403
 from dockerinfo import *  # noqa: E402,F401,F403
+from gpuload import gpu_load_read, gpu_snapshot_loop  # noqa: E402
 
 # ----------------------------------------------------------------------------- collector
 
@@ -210,6 +211,7 @@ class Collector(threading.Thread):
                 "disks": disk_usage(), "raid": raid_status(), "temps": read_temps(), "failed_units": failed_units(),
                 "docker": containers, "services": services, "links": self.cfg.get("links", []),
                 "gpu": gpu_info(self.cfg.get("gpu_json", "/etc/serverforge/gpu/gpu.json")),
+                "gpu_load": gpu_load_read(self.cfg["gpu_snapshot"]) if self.cfg.get("gpu_snapshot") else None,
                 "network": links_info(self.cfg.get("links_env", "/etc/serverforge/links/links.env")),
                 "library": library_stats(self.cfg.get("medialib_url", "http://127.0.0.1:8787/api/stats")),
                 "problems": health_problems(self.cfg.get("health_dir", "/var/lib/serverforge/health")),
@@ -567,7 +569,14 @@ def main():
     ap.add_argument("--socket", default="/var/run/docker.sock")
     ap.add_argument("--out", default="/run/serverforge-dash/docker.json")
     ap.add_argument("--interval", type=float, default=10.0)
+    ap.add_argument("--gpu-snapshot", action="store_true", help="write how busy the GPU is to --out every --interval s (root)")
+    ap.add_argument("--gpu-json", default="/etc/serverforge/gpu/gpu.json")
+    ap.add_argument("--gpu-tool", help="intel_gpu_top or nvidia-smi to use (tests)")
     a = ap.parse_args()
+
+    if a.gpu_snapshot:
+        gpu_snapshot_loop(a.gpu_json, a.out, max(a.interval, 1.0), a.gpu_tool)
+        return
 
     if a.docker_snapshot:
         docker_snapshot_loop(a.socket, a.out, max(a.interval, 2.0))

@@ -241,7 +241,12 @@ function renderSlow(d) {
     if (k.track) parts.push(k.track + " tracks");
     fact("Library", (parts.join(" · ") || "empty") + (d.library.size_bytes ? " · " + bytes(d.library.size_bytes) : ""));
   }
-  if (d.gpu) fact("GPU", d.gpu.model.replace(/^(Intel|Advanced Micro Devices).*?\[/, "").replace(/\]$/, "") + " · encodes " + (d.gpu.encode || []).map((c) => codec[c]).filter(Boolean).join(", "));
+  if (d.gpu) {
+    // how busy it is, from the GPU service: the busiest engine, and the video engine (transcoding) when it says
+    const g = d.gpu_load, v = g && g.engines && g.engines.video;
+    const load = g && g.busy != null ? " · " + Math.round(g.busy) + "% busy" + (v != null ? " (video " + Math.round(v) + "%)" : "") + (g.temp_c != null ? " · " + Math.round(g.temp_c) + "°C" : "") : "";
+    fact("GPU", d.gpu.model.replace(/^(Intel|Advanced Micro Devices).*?\[/, "").replace(/\]$/, "") + load + " · encodes " + (d.gpu.encode || []).map((c) => codec[c]).filter(Boolean).join(", "), g && g.busy >= 90 ? "warn" : "");
+  }
   (d.tunnels || []).forEach((t) => fact("VPN " + t.name, t.up ? "up" + (t.public_ip ? " · " + t.public_ip : "") + ([t.city, t.country].filter(Boolean).length ? " · " + [t.city, t.country].filter(Boolean).join(", ") : "") : "down · " + t.status, t.up ? "" : "down"));
   if (d.network) (d.network.links || []).forEach((l) => fact("Link " + l.name, l.dev + (l.addr ? " · " + l.addr : "") + " · " + l.state, l.state === "up" ? "" : "down"));
   const running = (d.docker || []).filter((c) => c.state === "running").length;

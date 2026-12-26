@@ -136,6 +136,56 @@ UNIT
     run systemctl daemon-reload
   fi
 
+  # --- how busy the GPU is (gpu module), through a snapshot file written by a separate root service: intel_gpu_top
+  #     needs root (the GPU's performance counters); AMD's sysfs and nvidia-smi go the same way, so it is one file
+  local gsnap="" gsvc="serverforge-dash-gpu" gj="${GPU_ETC:-/etc/serverforge/gpu}/gpu.json"
+  if [[ -f "$gj" ]]; then
+    gsnap="/run/$svc/gpu.json"
+    write_file "/etc/systemd/system/$gsvc.service" 0644 <<UNIT
+# managed by serverforge (dashboard)
+[Unit]
+Description=serverforge dashboard: GPU load (intel_gpu_top, amdgpu sysfs or nvidia-smi)
+
+[Service]
+User=root
+Group=$svc
+UMask=0027
+RuntimeDirectory=$svc
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 $app/app.py --gpu-snapshot --gpu-json $gj --out $gsnap --interval 5
+Restart=always
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=64M
+CPUQuota=10%
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    if [[ "$DRY_RUN" != "1" && "$FILE_CHANGED" -eq 1 ]]; then systemctl daemon-reload; fi
+    svc_enable_now "$gsvc"
+    if [[ "$DRY_RUN" != "1" && ( "$FILE_CHANGED" -eq 1 || $changed -eq 1 ) ]]; then svc_restart "$gsvc"; fi
+  elif [[ -f "/etc/systemd/system/$gsvc.service" ]]; then
+    log "no GPU set up any more: removing $gsvc"
+    run systemctl disable --now "$gsvc" || true
+    run rm -f "/etc/systemd/system/$gsvc.service"
+    run systemctl daemon-reload
+  fi
+
   # --- its local name at home: https://dashboard.<DNS_DOMAIN> (dns module with LOCAL_HTTPS; Caddy there
   #     sends the same proxy secret as for DASH_DOMAIN)
   local local_name=""
@@ -178,10 +228,10 @@ UNIT
   write_file "$conf/config.json" 0640 < <(jq -n \
     --arg bind "$DASH_BIND" --argjson port "$DASH_PORT" --arg title "$DASH_TITLE" --arg auth "$conf/auth.json" \
     --arg sshu "${ADMIN_USER:-admin}" --argjson sshp "${SSH_PORT:-22}" --arg host "$(server_ip)" \
-    --arg snap "$snap" --argjson links "${links:-[]}" --argjson trust "$trust" --arg ps "$proxy_secret" --arg svc "$svc" \
+    --arg snap "$snap" --arg gsnap "$gsnap" --argjson links "${links:-[]}" --argjson trust "$trust" --arg ps "$proxy_secret" --arg svc "$svc" \
     --arg ss "$sso_secret" --arg sl "$sso_logout" \
     --args '{bind:$bind, port:$port, title:$title, auth_file:$auth, ssh_user:$sshu, ssh_port:$sshp, public_host:$host,
-             docker_snapshot:$snap, links:$links, names:{}, trust_proxy:$trust, proxy_secret:$ps, allowed_hosts:$ARGS.positional,
+             docker_snapshot:$snap, gpu_snapshot:$gsnap, links:$links, names:{}, trust_proxy:$trust, proxy_secret:$ps, allowed_hosts:$ARGS.positional,
              audit_file:("/var/lib/" + $svc + "/audit.jsonl"), sso_secret:$ss, sso_logout:$sl}' "${hosts[@]}")
   [[ "$DRY_RUN" == "1" ]] || { chown root:"$svc" "$conf/config.json"; [[ "$FILE_CHANGED" -eq 1 ]] && changed=1; }
 

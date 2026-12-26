@@ -118,7 +118,7 @@ Details:
 | `cloud`    | your own Google Drive / Microsoft 365: Nextcloud (files, sync, calendar, contacts, tasks, notes) + Collabora office, see below |
 | `photos`   | your own Google Photos: Immich (phone backup, timeline, albums, sharing, faces, search), see below |
 | `apps`     | Vaultwarden (passwords), Syncthing (file sync), Paperless-ngx (documents), Forgejo (git), Uptime Kuma (is everything up, with alerts): `APPS="vaultwarden syncthing paperless forgejo uptime"` |
-| `dashboard`| **optional**, password-protected home page: every service/port on the box, status, disks, live btop-style view, the GPU, connections, library numbers and open health problems |
+| `dashboard`| **optional**, password-protected home page: every service/port on the box, status, disks, live btop-style view, the GPU and how busy it is, connections, library numbers and open health problems |
 | `sso`      | one login (Authelia) in front of the admin pages at home: the *arr apps, qBittorrent, AdGuard, Portainer, see below |
 | `dns`      | DNS for your home network with ad blocking (AdGuard Home), names like `jellyfin.home.arpa` for your apps, optional HTTPS at home, see below |
 | `backup`   | restic with systemd timer, retention policy, weekly data verification, a monthly restore test |
@@ -865,6 +865,7 @@ Use the helpers in `lib/common.sh`: `run` (dry-run aware), `pkg_install`, `write
 | `test_photos.sh` | Immich against a mock of its API: admin sign-up, settings, family accounts, Caddy, backups, an admin it did not create |
 | `test_apps.sh` | Vaultwarden/Syncthing/Paperless compose (bindings, LAN-only sync ports, sign-ups off, secrets never in the compose file), local names |
 | `test_dashboard.sh` | the dashboard app: auth, rate limits (also behind a proxy and in parallel), Host check, headers, discovery, Docker snapshot |
+| `test_dashboard_gpu.sh` | the GPU load: intel_gpu_top's streamed JSON, AMD's sysfs, nvidia-smi, the snapshot service and its errors |
 | `test_dashboard_module.sh` | installs the dashboard for real with a fake systemctl (`--system` only: it creates a user and files) |
 
 Where a real `docker compose` and `caddy` are installed, `test_cloud.sh` and `test_photos.sh` also

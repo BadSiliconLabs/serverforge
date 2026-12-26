@@ -113,7 +113,7 @@ canvas.mini{width:100%;height:36px;display:block;margin-top:4px}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:9px 18px;margin:0;font-size:14px}
 .facts dt{color:var(--muted);white-space:nowrap}
 .facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
-.facts .up{color:var(--ok);font-weight:600}.facts .down{color:var(--bad);font-weight:600}
+.facts .up{color:var(--ok);font-weight:600}.facts .down{color:var(--bad);font-weight:600}.facts .warn{color:var(--warn);font-weight:600}
 .quick{display:flex;flex-wrap:wrap;gap:8px}
 .quick a{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:0 14px;border-radius:999px;background:var(--surface-high);text-decoration:none;font-size:14px;font-weight:550}
 .quick a:hover{background:var(--accent-soft);color:var(--accent-soft-ink)}
