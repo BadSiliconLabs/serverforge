@@ -113,7 +113,9 @@ if command -v jq >/dev/null; then
   mkdir -p "$T/dk"; cat >"$T/dk/docker" <<'EOS'
 #!/bin/sh
 case "$*" in
-  "ps -a --format"*) printf 'media-jellyfin-1\tUp 2 hours\nmedia-sonarr-1\tUp 2 hours (healthy)\n' ;;
+  "ps -a --format"*) printf 'media-jellyfin-1\tUp 2 hours\nmedia-sonarr-1\tUp 2 hours (healthy)\nold-thing-1\tExited (0) 3 days ago\n' ;;
+  "inspect -f"*old-thing-1) printf 'gone/image:1\tsha256:x\t\n' ;;
+  *"image inspect"*gone/image*) echo "Error: No such image: gone/image:1" >&2; exit 1 ;;
   "inspect -f"*media-jellyfin-1) printf 'lscr.io/linuxserver/jellyfin:latest\tsha256:old\t10.10.7\n' ;;
   "inspect -f"*media-sonarr-1) printf 'lscr.io/linuxserver/sonarr:4.0\tsha256:s1\t\n' ;;
   *"image inspect"*jellyfin*) echo sha256:new ;;
@@ -122,9 +124,11 @@ esac
 EOS
   chmod +x "$T/dk/docker"
   PATH="$T/dk:$PATH" "$HERE/setup.sh" --status --json 2>/dev/null >"$T/st.json"
-  jq -e '(.containers | map({name, version, update_ready})) == [{"name":"media-jellyfin-1","version":"10.10.7","update_ready":true},{"name":"media-sonarr-1","version":"4.0","update_ready":false}]' "$T/st.json" >/dev/null \
+  jq -e '(.containers | map({name, version, update_ready})) == [{"name":"media-jellyfin-1","version":"10.10.7","update_ready":true},{"name":"media-sonarr-1","version":"4.0","update_ready":false},{"name":"old-thing-1","version":"1","update_ready":false}]' "$T/st.json" >/dev/null \
     && ok "--status: each app's version (label, else tag) and a newer image already downloaded" || bad "versions: $(jq -c .containers "$T/st.json")"
   sc status <"$T/st.json" && ok "with versions, still matches the schema" || bad "status schema (versions)"
+  jq -e '.containers | map(select(.name == "old-thing-1")) | .[0].update_ready == false' "$T/st.json" >/dev/null \
+    && ok "--status: a container whose image name no longer resolves (no update known; not a reason to stop)" || bad "unresolved image: $(head -c 300 "$T/st.json")"
   PATH="$T/dk:$PATH" "$HERE/setup.sh" --status 2>/dev/null >"$T/st.txt"
   grep -q 'media-jellyfin-1 .*10.10.7 .*update ready' "$T/st.txt" && grep -q '1 newer image(s) already downloaded' "$T/st.txt" && ok "--status text: version column, update ready" || bad "status text: $(cat "$T/st.txt")"
   # a problem: sf-health exits 1 and prints it; --status must still answer (it is the time it is needed)

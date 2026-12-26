@@ -299,7 +299,8 @@ if [[ $SHOW_STATUS -eq 1 ]]; then
       [[ -n "${ver:-}" ]] || { ver="${ref##*/}"; [[ "$ver" == *:* ]] && ver="${ver##*:}" || ver="latest"; }
       upd=0
       if [[ -n "${ref:-}" ]]; then
-        [[ -n "${img_id[$ref]+x}" ]] || img_id[$ref]="$(timeout 10 docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)"
+        # an image name that no longer resolves (pruned, or its tag moved): no update known, and no reason to stop
+        [[ -n "${img_id[$ref]+x}" ]] || img_id[$ref]="$(timeout 10 docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)" || img_id[$ref]=""
         [[ -n "${img_id[$ref]}" && -n "${running:-}" && "${img_id[$ref]}" != "$running" ]] && upd=1
       fi
       containers+="$cn"$'\t'"$cs"$'\t'"$ver"$'\t'"$upd"$'\t'"${ref:-}"$'\n'
@@ -328,7 +329,7 @@ if [[ $SHOW_STATUS -eq 1 ]]; then
     echo; echo "== Containers"
     rows="$(while IFS=$'\t' read -r cn cs cv cu _; do printf '%s\t%s\t%s\t%s\n' "$cn" "$cs" "$cv" "$([[ "$cu" == 1 ]] && echo "update ready")"; done <<<"$containers")"
     printf '%s\n' "$rows" | column -t -s $'\t' 2>/dev/null || printf '%s\n' "$rows"
-    n_upd="$(grep -c $'\t1\t' <<<"$containers" || true)"
+    n_upd="$(awk -F'\t' '$4 == 1' <<<"$containers" | wc -l)"   # the update column (a version may be "1" too)
     [[ "$n_upd" -eq 0 ]] || echo "($n_upd newer image(s) already downloaded: re-run the app's module, e.g. sudo $0 -m media, to switch)"
   fi
   echo; echo "== Manual steps"

@@ -128,6 +128,8 @@
 ### Fixed
 - `setup.sh --status` stopped before answering whenever `sf-health` found a problem (or a link was down):
   exactly when it is needed. The app's overview then showed no apps. It now answers with the problems.
+  It also stopped on a container whose image name no longer resolves (pruned, or its tag moved), and its
+  text counted an app whose version is "1" as an update ready.
 
 ## 1.10.0: the app's gateway, add-ons (Minecraft, Home Assistant), plugins, SSH from the app, NVIDIA, IPv6, signed releases
 
