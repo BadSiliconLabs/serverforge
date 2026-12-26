@@ -603,6 +603,11 @@ definition|SomePrivateSite|-||username=me;password=secret
 Re-run any time after editing the files: `sudo ./setup.sh -c config.env -m medialink -y`.
 Changed your mind about being prompted? Delete `usenet.skip` / `indexers.skip` in `ML_DIR`.
 
+`RECYCLARR="1080p"` (or `2160p`) brings the TRaSH guides' quality profiles and custom formats into Sonarr
+("WEB-1080p") and Radarr ("HD Bluray + WEB"), synced every day by Recyclarr, so they prefer good releases
+(sensible sizes and codecs, no fakes or upscales); Jellyseerr's requests use them. The configs are Recyclarr's
+own templates in `/srv/appdata/recyclarr/configs/`, yours to adjust after the first run.
+
 Bazarr is connected to Sonarr and Radarr, gets a languages profile (`BAZARR_LANGUAGES`) and the subtitle
 providers that need no account (`BAZARR_PROVIDERS="auto"`: subtitles inside the files, YIFY, TVsubtitles,
 Subf2m); add one with an account of yours (OpenSubtitles.com) in Bazarr for better matches.

@@ -21,6 +21,10 @@ echo "$*" >>"${0%/bin/docker}/docker.log"
 case "$*" in
   "compose -p media logs --no-log-prefix qbittorrent")
     echo "The WebUI administrator password was not set. A temporary password is provided for this session: TEMP123" ;;
+  "run --rm -u "*" recyclarr config create -t "*)      # Recyclarr writes its template into /config/configs
+    for ((i = 1; i <= $#; i++)); do [[ "${!i}" == -v ]] && { j=$((i + 1)); vol="${!j%%:*}"; }; done
+    printf 'sonarr:\n  %s:\n    base_url: Put your URL here\n    api_key: Put your API key here\n    quality_profiles:\n      - trash_id: abc\n' "${*: -1}" >"$vol/configs/${*: -1}.yml" ;;
+  *"recyclarr/compose.yaml exec -T recyclarr recyclarr sync") echo "Quality profiles: 1 created" ;;
   logs*) echo "Error response from daemon: No such container: ${*: -1}" >&2; exit 1 ;;
   *) : ;;
 esac
@@ -58,7 +62,7 @@ run_module() {
     export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker" GPU_ETC="$T/gpu" FORGE_DIR="$HERE" ML_SYSROOT="$T/sys" BACKUP_DIR="$T/backups"
     export MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_ROOT="$T/media"
     export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome,audiobookshelf,unpackerr,bazarr"
-    export BAZARR_LANGUAGES="en it" ML_PORT_BAZARR=16767
+    export BAZARR_LANGUAGES="en it" ML_PORT_BAZARR=16767 RECYCLARR=1080p
     export JELLYFIN_PLUGIN_REPOS="Extra Repo|https://repo.example/manifest.json"
     export QBIT_UP_LIMIT_KB=500 QBIT_SLOW_HOURS="08:30-23:00" QBIT_SLOW_DL_KB=2048 QBIT_SEED_RATIO=2 QBIT_SEED_DAYS=14
     export ML_PORT_SONARR=18989 ML_PORT_RADARR=17878 ML_PORT_LIDARR=18686 ML_PORT_PROWLARR=19696
@@ -124,13 +128,24 @@ check "arr login enabled (forms) for all 4"  '[.hostcfg[]|select(.authentication
 check "arr login uses stored credentials"    ".hostcfg.sonarr.username == \"$ARR_USER\" and .hostcfg.radarr.password == \"$ARR_PASS\" and .hostcfg.prowlarr.id == 1"
 check "jellyseerr initialized"               '.js.initialized == true and .js.logged == true and .js.libs == "lib1,lib2"'
 check "jellyseerr told the server is Jellyfin (Seerr would take it for Emby)" '.js.server_type == 2'
-check "jellyseerr wired to radarr+sonarr"    '(.js.radarr.hostname=="radarr" and .js.radarr.apiKey=="radarrkey" and .js.radarr.activeProfileId==4) and (.js.sonarr.hostname=="sonarr" and .js.sonarr.activeDirectory=="/data/x")'
+check "jellyseerr wired to radarr+sonarr, with the TRaSH profiles (RECYCLARR=1080p)" '(.js.radarr.hostname=="radarr" and .js.radarr.apiKey=="radarrkey" and .js.radarr.activeProfileName=="HD Bluray + WEB") and (.js.sonarr.hostname=="sonarr" and .js.sonarr.activeDirectory=="/data/x" and .js.sonarr.activeProfileName=="WEB-1080p")'
 check "bazarr connected to sonarr + radarr (container names, their keys)" '.bz.settings.general.use_sonarr and .bz.settings.general.use_radarr and .bz.settings.sonarr.ip == "sonarr" and .bz.settings.sonarr.port == 8989 and .bz.settings.sonarr.apikey == "sonarrkey" and .bz.settings.radarr.apikey == "radarrkey"'
 check "bazarr: the subtitle providers that need no account (none were chosen yet)" '.bz.settings.general.enabled_providers == ["embeddedsubtitles","yifysubtitles","tvsubtitles","subf2m"]'
 check "bazarr languages profile (en, it) default for series and movies" '.bz.languages == ["en","it"] and (.bz.profiles | length == 1 and .[0].name == "serverforge" and ([.[0].items[].language] == ["en","it"])) and .bz.settings.general.serie_default_profile == 1 and .bz.settings.general.movie_default_enabled'
 
+R="$T/appdata/recyclarr"
+grep -qx "    base_url: http://sonarr:8989" "$R/configs/sonarr-web-1080p.yml" && grep -qx "    api_key: !env_var SONARR_API_KEY" "$R/configs/sonarr-web-1080p.yml" \
+  && grep -qx "    api_key: !env_var RADARR_API_KEY" "$R/configs/hd-bluray-web.yml" && echo "  ok   recyclarr: the TRaSH templates for Sonarr (WEB-1080p) and Radarr (HD Bluray + WEB), the address in, the key as a variable" \
+  || { echo "  FAIL recyclarr configs: $(cat "$R/configs/"*.yml 2>/dev/null)"; fail=1; }
+[[ "$(stat -c %a "$T/etc/recyclarr.env")" == 600 ]] && grep -qx "SONARR_API_KEY=sonarrkey" "$T/etc/recyclarr.env" && grep -qE "^RECYCLARR_API_KEY=[0-9a-f]{64}$" "$T/etc/recyclarr.env" \
+  && ! grep -q "sonarrkey" "$R/configs/"*.yml "$R/compose.yaml" && echo "  ok   recyclarr: the keys only in the 0600 env file (and a key for its own server)" || { echo "  FAIL recyclarr env"; fail=1; }
+grep -q "name: media_default" "$R/compose.yaml" && grep -q "external: true" "$R/compose.yaml" && grep -q 'cron: "@daily"' "$R/settings.yml" && grep -q "recyclarr/compose.yaml exec -T recyclarr recyclarr sync" "$T/docker.log" \
+  && echo "  ok   recyclarr: on the media network, synced now, every day after" || { echo "  FAIL recyclarr compose/sync"; fail=1; }
+rk="$(grep '^RECYCLARR_API_KEY=' "$T/etc/recyclarr.env")"
 cp "$T/state.json" "$T/state1.json"
 echo "== run 2 (idempotency)"; run_module; echo "exit=$?"
+[[ "$(grep -c 'recyclarr config create' "$T/docker.log")" == 2 && "$(grep '^RECYCLARR_API_KEY=' "$T/etc/recyclarr.env")" == "$rk" ]] \
+  && echo "  ok   recyclarr: second run: the configs (yours now) and its key kept" || { echo "  FAIL recyclarr second run"; fail=1; }
 check "no duplicate clients/apps/indexers"   '(.sonarr.downloadclient|length)==2 and (.radarr.downloadclient|length)==2 and (.lidarr.downloadclient|length)==2 and (.prowlarr.applications|length)==3 and (.prowlarr.indexer|length)==4 and (.prowlarr.indexerProxy|length)==1 and (.prowlarr.tag|length)==1'
 check "no reinstall / extra restart"         '(.jf.installs|length)==2 and .jf.restarts==1 and (.jf.libraries|length)==3'
 check "hardware transcoding not written again" '.jf.encoding_posts == 1'

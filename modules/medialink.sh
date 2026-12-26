@@ -79,6 +79,9 @@ module_medialink() {
   cfg JELLYFIN_METADATA_LANG "en"
   cfg BAZARR_LANGUAGES "$JELLYFIN_METADATA_LANG"
   [[ "$BAZARR_LANGUAGES" =~ ^[a-z]{2}( [a-z]{2})*$ ]] || die "BAZARR_LANGUAGES: two-letter language codes separated by spaces (e.g. \"en it\")"
+  cfg RECYCLARR "no"            # 1080p | 2160p: the TRaSH guides' quality profiles in Sonarr/Radarr (Recyclarr, daily)
+  cfg RECYCLARR_IMAGE "ghcr.io/recyclarr/recyclarr:9"
+  [[ "$RECYCLARR" =~ ^(no|1080p|2160p)$ ]] || die "RECYCLARR must be no, 1080p or 2160p"
   cfg BAZARR_PROVIDERS "auto"
   # the subtitle providers that need no account: subtitles inside the files, YIFY (films), TVsubtitles (series),
   # Subf2m (AnimeTosho is not here: in Bazarr it needs an AniDB integration as well)
@@ -122,6 +125,8 @@ module_medialink() {
   for app in sonarr radarr lidarr prowlarr; do
     [[ -n "${ML_KEY[$app]:-}" ]] && _ml_step "$app login" _ml_arr_auth "$app"
   done
+  # Recyclarr before Jellyseerr: Jellyseerr's requests then use the TRaSH profile
+  [[ "$RECYCLARR" != no ]] && _ml_step recyclarr _ml_recyclarr
   _ml_has jellyseerr && _ml_step jellyseerr _ml_jellyseerr
   if _ml_has qbittorrent || _ml_has sabnzbd; then _ml_step "disk guard" _ml_diskguard; fi
   _ml_has unpackerr && _ml_step unpackerr _ml_unpackerr

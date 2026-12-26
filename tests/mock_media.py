@@ -314,7 +314,8 @@ class H(BaseHTTPRequestHandler):
             if path == "/api/v1/settings/%s/test" % app:
                 if data.get("apiKey") != key:
                     return self.send(500, {"message": "bad key"})
-                return self.send(200, {"profiles": [{"id": 4, "name": "HD-1080p"}], "rootFolders": [{"id": 1, "path": "/data/x"}]})
+                return self.send(200, {"profiles": [{"id": 4, "name": "HD-1080p"}, {"id": 9, "name": "HD Bluray + WEB"}, {"id": 10, "name": "WEB-1080p"}],
+                                       "rootFolders": [{"id": 1, "path": "/data/x"}]})
             if path == "/api/v1/settings/" + app and m == "POST":
                 js[app] = data
                 return self.send(201, data)

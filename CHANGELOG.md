@@ -25,6 +25,10 @@
   Host networking on port 3002, so its monitors reach the apps at `http://127.0.0.1:<port>` (the manual
   steps list each one); behind the single sign-on at home and on localhost by default, because its first
   visitor creates the admin.
+- `RECYCLARR="1080p"` / `"2160p"`: the TRaSH guides' quality profiles and custom formats in Sonarr and Radarr,
+  through Recyclarr (its own templates, the API keys from a 0600 env file, never in its YAML), synced at once
+  and every day; Jellyseerr's requests use those profiles. Verified on the VM: Sonarr got "WEB-1080p" with 37
+  custom formats, Radarr "HD Bluray + WEB" with 41.
 - Subtitles out of the box: Bazarr gets the providers that need no account (subtitles inside the files,
   YIFY, TVsubtitles, Subf2m) while none are chosen (`BAZARR_PROVIDERS="auto"`); a list sets
   exactly those; `none` leaves them to you. The manual steps suggest one with an account for better matches.

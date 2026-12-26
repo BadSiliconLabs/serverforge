@@ -118,6 +118,79 @@ $body"
   fi
 }
 
+# Recyclarr: the TRaSH guides' quality profiles and custom formats in Sonarr and Radarr (RECYCLARR=1080p or 2160p),
+# synced now and then every day by its own container. The configs are Recyclarr's own templates (recyclarr config
+# create), with only the address and the API key filled in (the key from a 0600 env file, never in the YAML); once
+# written they are yours to edit: later runs leave them alone.
+_ml_recyclarr() {
+  local dir="${MEDIA_CONFIG_ROOT:-/srv/appdata}/recyclarr" env="$ML_DIR/recyclarr.env" app tpl tpls=() body="" f k uid t
+  for app in sonarr radarr; do
+    _ml_has "$app" && [[ -n "${ML_KEY[$app]:-}" ]] || continue
+    case "$app:$RECYCLARR" in
+      sonarr:1080p) tpl=sonarr-web-1080p ;; sonarr:2160p) tpl=sonarr-web-2160p ;;
+      radarr:1080p) tpl=hd-bluray-web ;; radarr:2160p) tpl=uhd-bluray-web ;;
+    esac
+    tpls+=("$app:$tpl"); body+="${app^^}_API_KEY=${ML_KEY[$app]}
+"
+  done
+  [[ ${#tpls[@]} -gt 0 ]] || { log "recyclarr: no Sonarr or Radarr to set up"; return 0; }
+  install -d -m 0755 "$dir" "$dir/configs"
+  # its own server (inside the container) wants a key of its own, generated once and kept
+  local rk; rk="$(sed -n 's/^RECYCLARR_API_KEY=//p' "$env" 2>/dev/null)"; rk="${rk:-$(gen_secret 32)}"
+  write_file "$env" 0600 <<<"# managed by serverforge (medialink): the API keys Recyclarr uses, root-only
+RECYCLARR_API_KEY=$rk
+$body"
+  uid="$(stat -c %u "$dir")"
+  # each app's config, once, from Recyclarr's template; the address and the key (as an environment variable) filled in
+  for t in "${tpls[@]}"; do
+    app="${t%%:*}"; tpl="${t#*:}"; f="$dir/configs/$tpl.yml"
+    [[ -s "$f" ]] && continue
+    if [[ "$DRY_RUN" == 1 ]]; then log "[dry-run] would write the $app config from Recyclarr's $tpl template"; continue; fi
+    "$ML_DOCKER" run --rm -u "$uid" -v "$dir:/config" "$RECYCLARR_IMAGE" recyclarr config create -t "$tpl" >/dev/null 2>&1 && [[ -s "$f" ]] \
+      || { warn "recyclarr: could not create the $app config from its $tpl template"; return 1; }
+    k="${app^^}_API_KEY"
+    sed -i -E "s#^( +base_url:).*#\1 http://$app:$(_ml_iport "$app")#; s#^( +api_key:).*#\1 !env_var $k#" "$f"
+    grep -q "!env_var $k" "$f" || { warn "recyclarr: the $tpl template has no api_key line to fill in"; return 1; }
+    log "recyclarr: $app gets the TRaSH profile '$tpl' ($f, yours to adjust)"
+  done
+  # every day (Recyclarr 9 reads its schedule from settings.yml); a settings.yml of yours is left alone
+  [[ -s "$dir/settings.yml" ]] && ! grep -q "managed by serverforge" "$dir/settings.yml" || write_file "$dir/settings.yml" 0644 <<'EOF'
+# managed by serverforge (medialink): sync every day. Remove this line to make the file yours.
+server:
+  schedule:
+    cron: "@daily"
+EOF
+  write_file "$dir/compose.yaml" 0644 <<EOF
+# managed by serverforge (medialink): Recyclarr syncs the TRaSH guides into Sonarr/Radarr every day
+name: recyclarr
+services:
+  recyclarr:
+    image: $RECYCLARR_IMAGE
+    restart: unless-stopped
+    user: "$uid"
+    env_file: ["$env"]
+    environment:
+      TZ: "${MEDIA_TZ:-${TIMEZONE:-UTC}}"
+    volumes:
+      - $dir:/config
+    networks: [media]
+networks:
+  media:
+    name: media_default
+    external: true
+EOF
+  [[ "$DRY_RUN" == 1 ]] && return 0
+  "$ML_DOCKER" compose -f "$dir/compose.yaml" up -d >/dev/null 2>&1 || { warn "recyclarr: could not start it"; return 1; }
+  local out rc _i
+  for _i in $(seq 1 "${ML_WAIT:-30}"); do      # its server inside the container takes a moment to listen
+    rc=0; out="$("$ML_DOCKER" compose -f "$dir/compose.yaml" exec -T recyclarr recyclarr sync 2>&1)" || rc=$?
+    [[ $rc -ne 0 ]] && grep -q "Unable to reach the Recyclarr server" <<<"$out" || break
+    sleep "${ML_SLEEP:-2}"
+  done
+  [[ $rc -eq 0 ]] || { warn "recyclarr: the first sync failed: $(tail -n 3 <<<"$out" | tr '\n' ' ')"; return 1; }
+  log "recyclarr: synced the TRaSH profiles into $(printf '%s ' "${tpls[@]%%:*}")(again every day)"
+}
+
 # sf-diskguard: pause the downloads before the media disk fills up (MEDIA_MIN_FREE_GB, 0 = off),
 # resume them when there is room; it reads the logins from credentials.env, so it lives here.
 _ml_diskguard() {

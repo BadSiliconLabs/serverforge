@@ -147,7 +147,12 @@ _ml_jellyseerr_arr() { # radarr|sonarr
   local app="$1" t body prof root
   t="$(AK="${ML_KEY[$app]}" jq -nc --arg h "$app" --argjson p "$(_ml_iport "$app")" '{hostname:$h, port:$p, apiKey:$ENV.AK, useSsl:false, baseUrl:""}')"
   t="$(_ml_js POST "/api/v1/settings/$app/test" "$t")" || return 1
-  prof="$(jq -c '.profiles[0] // empty' <<<"$t")"; root="$(jq -c '.rootFolders[0] // empty' <<<"$t")"
+  # the TRaSH profile Recyclarr made (RECYCLARR), else the first one
+  local want=""
+  case "$app:${RECYCLARR:-no}" in
+    sonarr:1080p) want="WEB-1080p" ;; sonarr:2160p) want="WEB-2160p" ;; radarr:1080p) want="HD Bluray + WEB" ;; radarr:2160p) want="UHD Bluray + WEB" ;;
+  esac
+  prof="$(jq -c --arg w "$want" '(.profiles | map(select(.name == $w)) | .[0]) // .profiles[0] // empty' <<<"$t")"; root="$(jq -c '.rootFolders[0] // empty' <<<"$t")"
   [[ -n "$prof" && -n "$root" ]] || { warn "jellyseerr: $app returned no quality profile or root folder"; return 1; }
   body="$(AK="${ML_KEY[$app]}" jq -nc --arg n "${app^}" --arg h "$app" --argjson p "$(_ml_iport "$app")" --argjson prof "$prof" --argjson root "$root" \
     '{name:$n, hostname:$h, port:$p, apiKey:$ENV.AK, useSsl:false, baseUrl:"",

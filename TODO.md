@@ -98,7 +98,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [ ] Optional cleanup of old watched media (Maintainerr / Janitorr).
 - [x] Download schedules (bandwidth by time of day) and seeding ratio/time limits.
 - [x] Bazarr wiring (subtitle languages, Sonarr/Radarr connections).
-- [ ] Quality profiles from TRaSH guides (Recyclarr).
+- [x] Quality profiles from TRaSH guides (Recyclarr): `RECYCLARR=1080p|2160p`.
 - [x] Unpackerr for archived releases.
 - [ ] Tdarr to re-encode the library and save space.
 - [ ] Kometa (collections, posters), the Intro Skipper plugin, Jellystat (statistics).

@@ -163,7 +163,7 @@ asking.
   with `sudo passwd`.
 - serverforge generates the other passwords and keeps them root-only. Tell the user where to read
   them; don't read them out unless asked:
-  `/etc/serverforge/dashboard/password`, `/etc/serverforge/media/credentials.env`,
+  `/etc/serverforge/dashboard/password`, `/etc/serverforge/media/credentials.env` (and `recyclarr.env` next to it),
   `/etc/serverforge/nas/smb-password-<user>`, `/etc/serverforge/cloud/`, `/etc/serverforge/photos/`,
   `/etc/serverforge/dockerui/credentials.env`, `/etc/restic/password`.
 - WireGuard client configs (`/etc/wireguard/clients/*.conf`) are private keys: hand them over only
