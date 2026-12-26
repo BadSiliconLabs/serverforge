@@ -12,6 +12,10 @@
   and a coloured initial for each app.
 
 ### Added
+- The VM end-to-end test (`tests/vm/e2e.sh`) also goes through the agent workflow: an MCP client
+  (`tests/vm/agent.py`) drives the MCP server on the VM as an AI agent would (list, status, dry run with its
+  token, apply), checks the refusals (no dry run, a token used twice, a config changed after its dry run)
+  and that the change is made. `E2E_PORT` / `E2E_NEWPORT` choose the host ports.
 - The dashboard shows how busy the GPU is (the busiest engine, the video engine that transcodes, its
   temperature) next to its model. A small root service, `serverforge-dash-gpu`, samples it every 5 s into a
   file the dashboard reads (`intel_gpu_top` needs root for Intel; AMD's sysfs and `nvidia-smi` for the

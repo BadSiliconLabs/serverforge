@@ -6,15 +6,17 @@
 #
 # Checks: the dry run and the real run answer per their JSON schemas and succeed; SSH answers on the
 # new port with the key and no longer on 22; a second run succeeds and --drift finds nothing; the
-# login screen and --status work; the Docker module runs a container.
+# login screen and --status work; the Docker module runs a container; an MCP client (tests/vm/agent.py) goes
+# through the agent workflow (dry run, token, apply, refusals) and its change is made.
 # Needs: qemu-system-x86_64, qemu-img, one of cloud-localds / genisoimage / xorrisofs, ssh, jq, curl.
-# QEMU, QEMU_IMG, QEMU_FW (firmware dir), E2E_IMAGE (a local Debian 12 genericcloud qcow2), E2E_MODULES.
+# QEMU, QEMU_IMG, QEMU_FW (firmware dir), E2E_IMAGE (a local Debian 12 genericcloud qcow2), E2E_MODULES,
+# E2E_PORT / E2E_NEWPORT (the host ports, default 2222 and 2200).
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 W="${1:-$(mktemp -d)}"; mkdir -p "$W"
 QEMU="${QEMU:-qemu-system-x86_64}" QEMU_IMG="${QEMU_IMG:-qemu-img}"
 MODULES="${E2E_MODULES:-base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,notify,docker}"
-PORT=2222 NEWPORT=2200 SSH_PORT_NEW=2200
+PORT="${E2E_PORT:-2222}" NEWPORT="${E2E_NEWPORT:-2200}" SSH_PORT_NEW=2200   # host ports forwarded to 22 and the new SSH port
 fail=0; QPID=""
 ok()  { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
@@ -89,5 +91,13 @@ python3 "$HERE/schema/check.py" "$HERE/schema/status.schema.json" <"$W/status.js
 if [[ ",$MODULES," == *",docker,"* ]]; then
   grep -q 'Hello from Docker' <<<"$(vm "$NEWPORT" 'sudo docker run --rm hello-world' 2>&1)" && ok "Docker runs a container" || bad "docker"
 fi
+# ---- the agent workflow: an MCP client drives mcp/serverforge-mcp on the VM as an AI agent would (docs/mcp.md),
+#      and the server enforces the order itself (tests/vm/agent.py): the user asked for another time zone
+vm "$NEWPORT" "cd ~/serverforge && sed -i 's|^TIMEZONE=.*|TIMEZONE=\"Europe/Rome\"|' config.env"
+vm "$NEWPORT" 'python3 ~/serverforge/tests/vm/agent.py ~/serverforge/config.env' >"$W/agent.jsonl" 2>"$W/agent.log" || true
+for s in handshake apply_without_dry_run_refused status dry_run apply token_reuse_refused changed_config_refused; do
+  jq -e --arg s "$s" 'select(.step == $s) | .ok' "$W/agent.jsonl" >/dev/null && ok "agent: $s" || bad "agent: $s $(grep "\"$s\"" "$W/agent.jsonl"; tail -3 "$W/agent.log")"
+done
+[[ "$(vm "$NEWPORT" 'timedatectl show -p Timezone --value')" == Europe/Rome ]] && ok "agent: the change is made (time zone Europe/Rome)" || bad "time zone not changed"
 vm "$NEWPORT" 'sudo systemctl poweroff' 2>/dev/null || true
 [[ $fail -eq 0 ]] && echo "VM E2E PASSED" || { echo "VM E2E FAILED (files in $W)"; exit 1; }

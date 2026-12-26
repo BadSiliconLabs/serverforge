@@ -231,7 +231,7 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
       dry-run-before-run in the tool itself.
 - [x] A JSON Schema for the `--json` reports, checked in CI.
 - [ ] `--json` for the wizard's questions.
-- [ ] An end-to-end test of the agent workflow on a VM.
+- [x] An end-to-end test of the agent workflow on a VM (`tests/vm/agent.py`, run by `tests/vm/e2e.sh`).
 
 ## Anvil
 

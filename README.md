@@ -876,8 +876,10 @@ CI (`.github/workflows/ci.yml`) installs both (and zsh, for the theme) and runs 
 
 `tests/vm/e2e.sh` is the real thing: a fresh Debian 12 cloud image under QEMU, serverforge run on it
 as a user would (dry run, real run, SSH moved to a new port and logged into again, a second run with
-no drift, the login screen, `--status`, Docker). `.github/workflows/vm-e2e.yml` runs it for every
-release tag and on demand; it also runs locally (`QEMU`, `QEMU_IMG`, `E2E_IMAGE`, `E2E_MODULES`).
+no drift, the login screen, `--status`, Docker), then the agent workflow: an MCP client drives the MCP
+server on the VM as an AI agent would, and the refusals (no dry run, a token used twice, a config changed
+after its dry run) are checked. `.github/workflows/vm-e2e.yml` runs it for every release tag and on demand;
+it also runs locally (`QEMU`, `QEMU_IMG`, `E2E_IMAGE`, `E2E_MODULES`, `E2E_PORT`/`E2E_NEWPORT`).
 
 The mocks follow the Sonarr/Radarr/Prowlarr v3/v1, qBittorrent v2, SABnzbd, Jellyfin 10.x,
 Jellyseerr, Portainer, Nextcloud `occ` and Immich v3 APIs (the last two checked against their
