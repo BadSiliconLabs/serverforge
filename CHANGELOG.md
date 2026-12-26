@@ -12,6 +12,10 @@
   and a coloured initial for each app.
 
 ### Added
+- Uptime Kuma in the apps module (`APPS="... uptime"`): is every app up, since when, how fast, with alerts.
+  Host networking on port 3002, so its monitors reach the apps at `http://127.0.0.1:<port>` (the manual
+  steps list each one); behind the single sign-on at home and on localhost by default, because its first
+  visitor creates the admin.
 - Subtitles out of the box: Bazarr gets the providers that need no account (subtitles inside the files,
   YIFY, TVsubtitles, Subf2m) while none are chosen (`BAZARR_PROVIDERS="auto"`); a list sets
   exactly those; `none` leaves them to you. The manual steps suggest one with an account for better matches.

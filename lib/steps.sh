@@ -148,6 +148,20 @@ steps_apps() {
   [[ " ${APPS:-} " == *" forgejo "* ]] && b+="  - Forgejo: https://forgejo.${d:-<domain>} (or http://127.0.0.1:3001), user forge-admin, password:  sudo cat /etc/serverforge/apps/forgejo-admin-password
     Sign-ups are closed: add people from Site administration. Git over SSH: ssh://git@<this server>:${FORGEJO_SSH_PORT:-2223}/<user>/<repo>.git
 "
+  if [[ " ${APPS:-} " == *" uptime "* ]]; then
+    local mon="" name port
+    # shellcheck disable=SC1091
+    declare -F _dns_apps >/dev/null || . "${FORGE_DIR:-.}/modules/dns.sh" 2>/dev/null || true
+    if declare -F _dns_apps >/dev/null; then
+      while read -r name port; do [[ -n "$port" && "$name" != uptime ]] && mon+="      $name  http://127.0.0.1:$port
+"; done < <(_dns_apps)
+    fi
+    b+="  - Uptime Kuma: open it NOW and create its admin (the first visitor does): https://uptime.${d:-<domain>} or
+    $(tunnel_cmd 3002)  then http://127.0.0.1:3002
+    Add an HTTP monitor per app (it runs on this server's network, so these addresses work):
+${mon}    and its alerts (Settings > Notifications: ntfy, Telegram, e-mail ...).
+"
+  fi
   _s_emit "Apps" "$b"
 }
 

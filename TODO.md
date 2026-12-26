@@ -51,7 +51,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [x] A mail relay (msmtp) so cron, unattended-upgrades and smartd mail reaches you.
 - [x] Alerts through ntfy / e-mail / Telegram: failed backups, degraded RAID, SMART warnings, failed
       units, a VPN tunnel down, disk nearly full, fail2ban bans (digest).
-- [ ] An uptime/health page for the services (or Uptime Kuma).
+- [x] An uptime/health page for the services (or Uptime Kuma): `APPS="uptime"`.
 - [ ] Log shipping option (Loki / journal-remote) for several servers.
 
 ## Networking: the connection manager
@@ -184,7 +184,8 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 ## Operations (more)
 
 - [ ] An off-site backup wizard (Backblaze B2 / S3 / a friend's server over SFTP), with the cost estimate.
-- [ ] Split the largest files (medialink ~950 lines, setup.sh ~650, dashboard app ~1150).
+- [x] Split the largest files (medialink ~950 lines, setup.sh ~650, dashboard app ~1150): medialink in `lib/medialink/`, the dashboard's collectors in `dashboard/`; setup.sh ~600.
+- [ ] Split `gateway/sf-gateway` (~1950 lines) into a package installed next to it (routes, add-ons, SSH relay, history).
 - [ ] A small documentation website with screenshots of the dashboard.
 
 ## Storage and power

@@ -28,6 +28,7 @@ _dns_apps() {
   if [[ "$m" == *",apps,"* ]]; then
     [[ " ${APPS:-} " == *" vaultwarden "* ]] && echo "vaultwarden 8222"
     [[ " ${APPS:-} " == *" syncthing "* ]] && echo "syncthing 8384"
+    [[ " ${APPS:-} " == *" uptime "* ]] && echo "uptime 3002"
     [[ " ${APPS:-} " == *" paperless "* ]] && echo "paperless 8010"
     [[ " ${APPS:-} " == *" forgejo "* ]] && echo "forgejo 3001"
   fi
@@ -58,7 +59,7 @@ _dns_sso_protect() {
     printf '%s' "$SSO_PROTECT"; return 0
   fi
   [[ -n "$dash" ]] && out="dashboard"
-  for a in sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd dns portainer syncthing; do
+  for a in sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd dns portainer syncthing uptime; do
     if [[ "$apps" == *" $a "* ]]; then out+="${out:+ }$a"; fi
   done
   printf '%s' "$out"

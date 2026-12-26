@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# apps: more self-hosted apps: Vaultwarden (passwords), Syncthing (file sync), Paperless-ngx (documents), Forgejo (git).
+# apps: more self-hosted apps: Vaultwarden (passwords), Syncthing (file sync), Paperless-ngx (documents), Forgejo (git), Uptime Kuma (uptime).
 # shellcheck shell=bash
 #
 #   APPS="vaultwarden syncthing paperless"     the ones you want
@@ -12,7 +12,10 @@
 #     password Forgejo generates (/etc/serverforge/apps/forgejo-admin-password); git over SSH on the LAN
 #     address, port FORGEJO_SSH_PORT (2223: the server's own SSH keeps its port);
 #   - paperless: scans and documents with full-text search; the admin is created on first start
-#     (/etc/serverforge/apps/paperless.env), files dropped in APPS_DATA/paperless/consume are imported.
+#     (/etc/serverforge/apps/paperless.env), files dropped in APPS_DATA/paperless/consume are imported;
+#   - uptime: Uptime Kuma, is everything up (and since when), with alerts; host networking on port 3002, so
+#     its monitors reach every app at http://127.0.0.1:<port> (the manual steps list them). The first visitor
+#     creates its admin: it stays on localhost (behind the single sign-on at home) until you have.
 # Each app has a local name with the dns module (vaultwarden.home.arpa ...). Secrets are generated
 # once and kept root-only. APPS_DOCKER (tests) overrides the docker command.
 
@@ -27,7 +30,7 @@ module_apps() {
   local docker="${APPS_DOCKER:-docker}" etc="${APPS_ETC:-/etc/serverforge/apps}" a
   [[ -n "$APPS" ]] || { log "APPS is empty: nothing to set up"; return 0; }
   for a in $APPS; do
-    case "$a" in vaultwarden|syncthing|paperless|forgejo) ;; *) die "APPS: unknown app '$a' (vaultwarden, syncthing, paperless, forgejo)" ;; esac
+    case "$a" in vaultwarden|syncthing|paperless|forgejo|uptime) ;; *) die "APPS: unknown app '$a' (vaultwarden, syncthing, paperless, forgejo, uptime)" ;; esac
   done
   _on() { [[ " $APPS " == *" $1 "* ]]; }
 
@@ -144,6 +147,20 @@ services:
     ports: [$(_p 3001 3000)${flan:+, \"$flan:$FORGEJO_SSH_PORT:22\"}]
     volumes:
       - $APPS_DATA/forgejo:/data
+"
+  fi
+  if _on uptime; then
+    run install -d -m 0700 "$APPS_DATA/uptime"
+    # host networking: its monitors reach the apps on 127.0.0.1 (Forgejo has 3001, so 3002)
+    compose+="  uptime:
+    image: louislam/uptime-kuma:2
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      UPTIME_KUMA_PORT: \"3002\"
+      UPTIME_KUMA_HOST: \"$([[ "$ip" != 127.0.0.1 ]] && echo 0.0.0.0 || echo 127.0.0.1)\"
+    volumes:
+      - $APPS_DATA/uptime:/app/data
 "
   fi
   write_file "$APPS_DATA/compose.yaml" 0644 <<<"$compose"

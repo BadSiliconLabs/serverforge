@@ -68,4 +68,16 @@ set +e; run_apps APPS="forgejo" FORGEJO_SSH_PORT=22 >/dev/null 2>&1; rc=$?; set 
 set +e; run_apps APPS="nextcloud" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -ne 0 ]] && ok "unknown app refused" || bad "unknown app accepted"
 names="$( . "$HERE/lib/common.sh"; . "$HERE/modules/dns.sh"; SF_CONFIG_MODULES="apps,dns"; MODULES=dns; APPS="vaultwarden paperless"; _dns_apps | awk '{print $1}' | tr '\n' ' ')"
 [[ "$names" == *"vaultwarden "* && "$names" == *"paperless "* && "$names" != *"syncthing"* ]] && ok "dns names the apps you run" || bad "dns names: $names"
+echo "== uptime (Uptime Kuma)"
+set +e; run_apps APPS="uptime forgejo" APPS_SLEEP=0 >"$T/ru.log" 2>&1; rc=$?; set -e
+u="$(svc uptime)"
+[[ $rc -eq 0 ]] && grep -q 'image: louislam/uptime-kuma:2' <<<"$u" && grep -q 'network_mode: host' <<<"$u" && grep -q 'UPTIME_KUMA_PORT: "3002"' <<<"$u" && grep -q 'UPTIME_KUMA_HOST: "127.0.0.1"' <<<"$u" \
+  && grep -q '"127.0.0.1:3001:3000"' <<<"$(svc forgejo)" && ok "Uptime Kuma: host network (reaches the apps on 127.0.0.1), port 3002 next to Forgejo's 3001, localhost only" || bad "uptime: rc=$rc $u"
+set +e; run_apps APPS="uptime" APPS_BIND=lan APPS_SLEEP=0 >/dev/null 2>&1; set -e
+grep -q 'UPTIME_KUMA_HOST: "0.0.0.0"' <<<"$(svc uptime)" && ok "APPS_BIND=lan: also on the LAN (the firewall keeps it to the LAN)" || bad "uptime lan"
+prot="$( . "$HERE/lib/common.sh"; . "$HERE/modules/dns.sh"; SF_CONFIG_MODULES="apps,sso,dns"; MODULES=dns; APPS="uptime"; _dns_sso_protect )"
+[[ " $prot " == *" uptime "* ]] && ok "behind the single sign-on at home (its first visitor makes the admin)" || bad "uptime not protected: $prot"
+steps="$( . "$HERE/lib/common.sh"; . "$HERE/lib/steps.sh"; FORGE_DIR="$HERE"; APPS="uptime"; MODULES="media,apps,dns"; SF_CONFIG_MODULES="media,apps,dns"; MEDIA_SERVICES="jellyfin,sonarr"; step_note() { cat; }; steps_apps )"
+grep -q "create its admin (the first visitor does)" <<<"$steps" && grep -q "jellyfin  http://127.0.0.1:8096" <<<"$steps" && ! grep -q "uptime  http" <<<"$steps" \
+  && ok "steps: create the admin now; a monitor per app, with its address" || bad "uptime steps: $steps"
 [[ $fail -eq 0 ]] && echo "APPS TESTS PASSED" || { echo "APPS TESTS FAILED"; exit 1; }
