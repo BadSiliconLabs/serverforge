@@ -245,4 +245,5 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 - [x] VM end-to-end tests in CI (a cloud image under QEMU/KVM): `tests/vm/e2e.sh`, on release tags.
 - [x] Make the wizard, iptv, cloud and dashboard tests independent of the machine they run on (all green as a normal user).
 - [x] Fix shellcheck 0.12's SC2337 warnings (clean with 0.9 in CI and 0.12).
-- [ ] Ubuntu 24.04 and RHEL-family VM runs; ARM64 (Raspberry Pi).
+- [x] Ubuntu 24.04 VM runs (`E2E_OS=ubuntu2404`, in the vm-e2e matrix).
+- [ ] RHEL-family VM runs; ARM64 (Raspberry Pi).

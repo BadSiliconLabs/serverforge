@@ -16,6 +16,8 @@
   (`tests/vm/agent.py`) drives the MCP server on the VM as an AI agent would (list, status, dry run with its
   token, apply), checks the refusals (no dry run, a token used twice, a config changed after its dry run)
   and that the change is made. `E2E_PORT` / `E2E_NEWPORT` choose the host ports.
+- The VM end-to-end test runs on Ubuntu 24.04 too (`E2E_OS=ubuntu2404`; the release workflow runs both),
+  starting from the image's own `ubuntu` user so that serverforge makes the admin itself.
 - The dashboard shows how busy the GPU is (the busiest engine, the video engine that transcodes, its
   temperature) next to its model. A small root service, `serverforge-dash-gpu`, samples it every 5 s into a
   file the dashboard reads (`intel_gpu_top` needs root for Intel; AMD's sysfs and `nvidia-smi` for the
@@ -130,6 +132,8 @@
   your own password or account from there. Audited.
 
 ### Fixed
+- The user module could not create the admin on Ubuntu: Ubuntu ships an `admin` group, and `useradd admin`
+  refuses to make it again. The admin now gets that group as its own. Found by the new Ubuntu 24.04 VM run.
 - `setup.sh --status` stopped before answering whenever `sf-health` found a problem (or a link was down):
   exactly when it is needed. The app's overview then showed no apps. It now answers with the problems.
   It also stopped on a container whose image name no longer resolves (pruned, or its tag moved), and its

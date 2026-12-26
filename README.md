@@ -874,7 +874,7 @@ check the compose files they generate against the compose schema, and their Cadd
 
 CI (`.github/workflows/ci.yml`) installs both (and zsh, for the theme) and runs `sudo tests/run_all.sh --system` on Ubuntu 24.04.
 
-`tests/vm/e2e.sh` is the real thing: a fresh Debian 12 cloud image under QEMU, serverforge run on it
+`tests/vm/e2e.sh` is the real thing: a fresh Debian 12 or Ubuntu 24.04 (`E2E_OS`) cloud image under QEMU, serverforge run on it
 as a user would (dry run, real run, SSH moved to a new port and logged into again, a second run with
 no drift, the login screen, `--status`, Docker), then the agent workflow: an MCP client drives the MCP
 server on the VM as an AI agent would, and the refusals (no dry run, a token used twice, a config changed

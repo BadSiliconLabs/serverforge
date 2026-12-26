@@ -78,7 +78,11 @@ module_user() {
 
   if ! id "$ADMIN_USER" >/dev/null 2>&1; then
     log "creating user $ADMIN_USER"
-    run useradd -m -s /bin/bash -G "$sudo_group" "$ADMIN_USER"
+    # a group of that name already there (Ubuntu ships an "admin" group): useradd refuses to make it again,
+    # so the user gets it as its own group
+    local own_group=()
+    getent group "$ADMIN_USER" >/dev/null 2>&1 && own_group=(-g "$ADMIN_USER")
+    run useradd -m -s /bin/bash "${own_group[@]}" -G "$sudo_group" "$ADMIN_USER"
   else
     run usermod -aG "$sudo_group" "$ADMIN_USER"
   fi

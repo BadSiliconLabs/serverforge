@@ -1,5 +1,5 @@
 name: vm-e2e
-# serverforge run for real on a fresh Debian 12 VM (QEMU/KVM on the runner): the release check.
+# serverforge run for real on fresh Debian 12 and Ubuntu 24.04 VMs (QEMU/KVM on the runner): the release check.
 # Only on release tags and by hand: it takes a while, and every push already runs ci.yml.
 on:
   push:
@@ -11,9 +11,13 @@ on:
         default: "base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,notify,docker"
 
 jobs:
-  debian12:
+  e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [debian12, ubuntu2404]
     steps:
       - uses: actions/checkout@v4
       - name: QEMU and tools
@@ -26,12 +30,13 @@ jobs:
       - name: End to end
         env:
           E2E_MODULES: ${{ inputs.modules }}
+          E2E_OS: ${{ matrix.os }}
         run: tests/vm/e2e.sh "$RUNNER_TEMP/e2e"
       - name: Logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: vm-e2e-logs
+          name: vm-e2e-logs-${{ matrix.os }}
           path: |
             ${{ runner.temp }}/e2e/*.json
             ${{ runner.temp }}/e2e/*.log
