@@ -313,8 +313,7 @@ _vpn_tailscale() {
 # managed by serverforge (vpn: tailscale)
 deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/$distro $codename main
 EOF
-      run apt-get update -qq
-      pkg_install tailscale
+      pkg_install tailscale        # (it updates the package lists first)
     elif [[ "$DRY_RUN" == "1" ]]; then
       log "[dry-run] would install tailscale via its official install script"
     else

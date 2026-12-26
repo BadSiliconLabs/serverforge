@@ -195,7 +195,7 @@ else:
     code, d = call(path, body, tok, method, ctype)
     print(json.dumps({"code": code, "body": d}))
 EOS
-gw serve >"$T/gw.log" 2>&1 & GW=$!
+"$PY" "$HERE/gateway/sf-gateway" serve >"$T/gw.log" 2>&1 & GW=$!   # not through gw(): $! must be the server itself
 for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$GP/api/v1/hello" >/dev/null 2>&1 && break; sleep 0.1; done
 B="http://127.0.0.1:$GP"
 cl() { "$PY" "$T/client.py" "$B" "$@"; }
