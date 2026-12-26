@@ -127,6 +127,11 @@ EOS
   sc status <"$T/st.json" && ok "with versions, still matches the schema" || bad "status schema (versions)"
   PATH="$T/dk:$PATH" "$HERE/setup.sh" --status 2>/dev/null >"$T/st.txt"
   grep -q 'media-jellyfin-1 .*10.10.7 .*update ready' "$T/st.txt" && grep -q '1 newer image(s) already downloaded' "$T/st.txt" && ok "--status text: version column, update ready" || bad "status text: $(cat "$T/st.txt")"
+  # a problem: sf-health exits 1 and prints it; --status must still answer (it is the time it is needed)
+  mkdir -p "$T/hl"; printf '#!/bin/sh\necho "disk / is 96%% full (/dev/vda1)"\nexit 1\n' >"$T/hl/sf-health"; chmod +x "$T/hl/sf-health"
+  set +e; PATH="$T/hl:$T/dk:$PATH" "$HERE/setup.sh" --status --json 2>/dev/null >"$T/sth.json"; set -e
+  jq -e '(.health.ok | not) and (.health.problems | index("disk / is 96% full (/dev/vda1)")) and (.containers | length) > 0' "$T/sth.json" >/dev/null \
+    && ok "--status with a health problem: answers, with the problem and the containers (not cut short)" || bad "status with a problem: $(head -c 300 "$T/sth.json")"
   printf '%s' '{"serverforge":"1","ok":"yes","exit_code":0}' | sc report 2>/dev/null && bad "the checker accepts a wrong type" || ok "(the checker rejects a wrong type)"
   "$HERE/setup.sh" -V --json | jq -e '.serverforge | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' >/dev/null && ok "--version --json" || bad "--version --json"
 else

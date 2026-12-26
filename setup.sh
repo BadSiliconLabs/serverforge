@@ -286,8 +286,9 @@ if [[ $SHOW_STATUS -eq 1 ]]; then
   host="$(hostname 2>/dev/null || echo server)"
   os="$( (. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-unknown}") )"
   health="" health_rc=0 links_out="" containers="" pending=()
-  if have sf-health; then health="$(sf-health --status 2>/dev/null)"; health_rc=$?; fi
-  if have sf-links && [[ -r /etc/serverforge/links/links.env ]]; then links_out="$(sf-links status 2>/dev/null)"; fi
+  # both exit non-zero when something is wrong: that is what --status is for, not a reason to stop (errexit)
+  if have sf-health; then health="$(sf-health --status 2>/dev/null)" && health_rc=0 || health_rc=$?; fi
+  if have sf-links && [[ -r /etc/serverforge/links/links.env ]]; then links_out="$(sf-links status 2>/dev/null)" || true; fi
   # containers: name, status, version (the image's OCI label, else its tag), and whether a newer image
   # for the same tag is already downloaded (sf-image-updates pulls them weekly; nothing is fetched here)
   if have docker; then
