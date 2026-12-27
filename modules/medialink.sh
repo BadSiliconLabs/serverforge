@@ -80,6 +80,7 @@ module_medialink() {
     [[ ",$JELLYFIN_PLUGINS," == *",Intro Skipper,"* ]] || JELLYFIN_PLUGINS="${JELLYFIN_PLUGINS:+$JELLYFIN_PLUGINS,}Intro Skipper"
   fi
   cfg JELLYFIN_LIBRARIES "Movies:movies:/data/movies;Shows:tvshows:/data/tv;Music:music:/data/music"
+  cfg JELLYFIN_AUTO_COLLECTIONS "yes"   # films of a series go into their collection (Dune Collection), in every movie library
   cfg JELLYFIN_UI_CULTURE "en-US"
   cfg JELLYFIN_COUNTRY "US"
   cfg JELLYFIN_METADATA_LANG "en"

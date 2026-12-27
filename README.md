@@ -305,6 +305,9 @@ author, the permissions it asks for and the SHA-256, before anything is installe
 **Skip intro.** `JELLYFIN_INTRO_SKIPPER="yes"` adds the Intro Skipper plugin (from its own catalog,
 intro-skipper.org): it finds the intros and credits of your episodes, and the players offer to skip them.
 
+**Collections.** Films of a series go into their collection by themselves ("Dune Collection", from TMDB),
+in every movie library; `JELLYFIN_AUTO_COLLECTIONS="no"` turns it off.
+
 **Jellyfin themes.** `JELLYFIN_THEME="forge"` dresses Jellyfin's web pages in serverforge's own look (the
 app's and the dashboard's: warm charcoal, an ember glow, frosted glass, cards that lift and glow; nothing
 loaded from outside). ElegantFin and Finimalism are there too, each pinned to a release and its SHA-256,

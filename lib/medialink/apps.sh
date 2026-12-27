@@ -79,13 +79,25 @@ _ml_jellyfin() {
   fi
 
   # --- libraries ("Name:type:path" separated by ';')
-  local vf ln lt lp
+  local vf ln lt lp auto=true id opts
+  is_true "${JELLYFIN_AUTO_COLLECTIONS:-yes}" || auto=false
   vf="$(_ml_http GET "$base/Library/VirtualFolders" "$HT")" || return 1
+  # films of a series in their collection (TMDB's: "Dune Collection"), in every movie library, also ones made by hand
+  while IFS=$'\t' read -r id ln; do
+    [[ -n "$id" ]] || continue
+    opts="$(jq -c --arg i "$id" --argjson a "$auto" "$ML_JQ_G"' [.[] | select(g("itemid") == $i)][0] | g("libraryoptions") | .AutomaticallyAddToCollection = $a' <<<"$vf")"
+    if _ml_http POST "$base/Library/VirtualFolders/LibraryOptions" "$HT" "$(jq -nc --arg i "$id" --argjson o "$opts" '{Id: $i, LibraryOptions: $o}')" >/dev/null; then
+      log "Jellyfin: '$ln': films $( [[ $auto == true ]] && echo "go into their collections by themselves" || echo "no longer put into collections")"
+    else
+      failed=$((failed + 1))
+    fi
+  done < <(jq -r --argjson a "$auto" "$ML_JQ_G"' .[] | select(g("collectiontype") == "movies" and ((g("libraryoptions") | .AutomaticallyAddToCollection // false) != $a)) | [g("itemid"), g("name")] | @tsv' <<<"$vf")
   while IFS=':' read -r ln lt lp; do
     ln="$(_ml_trim "$ln")"; lt="$(_ml_trim "$lt")"; lp="$(_ml_trim "$lp")"
     [[ -n "$ln" && -n "$lt" && -n "$lp" ]] || continue
     if jq -e --arg n "$ln" "$ML_JQ_G"' any(.[]; g("name") == $n)' <<<"$vf" >/dev/null; then continue; fi
-    if _ml_http POST "$base/Library/VirtualFolders?name=$(_ml_uri "$ln")&collectionType=$(_ml_uri "$lt")&paths=$(_ml_uri "$lp")&refreshLibrary=false" "$HT" '{"LibraryOptions":{}}' >/dev/null; then
+    if _ml_http POST "$base/Library/VirtualFolders?name=$(_ml_uri "$ln")&collectionType=$(_ml_uri "$lt")&paths=$(_ml_uri "$lp")&refreshLibrary=false" "$HT" \
+         "$(jq -nc --argjson a "$auto" --arg t "$lt" '{LibraryOptions: (if $t == "movies" then {AutomaticallyAddToCollection: $a} else {} end)}')" >/dev/null; then
       log "Jellyfin: library '$ln' ($lp) added"
     else
       failed=$((failed + 1))

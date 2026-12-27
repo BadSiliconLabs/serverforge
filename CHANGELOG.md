@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- `JELLYFIN_AUTO_COLLECTIONS` (default yes): films of a series go into their collection by themselves ("Dune
+  Collection", from TMDB), in every movie library, also ones made by hand; their other options are kept.
 - Jellystat (`jellystat` in `MEDIA_SERVICES`): who watched what, and when, from Jellyfin. Its own Postgres
   (started first, with a health check; the database password and token secret made once, root-only in an env
   file), on 127.0.0.1:3003 and as `jellystat.<DNS_DOMAIN>` at home. medialink sets it up in its own order (the

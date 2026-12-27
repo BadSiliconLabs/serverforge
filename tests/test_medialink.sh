@@ -128,6 +128,7 @@ check "Jellyfin: low-power encoders (HuC running)" '.jf.encoding.EnableIntelLowP
 check "Jellyfin: other encoding settings untouched" '.jf.encoding.EncodingThreadCount == -1'
 check "jellyfin extra repo registered"       '.jf.config.PluginRepositories[0].Url == "https://repo.example/manifest.json"'
 check "jellyfin 3 libraries"                 '[.jf.libraries[].name]|sort==["Movies","Music","Shows"]'
+check "jellyfin: films go into their collections (movie libraries only)" '[.jf.libraries[] | select(.type == "movies") | .options.AutomaticallyAddToCollection] == [true] and ([.jf.libraries[] | select(.type != "movies") | .options | has("AutomaticallyAddToCollection")] | all | not)'
 
 check "arr login enabled (forms) for all 4"  '[.hostcfg[]|select(.authenticationMethod=="forms" and .authenticationRequired=="enabled")]|length==4'
 . "$T/etc/credentials.env"
@@ -154,6 +155,7 @@ echo "== run 2 (idempotency)"; run_module; echo "exit=$?"
   && echo "  ok   recyclarr: second run: the configs (yours now) and its key kept" || { echo "  FAIL recyclarr second run"; fail=1; }
 check "no duplicate clients/apps/indexers"   '(.sonarr.downloadclient|length)==2 and (.radarr.downloadclient|length)==2 and (.lidarr.downloadclient|length)==2 and (.prowlarr.applications|length)==3 and (.prowlarr.indexer|length)==4 and (.prowlarr.indexerProxy|length)==1 and (.prowlarr.tag|length)==1'
 check "no reinstall / extra restart"         '(.jf.installs|length)==2 and .jf.restarts==1 and (.jf.libraries|length)==3'
+check "collections: nothing to change the second time" '(.jf.optposts // 0) == 0'
 check "hardware transcoding not written again" '.jf.encoding_posts == 1'
 check "Navidrome admin not created twice"    '.nd.creates == 1'
 check "Audiobookshelf: not set up twice"     '.abs.inits == 1 and (.abs.libraries | length) == 2'
@@ -161,6 +163,12 @@ check "Jellystat: not set up twice, one API key, no second sync"  '.jst.state ==
 check "bazarr: an existing languages profile is kept" '.bz.posts == 2 and (.bz.profiles | length == 1) and .bz.languages == ["en","it"]'
 check "medialib connection updated, not duplicated" '[[.sonarr, .radarr][] | .notification | length == 1] | all'
 check "second run used PUT (update in place)" '[.prowlarr.calls[]|select(startswith("PUT "))]|length > 0'
+
+echo "== JELLYFIN_AUTO_COLLECTIONS=no, then back"
+JELLYFIN_AUTO_COLLECTIONS=no run_module >/dev/null 2>&1
+check "off: the movie library no longer puts films into collections, its other options kept" '[.jf.libraries[] | select(.type == "movies") | .options] == [{"EnableRealtimeMonitor": true, "AutomaticallyAddToCollection": false}] and .jf.optposts == 1'
+run_module >/dev/null 2>&1
+check "on again" '[.jf.libraries[] | select(.type == "movies") | .options.AutomaticallyAddToCollection] == [true] and .jf.optposts == 2'
 
 echo "== a VPN that forwards a port (qBittorrent routed through it)"
 mkdir -p "$T/tunnels"; printf 'VPN_SERVICE_PROVIDER=protonvpn\nVPN_PORT_FORWARDING=on\n' >"$T/tunnels/proton.env"

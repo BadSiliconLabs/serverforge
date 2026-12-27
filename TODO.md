@@ -103,7 +103,7 @@ them in; done items are ticked here and described in CHANGELOG.md.
 - [ ] Tdarr to re-encode the library and save space.
 - [x] The Intro Skipper plugin (`JELLYFIN_INTRO_SKIPPER=yes`).
 - [x] Jellystat (statistics): `jellystat` in `MEDIA_SERVICES`.
-- [ ] Kometa (collections, posters).
+- [x] Collections: Jellyfin's own (`JELLYFIN_AUTO_COLLECTIONS`). Kometa itself only works with Plex.
 - [x] Books and audiobooks: Audiobookshelf.
 - [~] Readarr: dropped. Upstream retired it in 2025 (no maintained metadata server). Audiobookshelf covers
       audiobooks and podcasts; revisit if a maintained fork appears.

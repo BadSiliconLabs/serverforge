@@ -587,8 +587,14 @@ class H(BaseHTTPRequestHandler):
             return self.send(204)
         if path == "/Library/VirtualFolders":
             if m == "GET":
-                return self.send(200, [{"Name": x["name"]} for x in j["libraries"]])
-            j["libraries"].append({"name": qs["name"], "type": qs["collectionType"], "path": qs["paths"]})
+                return self.send(200, [{"Name": x["name"], "CollectionType": x["type"], "ItemId": "lib%d" % i,
+                                        "LibraryOptions": x.get("options", {"EnableRealtimeMonitor": True})} for i, x in enumerate(j["libraries"])])
+            j["libraries"].append({"name": qs["name"], "type": qs["collectionType"], "path": qs["paths"],
+                                   "options": dict({"EnableRealtimeMonitor": True}, **(data.get("LibraryOptions") or {}))})
+            return self.send(204)
+        if path == "/Library/VirtualFolders/LibraryOptions" and m == "POST":
+            i = int(data["Id"][3:])
+            j["libraries"][i]["options"] = data["LibraryOptions"]; j["optposts"] = j.get("optposts", 0) + 1
             return self.send(204)
         if path == "/Library/Refresh":
             return self.send(204)
