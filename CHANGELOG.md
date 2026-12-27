@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.1: Seerr set up on fresh installs again, AlmaLinux (EPEL), Jellystat, collections, upgrade and media VM tests
 
 ### Added
 - The media stack end to end on a fresh VM (`E2E_MODULES` with media, medialink, medialib; `E2E_EXTRA_CONFIG`,
