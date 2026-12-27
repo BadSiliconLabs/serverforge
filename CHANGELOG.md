@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- The upgrade test: `E2E_UPGRADE_FROM=VERSION tests/vm/e2e.sh` sets that release up first (its signed tarball
+  from GitHub, the signature checked) and runs this code over it; the release workflow does it from the release
+  before. From 1.10.0 and from 1.11.0 to now: both pass, also with nas, caddy, dashboard, gateway and backup.
 - `JELLYFIN_AUTO_COLLECTIONS` (default yes): films of a series go into their collection by themselves ("Dune
   Collection", from TMDB), in every movie library, also ones made by hand; their other options are kept.
 - Jellystat (`jellystat` in `MEDIA_SERVICES`): who watched what, and when, from Jellyfin. Its own Postgres

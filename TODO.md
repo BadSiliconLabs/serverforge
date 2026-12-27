@@ -142,8 +142,8 @@ Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. 
 
 - [ ] VM end-to-end test of the full media stack (media, medialink, medialib, Seerr, links with EXPOSE_*),
       not only the baseline: it would have caught the Jellyseerr break and the links filter.
-- [ ] VM upgrade test: the previous release set up first, then this one run over it (caught: 1.8.0's
-      /etc/serverforge 0700).
+- [x] VM upgrade test: the previous release set up first, then this one run over it (caught: 1.8.0's
+      /etc/serverforge 0700). `E2E_UPGRADE_FROM=VERSION`; the release workflow upgrades from the tag before.
 - [ ] A tested set of pinned image versions per release (many apps still use :latest; Jellyseerr's image
       went stale silently), checked by the media VM test; `sf-image-updates` proposes the next set.
 - [x] Lint: flag `run_x ... ||` in tests (bash ignores errexit there; a module dying in a real run passes): tools/lint-tests.py.

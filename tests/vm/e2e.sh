@@ -10,7 +10,8 @@
 # through the agent workflow (dry run, token, apply, refusals) and its change is made.
 # Needs: qemu-system-x86_64, qemu-img, one of cloud-localds / genisoimage / xorrisofs, ssh, jq, curl.
 # QEMU, QEMU_IMG, QEMU_FW (firmware dir), E2E_OS (debian12, ubuntu2404, alma9), E2E_IMAGE (a local cloud image of it), E2E_MODULES,
-# E2E_PORT / E2E_NEWPORT (the host ports, default 2222 and 2200).
+# E2E_PORT / E2E_NEWPORT (the host ports, default 2222 and 2200), E2E_UPGRADE_FROM (a release to set up first:
+# this code then runs over it, the upgrade test).
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 W="${1:-$(mktemp -d)}"; mkdir -p "$W"
@@ -74,11 +75,26 @@ TIMEZONE=\"UTC\"
 EOF
 chmod 600 config.env"
 
+# ---- E2E_UPGRADE_FROM=VERSION: that release first (from GitHub, its signature checked against keys/), with the
+#      same config; then this code runs over it, as a user's update would
+CUR="$PORT"
+if [[ -n "${E2E_UPGRADE_FROM:-}" ]]; then
+  v="$E2E_UPGRADE_FROM"; rel="https://github.com/BadSiliconLabs/serverforge/releases/download/v$v"
+  mkdir -p "$W/old"
+  for f in "serverforge-$v.tar.gz" SHA256SUMS SHA256SUMS.sig; do curl -fsSL -o "$W/old/$f" "$rel/$f" || { echo "cannot download $f of $v"; exit 1; }; done
+  ssh-keygen -Y verify -f "$HERE/keys/release.allowed_signers" -I release@serverforge -n serverforge-release -s "$W/old/SHA256SUMS.sig" <"$W/old/SHA256SUMS" >/dev/null \
+    && (cd "$W/old" && sha256sum -c --quiet SHA256SUMS) || { echo "release $v: signature or checksum does not match"; exit 1; }
+  vm "$PORT" "sudo install -d -o \"\$USER\" /srv/sf-old && tar -xzf - -C /srv/sf-old --strip-components=1 && cp /srv/serverforge/config.env /srv/sf-old/" <"$W/old/serverforge-$v.tar.gz"
+  vm "$PORT" 'cd /srv/sf-old && sudo ./setup.sh -c config.env -y --json' >"$W/old.json" 2>"$W/old.log" || true
+  jq -e '.ok' "$W/old.json" >/dev/null && ok "release $v set up first (signature checked)" || { bad "release $v: $(jq -c '{failed, error}' "$W/old.json" 2>/dev/null)"; }
+  CUR="$NEWPORT"; VMUSER="admin"   # the old release moved SSH and made admin already
+fi
+
 # ---- dry run, then the real run
-vm "$PORT" 'cd /srv/serverforge && sudo ./setup.sh -c config.env -n --json' >"$W/plan.json" 2>"$W/plan.log" || true
+vm "$CUR" 'cd /srv/serverforge && sudo ./setup.sh -c config.env -n --json' >"$W/plan.json" 2>"$W/plan.log" || true
 python3 "$HERE/schema/check.py" "$HERE/schema/report.schema.json" <"$W/plan.json" && jq -e '.ok and .dry_run' "$W/plan.json" >/dev/null \
   && ok "dry run: ok, matches the report schema" || { bad "dry run: $(head -c 600 "$W/plan.json")"; tail -20 "$W/plan.log"; }
-vm "$PORT" 'cd /srv/serverforge && sudo ./setup.sh -c config.env -y --json' >"$W/run1.json" 2>"$W/run1.log" || true
+vm "$CUR" 'cd /srv/serverforge && sudo ./setup.sh -c config.env -y --json' >"$W/run1.json" 2>"$W/run1.log" || true
 python3 "$HERE/schema/check.py" "$HERE/schema/report.schema.json" <"$W/run1.json" && jq -e '.ok and (.failed == [])' "$W/run1.json" >/dev/null \
   && ok "real run: every module ok ($(jq -r '.plan | join(",")' "$W/run1.json"))" || { bad "real run: $(jq -c '{failed, error}' "$W/run1.json" 2>/dev/null)"; jq -r '.modules[] | select(.status != "ok") | .output_tail[]?' "$W/run1.json" 2>/dev/null | tail -20; }
 
