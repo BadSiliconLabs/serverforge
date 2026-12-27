@@ -10,6 +10,7 @@
 # through the agent workflow (dry run, token, apply, refusals) and its change is made.
 # Needs: qemu-system-x86_64, qemu-img, one of cloud-localds / genisoimage / xorrisofs, ssh, jq, curl.
 # QEMU, QEMU_IMG, QEMU_FW (firmware dir), E2E_OS (debian12, ubuntu2404, alma9), E2E_IMAGE (a local cloud image of it), E2E_MODULES,
+# E2E_EXTRA_CONFIG (more lines for config.env), E2E_MEM / E2E_CPUS (the VM's size),
 # E2E_PORT / E2E_NEWPORT (the host ports, default 2222 and 2200), E2E_UPGRADE_FROM (a release to set up first:
 # this code then runs over it, the upgrade test).
 set -Eeuo pipefail
@@ -51,7 +52,7 @@ else iso="$(command -v genisoimage || command -v xorrisofs)"; "$iso" -quiet -o "
 
 # ---- boot (KVM when there is one)
 accel=(-machine accel=tcg); [[ -w /dev/kvm ]] && accel=(-enable-kvm -cpu host)
-"$QEMU" "${accel[@]}" -smp 2 -m 3072 ${QEMU_FW:+-L "$QEMU_FW"} \
+"$QEMU" "${accel[@]}" -smp "${E2E_CPUS:-2}" -m "${E2E_MEM:-3072}" ${QEMU_FW:+-L "$QEMU_FW"} \
   -drive "file=$W/disk.qcow2,if=virtio" -drive "file=$W/seed.iso,if=virtio,media=cdrom" \
   -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22,hostfwd=tcp:127.0.0.1:$NEWPORT-:$SSH_PORT_NEW" -device virtio-net-pci,netdev=n0 \
   -display none -serial "file:$W/serial.log" &
@@ -72,6 +73,7 @@ ADMIN_USER=\"admin\"
 ADMIN_PASSWORDLESS_SUDO=\"yes\"
 ADMIN_SSH_PUBKEY=\"$(cat "$W/key.pub")\"
 TIMEZONE=\"UTC\"
+${E2E_EXTRA_CONFIG:-}
 EOF
 chmod 600 config.env"
 
@@ -116,6 +118,22 @@ vm "$NEWPORT" 'cd /srv/serverforge && sudo ./setup.sh --status --json' >"$W/stat
 python3 "$HERE/schema/check.py" "$HERE/schema/status.schema.json" <"$W/status.json" && ok "--status matches its schema" || bad "status: $(head -c 300 "$W/status.json")"
 if [[ ",$MODULES," == *",docker,"* ]]; then
   grep -q 'Hello from Docker' <<<"$(vm "$NEWPORT" 'sudo docker run --rm hello-world' 2>&1)" && ok "Docker runs a container" || bad "docker"
+fi
+# ---- the media stack (E2E_MODULES with media, medialink, medialib): what the user then opens
+if [[ ",$MODULES," == *",media,"* ]]; then
+  [[ "$(vm "$NEWPORT" 'curl -s http://127.0.0.1:8096/System/Info/Public' | jq -r '.StartupWizardCompleted' 2>/dev/null)" == true ]] \
+    && ok "media: Jellyfin answers, its first-run wizard done by medialink" || bad "jellyfin: $(vm "$NEWPORT" 'curl -s http://127.0.0.1:8096/System/Info/Public' | head -c 200)"
+  n="$(vm "$NEWPORT" 'sudo docker ps --filter label=com.docker.compose.project=media --format "{{.Status}}"' | grep -c '^Up' || true)"
+  t="$(vm "$NEWPORT" 'sudo docker ps -a --filter label=com.docker.compose.project=media --format "{{.Names}}"' | grep -c . || true)"
+  [[ "$t" -gt 0 && "$n" == "$t" ]] && ok "media: all $t containers up" || bad "media: $n of $t up: $(vm "$NEWPORT" 'sudo docker ps -a --filter label=com.docker.compose.project=media --format "{{.Names}} {{.Status}}"' | grep -v ' Up' | head -5)"
+  if grep -q jellyseerr <<<"${E2E_EXTRA_CONFIG:-}"; then
+    vm "$NEWPORT" 'curl -s http://127.0.0.1:5055/api/v1/settings/public' | jq -e '.initialized == true' >/dev/null \
+      && ok "media: Seerr set up (connected to Jellyfin by medialink)" || bad "seerr: $(vm "$NEWPORT" 'curl -s http://127.0.0.1:5055/api/v1/settings/public' | head -c 200)"
+  fi
+fi
+if [[ ",$MODULES," == *",medialib,"* ]]; then
+  vm "$NEWPORT" 'p="$(sudo sed -n "s/^MEDIALIB_PORT=//p" /etc/serverforge/medialib/medialib.env 2>/dev/null)"; curl -s "http://127.0.0.1:${p:-8787}/api/stats"' | jq -e 'type == "object"' >/dev/null \
+    && ok "medialib: the catalog answers" || bad "medialib: no answer"
 fi
 # ---- the agent workflow: an MCP client drives mcp/serverforge-mcp on the VM as an AI agent would (docs/mcp.md),
 #      and the server enforces the order itself (tests/vm/agent.py): the user asked for another time zone

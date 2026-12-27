@@ -75,3 +75,31 @@ jobs:
           path: |
             ${{ runner.temp }}/e2e/*.json
             ${{ runner.temp }}/e2e/*.log
+
+  # the media stack on a fresh VM: Jellyfin, the *arr apps, Seerr, Bazarr, Jellystat, the catalog, set up by medialink
+  media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: QEMU and tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils jq
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Media stack end to end
+        env:
+          E2E_MEM: "6144"
+          E2E_CPUS: "4"
+          E2E_MODULES: base,user,ssh,firewall,fail2ban,updates,sysctl,anvil,notify,docker,media,medialink,medialib
+          E2E_EXTRA_CONFIG: MEDIA_SERVICES="jellyfin,sonarr,radarr,prowlarr,qbittorrent,jellyseerr,bazarr,jellystat"
+        run: tests/vm/e2e.sh "$RUNNER_TEMP/e2e"
+      - name: Logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-e2e-logs-media
+          path: |
+            ${{ runner.temp }}/e2e/*.json
+            ${{ runner.temp }}/e2e/*.log

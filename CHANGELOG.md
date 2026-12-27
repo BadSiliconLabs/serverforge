@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- The media stack end to end on a fresh VM (`E2E_MODULES` with media, medialink, medialib; `E2E_EXTRA_CONFIG`,
+  `E2E_MEM`, `E2E_CPUS`): Jellyfin set up, every container up, Seerr set up, the catalog answering. A job of the
+  release workflow.
 - The upgrade test: `E2E_UPGRADE_FROM=VERSION tests/vm/e2e.sh` sets that release up first (its signed tarball
   from GitHub, the signature checked) and runs this code over it; the release workflow does it from the release
   before. From 1.10.0 and from 1.11.0 to now: both pass, also with nas, caddy, dashboard, gateway and backup.
@@ -17,6 +20,9 @@
   Ubuntu 24.04 and AlmaLinux 9), with the wider module set as well (nas, caddy, dashboard, gateway, backup).
 
 ### Fixed
+- Seerr's automatic setup failed on every fresh install ("No hostname provided"): a new Seerr reports its media
+  server as 4 (not configured), which medialink took for "already chosen" and left the Jellyfin address out.
+  Setups made before still worked, so only a new VM run found it. Fresh installs fell back to the manual wizard.
 - fail2ban (and msmtp for the notify module) on AlmaLinux, Rocky and RHEL: they come from EPEL, which is now
   enabled for them (`epel-release`, from the distribution's own extras). Found by the AlmaLinux 9 VM run.
 - `tests/test_gpu.sh` failed on Ubuntu (CI since 1.10.0): the machine's OS overrode the one the test asked for.

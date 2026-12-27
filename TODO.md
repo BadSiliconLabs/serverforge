@@ -140,8 +140,8 @@ Jellyseerr both ways. In this order:
 
 Every real bug of 1.7–1.9 got past the unit tests and was only found on a VM. In order:
 
-- [ ] VM end-to-end test of the full media stack (media, medialink, medialib, Seerr, links with EXPOSE_*),
-      not only the baseline: it would have caught the Jellyseerr break and the links filter.
+- [x] VM end-to-end test of the media stack (media, medialink, medialib, Seerr, Bazarr, Jellystat): the release
+      workflow's media job. It caught Seerr 3.x's setup failing on fresh installs. Still to add: links with EXPOSE_*.
 - [x] VM upgrade test: the previous release set up first, then this one run over it (caught: 1.8.0's
       /etc/serverforge 0700). `E2E_UPGRADE_FROM=VERSION`; the release workflow upgrades from the tag before.
 - [ ] A tested set of pinned image versions per release (many apps still use :latest; Jellyseerr's image
