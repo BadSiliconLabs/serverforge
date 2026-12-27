@@ -25,6 +25,8 @@ case "$*" in
     for ((i = 1; i <= $#; i++)); do [[ "${!i}" == -v ]] && { j=$((i + 1)); vol="${!j%%:*}"; }; done
     printf 'sonarr:\n  %s:\n    base_url: Put your URL here\n    api_key: Put your API key here\n    quality_profiles:\n      - trash_id: abc\n' "${*: -1}" >"$vol/configs/${*: -1}.yml" ;;
   *"recyclarr/compose.yaml exec -T recyclarr recyclarr sync") echo "Quality profiles: 1 created" ;;
+  "compose -p media exec -T jellystat node -e "*)   # crypto-js's SHA3 inside Jellystat: a fixed stand-in, the password from stdin
+    pw="$(cat)"; [[ -n "$pw" ]] && printf '%0128d' 7 ;;
   logs*) echo "Error response from daemon: No such container: ${*: -1}" >&2; exit 1 ;;
   *) : ;;
 esac
@@ -61,12 +63,12 @@ run_module() {
     export DRY_RUN=0 ASSUME_YES=1 ML_NONINTERACTIVE=1 ML_SLEEP=0 ML_WAIT=5
     export ML_DIR="$T/etc" ML_DOCKER="$T/bin/docker" GPU_ETC="$T/gpu" FORGE_DIR="$HERE" ML_SYSROOT="$T/sys" BACKUP_DIR="$T/backups"
     export MEDIA_CONFIG_ROOT="$T/appdata" MEDIA_ROOT="$T/media"
-    export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome,audiobookshelf,unpackerr,bazarr"
+    export MEDIA_SERVICES="jellyfin,sonarr,radarr,lidarr,prowlarr,qbittorrent,sabnzbd,flaresolverr,jellyseerr,navidrome,audiobookshelf,unpackerr,bazarr,jellystat"
     export BAZARR_LANGUAGES="en it" ML_PORT_BAZARR=16767 RECYCLARR=1080p
     export JELLYFIN_PLUGIN_REPOS="Extra Repo|https://repo.example/manifest.json"
     export QBIT_UP_LIMIT_KB=500 QBIT_SLOW_HOURS="08:30-23:00" QBIT_SLOW_DL_KB=2048 QBIT_SEED_RATIO=2 QBIT_SEED_DAYS=14
     export ML_PORT_SONARR=18989 ML_PORT_RADARR=17878 ML_PORT_LIDARR=18686 ML_PORT_PROWLARR=19696
-    export ML_PORT_QBITTORRENT=18080 ML_PORT_SABNZBD=18085 ML_PORT_JELLYFIN=18096 ML_PORT_JELLYSEERR=15055 ML_PORT_NAVIDROME=14533 ML_PORT_AUDIOBOOKSHELF=23378
+    export ML_PORT_QBITTORRENT=18080 ML_PORT_SABNZBD=18085 ML_PORT_JELLYFIN=18096 ML_PORT_JELLYSEERR=15055 ML_PORT_NAVIDROME=14533 ML_PORT_AUDIOBOOKSHELF=23378 ML_PORT_JELLYSTAT=13003
     # shellcheck disable=SC1091
     . "$HERE/lib/common.sh"
     detect_os
@@ -110,6 +112,10 @@ check "qBittorrent seeding: ratio 2 or 14 days, then stop" '.qbit.prefs | .max_r
 check "Navidrome admin created with the stored login" ".nd.creates == 1 and .nd.users[0][0] == \"admin\""
 check "Audiobookshelf: root account from the stored login, before anyone else takes it" '.abs.inits == 1 and .abs.root[0] == "root" and (.abs.root[1] | length) >= 16'
 check "Audiobookshelf: libraries for audiobooks and podcasts" '[.abs.libraries[] | "\(.name):\(.folders[0].fullPath):\(.mediaType)"] == ["Audiobooks:/audiobooks:book", "Podcasts:/podcasts:podcast"]'
+check "Jellystat: connected to Jellyfin by its name, with a Jellyfin API key named Jellystat" '([.jf.keys[] | select(.AppName == "Jellystat")] | length) == 1 and .jst.jf_host == "http://jellyfin:8096" and (.jst.jf_key | startswith("jfkey"))'
+check "Jellystat: its admin made, the password sent hashed (as its page does)" '.jst.state == 2 and .jst.user == "admin" and (.jst.password | test("^[0-9]{128}$"))'
+check "Jellystat: signed in with that login and started its first sync" '.jst.syncs == 1'
+grep -qE "^JS_PASS=" "$T/etc/credentials.env" && ! grep -q "$(sed -n 's/^JS_PASS=//p' "$T/etc/credentials.env")" "$T/docker.log" && echo "  ok   Jellystat: its login stored root-only, the password never on a command line" || { echo "  FAIL Jellystat login storage"; fail=1; }
 check "Lidarr tells Navidrome about new music" '.lidarr.notification | map(select(.name == "Navidrome" and .implementation == "Subsonic")) | .[0] | (.fields | map({(.name): .value}) | add) as $f | $f.host == "navidrome" and $f.port == 4533 and $f.updateLibrary and .onReleaseImport and .onUpgrade and (.onGrab | not)'
 check "Lidarr has the medialib hook too"     '.lidarr.notification | map(select(.name == "medialib")) | length == 1'
 check "medialib hook in Sonarr and Radarr"    '[[.sonarr, .radarr][] | .notification | map(select(.name == "medialib" and .implementation == "CustomScript" and (.fields[] | select(.name == "path") | .value) == "/medialib-hook.sh")) | length == 1] | all'
@@ -151,6 +157,7 @@ check "no reinstall / extra restart"         '(.jf.installs|length)==2 and .jf.r
 check "hardware transcoding not written again" '.jf.encoding_posts == 1'
 check "Navidrome admin not created twice"    '.nd.creates == 1'
 check "Audiobookshelf: not set up twice"     '.abs.inits == 1 and (.abs.libraries | length) == 2'
+check "Jellystat: not set up twice, one API key, no second sync"  '.jst.state == 2 and ([.jf.keys[] | select(.AppName == "Jellystat")] | length) == 1 and .jst.syncs == 1'
 check "bazarr: an existing languages profile is kept" '.bz.posts == 2 and (.bz.profiles | length == 1) and .bz.languages == ["en","it"]'
 check "medialib connection updated, not duplicated" '[[.sonarr, .radarr][] | .notification | length == 1] | all'
 check "second run used PUT (update in place)" '[.prowlarr.calls[]|select(startswith("PUT "))]|length > 0'

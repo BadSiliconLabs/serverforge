@@ -478,6 +478,9 @@ has a GPU.
   `medialink` creates its admin and gives Lidarr a Subsonic connection, so new albums appear right
   after import. `NAVIDROME_BIND="lan"` / `NAVIDROME_DOMAIN` work like Jellyfin's.
 - **Books and podcasts**: `audiobookshelf` in `MEDIA_SERVICES` (`MEDIA_ROOT/audiobooks`, `/podcasts`).
+- **Who watched what**: `jellystat` in `MEDIA_SERVICES` (Jellyfin's statistics, port 3003, with its own Postgres):
+  medialink gives it an API key of its own in Jellyfin and makes its admin (`JS_USER` / `JS_PASS` in
+  `/etc/serverforge/media/credentials.env`).
 - **Archived releases**: `unpackerr` unpacks them for Sonarr/Radarr/Lidarr (`medialink` gives it their keys).
 - **Image versions**: the apps follow `:latest`; `MEDIA_IMAGE_<APP>` pins one to a version you trust.
   Every week `sf-image-updates` (docker module) downloads newer images for serverforge's apps, restarts

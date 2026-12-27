@@ -125,6 +125,7 @@ module_medialink() {
   done
   if _ml_has prowlarr && [[ -n "${ML_KEY[prowlarr]:-}" ]]; then _ml_step prowlarr _ml_prowlarr; fi
   _ml_has jellyfin && _ml_step jellyfin _ml_jellyfin
+  _ml_has jellystat && _ml_has jellyfin && _ml_step jellystat _ml_jellystat
   _ml_has navidrome && _ml_step navidrome _ml_navidrome
   _ml_has audiobookshelf && _ml_step audiobookshelf _ml_audiobookshelf
   _ml_has bazarr && _ml_step bazarr _ml_bazarr

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# medialink (modules/medialink.sh), part: Jellyfin (and its hardware transcoding), Unpackerr, the disk guard, Bazarr, Audiobookshelf, Navidrome. Sourced by the module; not run on its own.
+# medialink (modules/medialink.sh), part: Jellyfin (and its hardware transcoding), Unpackerr, the disk guard, Bazarr, Audiobookshelf, Navidrome, Jellystat. Sourced by the module; not run on its own.
 
 # ---------------------------------------------------------------- Jellyfin
 
@@ -399,4 +399,62 @@ _ml_jellyfin_hw() {
   fi
   _ml_http POST "$base/System/Configuration/encoding" "$HT" "$new" >/dev/null || return 1
   log "Jellyfin: hardware transcoding on: $(jq -r '(.method | ascii_upcase) + " on " + .model + ", decodes " + (.decode | join(" ")) + ", encodes " + (.encode | join(" "))' "$gj")"
+}
+
+# ---------------------------------------------------------------- Jellystat
+
+# Jellystat (statistics of who watched what): connected to Jellyfin with an API key of its own (made in Jellyfin,
+# named "Jellystat"), and its admin made (JS_USER / JS_PASS in credentials.env). Its web page sends the password
+# hashed with crypto-js's SHA3 (Keccak-512, not FIPS SHA3), so the hash is made inside its container, from stdin.
+_ml_jellystat() {
+  local base st state jf H0 HT tok body keys key hash
+  base="http://$ML_HOST:$(_ml_port jellystat)"
+  _ml_wait "$base/auth/isConfigured" || { warn "Jellystat did not come up"; return 1; }
+  _js_state() { _ml_http GET "$base/auth/isConfigured" "Accept: application/json" | jq -r '.state // 0'; }
+  # shellcheck disable=SC2016
+  _js_hash() {
+    local h
+    h="$(printf '%s' "$JS_PASS" | _ml_compose exec -T jellystat node -e \
+      'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(require("crypto-js").SHA3(s).toString()))')" || return 1
+    [[ "$h" =~ ^[0-9a-f]{128}$ ]] && printf '%s' "$h"
+  }
+  state="$(_js_state)" || return 1
+  if [[ "$state" -ge 2 ]]; then log "Jellystat: already set up"; return 0; fi
+  # its own order (as its first page does): the admin first (state 1), then the Jellyfin connection (state 2)
+  if [[ "$state" -lt 1 ]]; then
+    [[ -n "${JS_USER:-}" ]] || _ml_save JS_USER admin
+    [[ -n "${JS_PASS:-}" ]] || _ml_save JS_PASS "$(_ml_genpass)"
+    hash="$(_js_hash)" || { warn "Jellystat: could not hash its password (crypto-js in its container)"; return 1; }
+    body="$(U="$JS_USER" H="$hash" jq -nc '{username: $ENV.U, password: $ENV.H}')"
+    _ml_http POST "$base/auth/createuser" "Accept: application/json" "$body" >/dev/null || return 1
+    state="$(_js_state)" || return 1
+    [[ "$state" -ge 1 ]] || { warn "Jellystat: it did not take the admin (half set up by hand? its first page finishes it)"; return 1; }
+    ok "Jellystat: admin '$JS_USER' made"
+  fi
+  [[ -n "${JF_USER:-}" && -n "${JF_PASS:-}" ]] || { ML_SKIPPED+=("Jellystat: no Jellyfin admin login in $ML_DIR/credentials.env (JF_USER, JF_PASS) to make its API key; connect it on its page"); return 0; }
+  jf="http://$ML_HOST:$(_ml_port jellyfin)"
+  H0='Authorization: MediaBrowser Client="serverforge", Device="serverforge", DeviceId="serverforge", Version="1.0"'
+  body="$(U="$JF_USER" P="$JF_PASS" jq -nc '{Username:$ENV.U, Pw:$ENV.P}')"
+  tok="$(_ml_http POST "$jf/Users/AuthenticateByName" "$H0" "$body" | jq -r "$ML_JQ_G"' g("accesstoken") // empty')" || tok=""
+  [[ -n "$tok" ]] || { warn "Jellystat: could not sign in to Jellyfin as '$JF_USER'"; return 1; }
+  HT="$H0, Token=\"$tok\""
+  keys="$(_ml_http GET "$jf/Auth/Keys" "$HT")" || return 1
+  key="$(jq -r '[.Items[]? | select(.AppName == "Jellystat") | .AccessToken][0] // empty' <<<"$keys")"
+  if [[ -z "$key" ]]; then
+    _ml_http POST "$jf/Auth/Keys?app=Jellystat" "$HT" >/dev/null || return 1
+    key="$(_ml_http GET "$jf/Auth/Keys" "$HT" | jq -r '[.Items[]? | select(.AppName == "Jellystat") | .AccessToken][0] // empty')" || key=""
+    [[ -n "$key" ]] || { warn "Jellystat: Jellyfin made no API key"; return 1; }
+    log "Jellystat: an API key for it in Jellyfin (Dashboard > API Keys: Jellystat)"
+  fi
+  # it reaches Jellyfin by its name on the stack's network
+  body="$(K="$key" jq -nc '{JF_HOST: "http://jellyfin:8096", JF_API_KEY: $ENV.K}')"
+  _ml_http POST "$base/auth/configSetup" "Accept: application/json" "$body" >/dev/null || return 1
+  ok "Jellystat: connected to Jellyfin"
+  # its first full sync now (it would wait for its schedule): the libraries and items show at once
+  if [[ -n "${JS_PASS:-}" ]] && hash="$(_js_hash)"; then
+    body="$(U="${JS_USER:-admin}" H="$hash" jq -nc '{username: $ENV.U, password: $ENV.H}')"
+    tok="$(_ml_http POST "$base/auth/login" "Accept: application/json" "$body" | jq -r '.token // empty')" || tok=""
+    if [[ -n "$tok" ]] && _ml_http GET "$base/sync/beginSync" "Authorization: Bearer $tok" >/dev/null; then log "Jellystat: first sync started"; fi
+  fi
+  return 0
 }

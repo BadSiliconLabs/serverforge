@@ -16,7 +16,7 @@ _ml_port() {
   case "$1" in
     sonarr) echo 8989 ;; radarr) echo 7878 ;; lidarr) echo 8686 ;; prowlarr) echo 9696 ;;
     qbittorrent) echo 8080 ;; sabnzbd) echo 8085 ;; jellyfin) echo 8096 ;; jellyseerr) echo 5055 ;; navidrome) echo 4533 ;; audiobookshelf) echo 13378 ;;
-    bazarr) echo 6767 ;;
+    bazarr) echo 6767 ;; jellystat) echo 3003 ;;
     *) return 1 ;;
   esac
 }

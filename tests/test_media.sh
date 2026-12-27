@@ -160,6 +160,15 @@ set +e; run_media MEDIA_SERVICES="jellyfin,sonarr,unpackerr,audiobookshelf" >"$T
   && ok "unpackerr: a root-only settings file for its keys (medialink fills it in)" || bad "unpackerr: $(svc unpackerr)"
 grep -q 'ports: \["127.0.0.1:13378:80"\]' <<<"$(svc audiobookshelf)" && grep -q "      - $T/media/audiobooks:/audiobooks" <<<"$(svc audiobookshelf)" && [[ -d "$T/media/podcasts" ]] \
   && ok "audiobookshelf: localhost port, audiobooks and podcasts folders" || bad "audiobookshelf: $(svc audiobookshelf)"
+set +e; run_media MEDIA_SERVICES="jellyfin,jellystat" >"$T/js.log" 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || { bad "jellystat run failed"; tail "$T/js.log"; }
+js_env="$T/appdata/jellystat/jellystat.env"
+grep -q 'ports: \["127.0.0.1:3003:3000"\]' <<<"$(svc jellystat)" && grep -q "condition: service_healthy" <<<"$(svc jellystat)" && grep -q "pg_isready" <<<"$(svc jellystat-db)" \
+  && [[ "$(stat -c %a "$js_env")" == 600 ]] && grep -qE '^POSTGRES_PASSWORD=[0-9a-f]{48}$' "$js_env" && grep -qE '^JWT_SECRET=[0-9a-f]{64}$' "$js_env" \
+  && ! grep -q "$(sed -n 's/^POSTGRES_PASSWORD=//p' "$js_env")" "$T/appdata/stack/compose.yaml" \
+  && ok "jellystat: localhost port, starts once its Postgres answers, secrets in a 0600 env file (not in the compose file)" || bad "jellystat: $(svc jellystat) $(ls -l "$js_env" 2>&1)"
+pw1="$(cat "$js_env")"; run_media MEDIA_SERVICES="jellyfin,jellystat" >/dev/null 2>&1; [[ "$(cat "$js_env")" == "$pw1" ]] && ok "jellystat: its secrets made once (a re-run keeps them)" || bad "jellystat secrets changed"
+set +e; run_media MEDIA_SERVICES="jellyfin,jellystat" MEDIA_ROUTES="jellystat=proton" >"$T/jsr.log" 2>&1; rc=$?; set -e
+[[ $rc -ne 0 ]] && grep -q "jellystat only talks to Jellyfin" "$T/jsr.log" && ok "jellystat through a tunnel: refused (nothing to route)" || bad "jellystat routed: rc=$rc"
 validate "with Unpackerr and Audiobookshelf"
 set +e; run_media MEDIA_SERVICES="jellyfin,audiobookshelf" MEDIA_ROUTES="audiobookshelf=proton" >/dev/null 2>&1; rc=$?; set -e; [[ $rc -eq 0 ]] || bad "routed audiobookshelf run failed"
 grep -q 'ports: \["127.0.0.1:13378:80"\]' <<<"$(svc tunnel-proton)" && ok "a routed audiobookshelf keeps its 13378:80 mapping" || bad "routed abs ports: $(svc tunnel-proton | grep ports)"

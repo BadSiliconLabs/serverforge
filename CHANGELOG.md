@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- Jellystat (`jellystat` in `MEDIA_SERVICES`): who watched what, and when, from Jellyfin. Its own Postgres
+  (started first, with a health check; the database password and token secret made once, root-only in an env
+  file), on 127.0.0.1:3003 and as `jellystat.<DNS_DOMAIN>` at home. medialink sets it up in its own order (the
+  admin first, `JS_USER` / `JS_PASS` in `/etc/serverforge/media/credentials.env`; then the Jellyfin connection,
+  with an API key of its own named Jellystat) and starts its first sync.
 - The VM end-to-end test runs on AlmaLinux 9 too (`E2E_OS=alma9`; the release workflow runs Debian 12,
   Ubuntu 24.04 and AlmaLinux 9), with the wider module set as well (nas, caddy, dashboard, gateway, backup).
 

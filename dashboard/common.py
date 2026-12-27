@@ -37,7 +37,7 @@ MIN_PASSWORD = 10
 
 # well-known ports -> friendly names (used only when Docker/probing says nothing better)
 CATALOG = {
-    8096: "Jellyfin", 5055: "Jellyseerr", 8989: "Sonarr", 7878: "Radarr", 8686: "Lidarr",
+    8096: "Jellyfin", 5055: "Jellyseerr", 3003: "Jellystat", 8989: "Sonarr", 7878: "Radarr", 8686: "Lidarr",
     9696: "Prowlarr", 6767: "Bazarr", 8080: "qBittorrent", 8085: "SABnzbd", 8191: "FlareSolverr",
     9000: "Portainer", 9443: "Portainer (HTTPS)", 19999: "Netdata", 3000: "Grafana",
     8123: "Home Assistant", 32400: "Plex", 8384: "Syncthing", 81: "Nginx Proxy Manager",

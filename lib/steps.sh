@@ -474,7 +474,7 @@ steps_backup() {
 
 # ------------------------------------------------------------------ media stack
 
-_S_MEDIA_PAIRS="jellyfin:8096 jellyseerr:5055 navidrome:4533 audiobookshelf:13378 sonarr:8989 radarr:7878 lidarr:8686 prowlarr:9696 bazarr:6767 qbittorrent:8080 sabnzbd:8085"
+_S_MEDIA_PAIRS="jellyfin:8096 jellyseerr:5055 navidrome:4533 audiobookshelf:13378 jellystat:3003 sonarr:8989 radarr:7878 lidarr:8686 prowlarr:9696 bazarr:6767 qbittorrent:8080 sabnzbd:8085"
 
 _s_media_urls() { # prints "  name  http://127.0.0.1:port" for each enabled service
   local pair name port
@@ -586,7 +586,7 @@ steps_medialink() {
 "
   n=$((n+1)); s_login=$n; body+="  $n. Logins serverforge generated are in  $creds  (root only):  sudo cat $creds
         qBittorrent -> QBIT_USER / QBIT_PASS      Jellyfin -> JF_USER / JF_PASS      Navidrome -> ND_USER / ND_PASS
-        Sonarr/Radarr/Lidarr/Prowlarr -> ARR_USER / ARR_PASS (one shared login)
+        Sonarr/Radarr/Lidarr/Prowlarr -> ARR_USER / ARR_PASS (one shared login)$(_s_has jellystat && printf '      Jellystat -> JS_USER / JS_PASS' || true)
      Change them in each app if you like, then update that file so re-runs keep working.
 "
   for app in sonarr radarr lidarr prowlarr; do

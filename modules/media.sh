@@ -88,7 +88,7 @@ module_media() {
     [[ -z "${!iv}" || "${!iv}" =~ ^[A-Za-z0-9./:@_-]+$ ]] || die "$iv: '${!iv}' is not an image name"
   done
 
-  local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr navidrome unpackerr audiobookshelf "
+  local known=" jellyfin sonarr radarr lidarr prowlarr bazarr qbittorrent sabnzbd flaresolverr jellyseerr navidrome unpackerr audiobookshelf jellystat "
   local s d
   for s in ${MEDIA_SERVICES//,/ }; do
     [[ "$known" == *" $s "* ]] || die "unknown service in MEDIA_SERVICES: '$s' (known:$known)"
@@ -123,6 +123,7 @@ module_media() {
     app="${BASH_REMATCH[1]}" tun="${BASH_REMATCH[2]}"
     [[ "$known" == *" $app "* ]] || die "MEDIA_ROUTES: unknown app '$app'"
     _svc_enabled "$app" || die "MEDIA_ROUTES: '$app' is not in MEDIA_SERVICES"
+    [[ "$app" != jellystat ]] || die "MEDIA_ROUTES: jellystat only talks to Jellyfin here, it has nothing to route"
     [[ "$tun" == direct ]] && continue
     if [[ "$tun" == link:* ]]; then
       l="${tun#link:}"
@@ -356,6 +357,42 @@ $(_net audiobookshelf 13378 80)
       - $MEDIA_ROOT/audiobooks:/audiobooks
       - $MEDIA_ROOT/podcasts:/podcasts
 "; fi
+  # Jellystat: who watched what, and when (Jellyfin's statistics), with its own Postgres. Its database password and
+  # token secret are made once, root-only (an env file, never in this file); medialink connects it to Jellyfin.
+  if _svc_enabled jellystat; then
+    local jsenv="$MEDIA_CONFIG_ROOT/jellystat/jellystat.env"
+    run install -d -m 0755 "$MEDIA_CONFIG_ROOT/jellystat"
+    run install -d -m 0700 "$MEDIA_CONFIG_ROOT/jellystat/db"
+    if [[ "$DRY_RUN" != 1 && ! -s "$jsenv" ]]; then
+      ( umask 077; printf 'POSTGRES_USER=jellystat\nPOSTGRES_PASSWORD=%s\nJWT_SECRET=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" >"$jsenv" )
+    fi
+    compose+="  jellystat-db:
+    image: $(_img jellystat_db postgres:16-alpine)
+    restart: unless-stopped
+    env_file: [\"$jsenv\"]
+    healthcheck:
+      test: [\"CMD-SHELL\", \"pg_isready -U jellystat\"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - $MEDIA_CONFIG_ROOT/jellystat/db:/var/lib/postgresql/data
+  jellystat:
+    image: $(_img jellystat cyfershepard/jellystat:latest)
+    restart: unless-stopped
+    depends_on:
+      jellystat-db:
+        condition: service_healthy
+$(_net jellystat 3003 3000)
+    env_file: [\"$jsenv\"]
+    environment:
+      POSTGRES_IP: jellystat-db
+      POSTGRES_PORT: \"5432\"
+      TZ: \"$MEDIA_TZ\"
+    volumes:
+      - $MEDIA_CONFIG_ROOT/jellystat/backup:/app/backend/backup-data
+"
+  fi
   # Jellyseerr's successor, Seerr (the same app and API; the jellyseerr image is deprecated and cannot sign in
   # to current Jellyfin). It migrates an existing Jellyseerr config by itself on first start, runs as UID 1000
   # (its config folder is handed over below) and wants an init process.

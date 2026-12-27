@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 STATE_FILE = sys.argv[1]
 LOCK = threading.Lock()
 PORTS = {"sonarr": 18989, "radarr": 17878, "lidarr": 18686, "prowlarr": 19696,
-         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533, "audiobookshelf": 23378, "bazarr": 16767, "tmdb": 13333}
+         "qbittorrent": 18080, "sabnzbd": 18085, "jellyfin": 18096, "portainer": 19000, "jellyseerr": 15055, "immich": 12283, "navidrome": 14533, "audiobookshelf": 23378, "bazarr": 16767, "tmdb": 13333, "jellystat": 13003}
 KEYS = {"sonarr": "sonarrkey", "radarr": "radarrkey", "lidarr": "lidarrkey", "prowlarr": "prowlarrkey"}
 SABKEY = "sabkey123"
 # what the *arr lookups find (the wanted list): two films with the same title, a series, an album
@@ -84,6 +84,7 @@ S = {
     "portainer": {"admin": None, "init_calls": 0, "fail_first": True, "setup_token": "5e7up70k3n"},
     "nd": {"users": [], "creates": 0},
     "abs": {"root": None, "inits": 0, "libraries": []},
+    "jst": {"row": None, "state": 0, "jf_host": None, "jf_key": None, "user": None, "password": None},
     "seerr": {"requests": [{"id": 1, "status": 2, "type": "movie", "media": {"tmdbId": 1726}, "requestedBy": {"displayName": "maria"}},
                            {"id": 2, "status": 3, "type": "movie", "media": {"tmdbId": 1724}, "requestedBy": {"displayName": "luca"}}]},
     "bz": {"settings": {"general": {"use_sonarr": False, "use_radarr": False}, "sonarr": {"ip": "127.0.0.1", "port": 8989, "apikey": ""},
@@ -92,7 +93,7 @@ S = {
         "server": {"externalDomain": "", "loginPageMessage": "", "publicUsers": True},
         "machineLearning": {"enabled": True, "urls": ["http://immich-machine-learning:3003"]},
         "backup": {"database": {"enabled": True, "cronExpression": "0 02 * * *", "keepLastAmount": 14}}}, "config_puts": 0},
-    "jf": {"wizard": False, "user": None, "pass": None, "plugins": [], "installs": [], "libraries": [],
+    "jf": {"keys": [], "wizard": False, "user": None, "pass": None, "plugins": [], "installs": [], "libraries": [],
            "repos": [], "restarts": 0, "config": {"PluginRepositories": []},
            # Jellyfin's defaults (no hardware acceleration), plus a field serverforge must leave alone
            "encoding": {"HardwareAccelerationType": "none", "VaapiDevice": "/dev/dri/renderD128", "QsvDevice": "",
@@ -485,6 +486,49 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"libraries": a["libraries"]})
         return self.send(404, {})
 
+    # ---------------- jellystat (its app_config row: state 0 no admin, 1 an admin but no Jellyfin key, 2 both)
+    def h_jellystat(self, m):
+        a = S["jst"]
+        path = urllib.parse.urlparse(self.path).path
+        raw = self.body()
+        data = json.loads(raw) if raw else {}
+
+        def state():
+            r = a["row"]
+            return 0 if not r or r["user"] is None else (2 if r["key"] else 1)
+
+        def sync():
+            r = a["row"] or {}
+            a.update(state=state(), user=r.get("user"), password=r.get("pw"), jf_host=r.get("host"), jf_key=r.get("key"))
+        if path == "/auth/isConfigured":
+            return self.send(200, {"state": state(), "version": "1.1.12"})
+        if path == "/auth/createuser" and m == "POST":
+            if state() >= 2:
+                return self.send(403)
+            if state() == 0 and a["row"] is not None:
+                # what Jellystat does: an INSERT that fails on the existing row, the error only logged, a token anyway
+                return self.send(200, {"token": "jsttok"})
+            a["row"] = dict(a["row"] or {"host": None, "key": None}, user=data["username"], pw=data["password"]); sync()
+            return self.send(200, {"token": "jsttok"})
+        if path == "/auth/login" and m == "POST":
+            r = a["row"] or {}
+            if r.get("user") == data.get("username") and r.get("pw") == data.get("password"):
+                return self.send(200, {"token": "jsttok"})
+            return self.send(401, {})
+        if path == "/sync/beginSync":
+            if self.headers.get("Authorization") != "Bearer jsttok":
+                return self.send(401, {})
+            a["syncs"] = a.get("syncs", 0) + 1
+            return self.send(200, raw=b"")
+        if path == "/auth/configSetup" and m == "POST":
+            if data.get("JF_API_KEY") not in [k["AccessToken"] for k in S["jf"]["keys"]]:
+                return self.send(401, {"isValid": False, "errorMessage": "bad key"})
+            if state() >= 2:
+                return self.send(500)
+            a["row"] = dict(a["row"] or {"user": None, "pw": None}, host=data["JF_HOST"], key=data["JF_API_KEY"]); sync()
+            return self.send(200, [])
+        return self.send(404, {})
+
     # ---------------- jellyfin
     def h_jellyfin(self, m):
         j = S["jf"]
@@ -509,6 +553,11 @@ class H(BaseHTTPRequestHandler):
             return self.send(401, {})
         if 'Token="jftoken"' not in auth:
             return self.send(401, {})
+        if path == "/Auth/Keys":
+            if m == "POST":
+                j["keys"].append({"AccessToken": "jfkey%d" % (len(j["keys"]) + 1), "AppName": qs.get("app", "")})
+                return self.send(204)
+            return self.send(200, {"Items": j["keys"], "TotalRecordCount": len(j["keys"])})
         if path == "/Plugins":
             return self.send(200, [{"Name": n, "Version": v} for n, v in j["plugins"]])
         if path == "/Packages":
