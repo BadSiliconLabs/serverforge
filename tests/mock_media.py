@@ -247,10 +247,12 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/v1/status":
             return self.send(200, {"version": "x"})
         if path == "/api/v1/settings/public":
-            return self.send(200, {"initialized": js["initialized"], "mediaServerType": 2 if js.get("server_type") else 0})
+            return self.send(200, {"initialized": js["initialized"], "mediaServerType": 2 if js.get("server_type") else 4})   # 4: NOT_CONFIGURED (Seerr 3.x)
         if path == "/api/v1/auth/jellyfin":
             if js.get("server_type") and data.get("hostname"):
                 return self.send(500, {"error": "Jellyfin hostname already configured"})
+            if not js.get("server_type") and not data.get("hostname"):
+                return self.send(500, {"error": "No hostname provided."})
             js["server_type"] = js.get("server_type") or data.get("serverType")
             if data.get("username") == S["jf"]["user"] and data.get("password") == S["jf"]["pass"] and data.get("hostname") == "jellyfin":
                 js["logged"] = True

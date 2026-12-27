@@ -176,7 +176,8 @@ _ml_jellyseerr() {
     '{username:$ENV.U, password:$ENV.P, hostname:"jellyfin", port:$port, useSsl:false, urlBase:"", email:"admin@localhost", serverType:2}')"
   # serverType 2 = Jellyfin: Seerr (Jellyseerr's successor) otherwise takes the server for Emby and fails.
   # Once a server is set (an earlier, unfinished run), a sign-in must not name it again: just the login
-  if [[ "$(jq -r '.mediaServerType // 0' <<<"$pub")" != 0 ]]; then
+  # (Seerr's MediaServerType: 1 Plex, 2 Jellyfin, 3 Emby; 4 is NOT_CONFIGURED, a fresh install's)
+  if [[ "$(jq -r '.mediaServerType // 0' <<<"$pub")" =~ ^[123]$ ]]; then
     body="$(U="$JF_USER" P="$JF_PASS" jq -nc '{username:$ENV.U, password:$ENV.P}')"
   fi
   { _ml_js POST /api/v1/auth/jellyfin "$body" >/dev/null || rc=1; }
