@@ -51,6 +51,8 @@ run_gpu() (
   for kv in "$@"; do export "${kv?}"; done
   # shellcheck disable=SC1091
   . "$HERE/lib/common.sh"; detect_os; PKG=apt
+  # an OS_ID the test asks for wins over this machine's (CI runs on Ubuntu, which takes another NVIDIA path)
+  for kv in "$@"; do [[ "$kv" == OS_ID=* ]] && OS_ID="${kv#OS_ID=}"; done
   # shellcheck disable=SC1091
   . "$HERE/modules/gpu.sh"
   module_gpu
