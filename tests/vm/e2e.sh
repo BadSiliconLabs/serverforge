@@ -9,7 +9,7 @@
 # login screen and --status work; the Docker module runs a container; an MCP client (tests/vm/agent.py) goes
 # through the agent workflow (dry run, token, apply, refusals) and its change is made.
 # Needs: qemu-system-x86_64, qemu-img, one of cloud-localds / genisoimage / xorrisofs, ssh, jq, curl.
-# QEMU, QEMU_IMG, QEMU_FW (firmware dir), E2E_OS (debian12, ubuntu2404), E2E_IMAGE (a local cloud image of it), E2E_MODULES,
+# QEMU, QEMU_IMG, QEMU_FW (firmware dir), E2E_OS (debian12, ubuntu2404, alma9), E2E_IMAGE (a local cloud image of it), E2E_MODULES,
 # E2E_PORT / E2E_NEWPORT (the host ports, default 2222 and 2200).
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -23,12 +23,13 @@ bad() { echo "  FAIL $1"; fail=1; }
 cleanup() { [[ -n "$QPID" ]] && kill "$QPID" 2>/dev/null; return 0; }
 trap cleanup EXIT
 
-# ---- the image (checksum verified) and a throwaway disk on top of it. E2E_OS: debian12 (default) or ubuntu2404
+# ---- the image (checksum verified) and a throwaway disk on top of it. E2E_OS: debian12 (default), ubuntu2404 or alma9
 OS="${E2E_OS:-debian12}"
 case "$OS" in
   debian12) url=https://cloud.debian.org/images/cloud/bookworm/latest file=debian-12-genericcloud-amd64.qcow2 sums=SHA512SUMS sum=sha512sum label="Debian 12" pretty="Anvil Debian" first=admin ;;
   ubuntu2404) url=https://cloud-images.ubuntu.com/noble/current file=noble-server-cloudimg-amd64.img sums=SHA256SUMS sum=sha256sum label="Ubuntu 24.04" pretty="Anvil Ubuntu" first=ubuntu ;;
-  *) echo "E2E_OS: debian12 or ubuntu2404"; exit 2 ;;
+  alma9) url=https://repo.almalinux.org/almalinux/9/cloud/x86_64/images file=AlmaLinux-9-GenericCloud-latest.x86_64.qcow2 sums=CHECKSUM sum=sha256sum label="AlmaLinux 9" pretty="Anvil AlmaLinux" first=admin ;;
+  *) echo "E2E_OS: debian12, ubuntu2404 or alma9"; exit 2 ;;
 esac
 IMG="${E2E_IMAGE:-$W/$file}"
 if [[ ! -s "$IMG" ]]; then

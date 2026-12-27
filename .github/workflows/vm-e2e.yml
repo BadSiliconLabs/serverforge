@@ -1,5 +1,5 @@
 name: vm-e2e
-# serverforge run for real on fresh Debian 12 and Ubuntu 24.04 VMs (QEMU/KVM on the runner): the release check.
+# serverforge run for real on fresh Debian 12, Ubuntu 24.04 and AlmaLinux 9 VMs (QEMU/KVM on the runner): the release check.
 # Only on release tags and by hand: it takes a while, and every push already runs ci.yml.
 on:
   push:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [debian12, ubuntu2404]
+        os: [debian12, ubuntu2404, alma9]
     steps:
       - uses: actions/checkout@v4
       - name: QEMU and tools

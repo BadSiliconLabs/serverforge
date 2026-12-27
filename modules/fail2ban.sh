@@ -9,6 +9,7 @@ module_fail2ban() {
   cfg F2B_MAXRETRY "5"
   cfg F2B_IGNOREIP ""
 
+  ensure_epel fail2ban || true   # RHEL family: fail2ban is in EPEL
   pkg_install fail2ban
 
   local backend="auto" banaction="iptables-multiport"

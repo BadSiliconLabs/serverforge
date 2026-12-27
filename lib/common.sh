@@ -64,6 +64,16 @@ is_debian_family() { [[ "$PKG" == "apt" ]]; }
 is_rhel_family()   { [[ "$PKG" == "dnf" || "$PKG" == "yum" ]]; }
 
 # ---------- packages ----------
+# ensure_epel: on RHEL-family systems (AlmaLinux, Rocky, RHEL, CentOS Stream; not Fedora), Fedora's EPEL
+# repository, where packages like fail2ban and msmtp live. Alma/Rocky ship epel-release in their own extras.
+ensure_epel() {
+  is_rhel_family || return 0
+  [[ "${OS_ID:-}" == fedora ]] && return 0
+  pkg_installed epel-release && return 0
+  log "enabling EPEL (Fedora's Extra Packages for Enterprise Linux), for $*"
+  pkg_install epel-release || { warn "could not enable EPEL (on RHEL itself: dnf install https://dl.fedoraproject.org/pub/epel/epel-release-latest-${OS_VERSION%%.*}.noarch.rpm)"; return 1; }
+}
+
 # apt: wait for the dpkg lock instead of failing (a fresh VM is often still running its own
 # updates), never stop at a config-file prompt (keep local edits), never ask about restarts.
 APT_ENV=(env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a)

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- The VM end-to-end test runs on AlmaLinux 9 too (`E2E_OS=alma9`; the release workflow runs Debian 12,
+  Ubuntu 24.04 and AlmaLinux 9), with the wider module set as well (nas, caddy, dashboard, gateway, backup).
+
+### Fixed
+- fail2ban (and msmtp for the notify module) on AlmaLinux, Rocky and RHEL: they come from EPEL, which is now
+  enabled for them (`epel-release`, from the distribution's own extras). Found by the AlmaLinux 9 VM run.
+- `tests/test_gpu.sh` failed on Ubuntu (CI since 1.10.0): the machine's OS overrode the one the test asked for.
+
 ## 1.11.0: updates with rollback, one look for the app and the dashboard, Jellyfin themes, off-site backups from the app, Tailscale, Ubuntu 24.04 tested
 
 ### Changed

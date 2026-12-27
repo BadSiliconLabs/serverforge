@@ -54,7 +54,7 @@ module_notify() {
   [[ "$from" == *@* ]] || from="$from@$(hostname -f 2>/dev/null || hostname)"
   if [[ -n "$NOTIFY_SMTP_HOST" ]]; then
     [[ -n "$NOTIFY_EMAIL" ]] || die "NOTIFY_SMTP_HOST is set but NOTIFY_EMAIL is empty: where should the mail go?"
-    if is_debian_family; then pkg_install msmtp msmtp-mta; else pkg_install msmtp || warn "msmtp not available (EPEL)"; fi
+    if is_debian_family; then pkg_install msmtp msmtp-mta; else { ensure_epel msmtp || true; pkg_install msmtp; } || warn "msmtp not available (EPEL)"; fi
     local tls_starttls=on auth=on
     [[ "$NOTIFY_SMTP_PORT" == 465 ]] && tls_starttls=off
     [[ -n "$NOTIFY_SMTP_USER" ]] || auth=off
